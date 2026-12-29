@@ -33,41 +33,29 @@ if [[ -n $spring2 ]]; then
 
 	inputs=$(mktemp -d)
 	trap 'rm -rf "$inputs"' EXIT
-	python3 - "$inputs" <<'PY'
-import pathlib
-import sys
-
-root = pathlib.Path(sys.argv[1])
-alphabet = "ACGT"
-
-def sequence(index: int, length: int) -> str:
-    return "".join(alphabet[(i + index) % len(alphabet)] for i in range(length))
-
-def write_fastq(path: pathlib.Path, count: int, length: int) -> None:
-    with path.open("w", encoding="ascii", newline="\n") as out:
-        for i in range(count):
-            seq = sequence(i, length)
-            out.write(f"@read{i}\n{seq}\n+\n{'I' * length}\n")
-
-def write_fasta(path: pathlib.Path, count: int, length: int) -> None:
-    with path.open("w", encoding="ascii", newline="\n") as out:
-        for i in range(count):
-            out.write(f">read{i}\n{sequence(i, length)}\n")
-
-for mode, length in (("short", 80), ("long", 700)):
-    write_fastq(root / f"{mode}_se.fastq", 8, length)
-    write_fasta(root / f"{mode}_se.fasta", 8, length)
-    write_fastq(root / f"{mode}_pe1.fastq", 8, length)
-    write_fastq(root / f"{mode}_pe2.fastq", 8, length)
-    write_fastq(root / f"{mode}_r3.fastq", 8, length)
-    write_fastq(root / f"{mode}_i1.fastq", 8, length)
-    write_fastq(root / f"{mode}_i2.fastq", 8, length)
-    write_fasta(root / f"{mode}_pe1.fasta", 8, length)
-    write_fasta(root / f"{mode}_pe2.fasta", 8, length)
-    write_fasta(root / f"{mode}_r3.fasta", 8, length)
-    write_fasta(root / f"{mode}_i1.fasta", 8, length)
-    write_fasta(root / f"{mode}_i2.fasta", 8, length)
-PY
+	for mode in short long; do
+		seq_length=80
+		if [[ $mode == long ]]; then seq_length=700; fi
+		awk -v root="$inputs" -v mode="$mode" -v seq_length="$seq_length" '
+			BEGIN {
+				fastq = root "/" mode "_se.fastq"
+				fasta = root "/" mode "_se.fasta"
+				quality = sprintf("%" seq_length "s", "")
+				gsub(/ /, "I", quality)
+				for (i = 0; i < 8; i++) {
+					seq = ""
+					for (j = 0; j < seq_length; j++)
+						seq = seq substr("ACGT", (i + j) % 4 + 1, 1)
+					printf "@read%d\n%s\n+\n%s\n", i, seq, quality > fastq
+					printf ">read%d\n%s\n", i, seq > fasta
+				}
+			}
+		'
+		for name in pe1 pe2 r3 i1 i2; do
+			cp "$inputs/${mode}_se.fastq" "$inputs/${mode}_${name}.fastq"
+			cp "$inputs/${mode}_se.fasta" "$inputs/${mode}_${name}.fasta"
+		done
+	done
 
 	encode_seed() {
 		local name=$1
@@ -130,8 +118,20 @@ cp "$fixture" "$corpus/seed/reads.sp"
 tar -cf "$corpus/archive/bundle.tar" -C "$corpus/seed" bundle.meta reads.sp
 
 tar -xOf "$fixture" id_1.0 >"$corpus/blocks/id"
-python3 -c 'import pathlib, sys; lines = pathlib.Path(sys.argv[1]).read_text().splitlines(); sys.stdout.buffer.write(bytes(map(len, lines[1::4])))' \
-	data/fixtures/fixture_4.fastq >"$corpus/blocks/quality"
+LC_ALL=C awk '
+	NR % 4 == 2 {
+		sub(/\r$/, "")
+		lengths[++count] = length($0)
+		if (lengths[count] > 255) {
+			print "FASTQ sequence length exceeds one byte" > "/dev/stderr"
+			exit 1
+		}
+	}
+	END {
+		if (lengths[count] > 255) exit 1
+		for (i = 1; i <= count; i++) printf "%c", lengths[i]
+	}
+' data/fixtures/fixture_4.fastq >"$corpus/blocks/quality"
 tar -xOf "$fixture" quality_1.0 >>"$corpus/blocks/quality"
 printf 'read-id\0' >"$corpus/blocks/packed-id"
 printf '\001\000\144\000\000\000' >"$corpus/blocks/fasta-layout"

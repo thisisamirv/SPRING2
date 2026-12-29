@@ -4,7 +4,7 @@ These instructions build SPRING2 from source. For prebuilt binaries, see [Instal
 
 ## Requirements
 
-Install Git, CMake 3.31 or newer, and a C++20 compiler. The Linux, macOS, and MinGW commands below also require Ninja. Make sure these tools are available on your `PATH`. Python 3 is needed only when building the tests.
+Install Git, CMake 3.31 or newer, and a C++20 compiler. The Linux, macOS, and MinGW commands below also require Ninja. Make sure these tools are available on your `PATH`.
 
 Get the source and enter the directory before running the build commands:
 

@@ -5916,8 +5916,7 @@ static void libsais_unbwt_transpose_bucket2(sa_uint_t *RESTRICT bucket2) {
         sa_uint_t *bucket2_cy =
             &bucket2[(symbol * ALPHABET_SIZE) + second_word];
 
-        for (fast_uint_t row = 0; row < LIBSAIS_TRANSPOSE_TILE_SYMBOLS;
-             ++row) {
+        for (fast_uint_t row = 0; row < LIBSAIS_TRANSPOSE_TILE_SYMBOLS; ++row) {
           sa_uint_t tmp = bucket2_yc[row * ALPHABET_SIZE];
           bucket2_yc[row * ALPHABET_SIZE] = bucket2_cy[row];
           bucket2_cy[row] = tmp;

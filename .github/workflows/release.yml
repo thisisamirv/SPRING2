@@ -58,6 +58,13 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
+      - name: Checkout workflow tooling
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-tools
+          persist-credentials: false
+
       - name: Ensure vendored tools are executable on Unix
         if: matrix.name != 'windows'
         shell: bash
@@ -90,22 +97,20 @@ jobs:
             (dnf config-manager --set-enabled powertools || \
               dnf config-manager --set-enabled crb) && \
             dnf install -y --setopt=install_weak_deps=False gcc-toolset-12-gcc-c++ \
-              patchelf python39 python39-pip wget appstream \
-              fuse-libs file libcurl-devel openssl3-devel && \
+              patchelf curl wget appstream \
+              fuse-libs file libcurl-devel openssl3-devel tar gzip && \
             source /opt/rh/gcc-toolset-12/enable && \
             OPENSSL_HEADER=\$(rpm -ql openssl3-devel | grep '/openssl/ssl.h\$' | head -n 1) && \
             OPENSSL_SSL=\$(rpm -ql openssl3-devel | grep '/libssl.so\$' | head -n 1) && \
             OPENSSL_CRYPTO=\$(rpm -ql openssl3-devel | grep '/libcrypto.so\$' | head -n 1) && \
             : \${OPENSSL_HEADER:?OpenSSL header not found} \${OPENSSL_SSL:?OpenSSL SSL library not found} \${OPENSSL_CRYPTO:?OpenSSL crypto library not found} && \
-            python3.9 -m venv .cmake-venv && \
-            . .cmake-venv/bin/activate && \
+            cmake_bin=\$(bash /work/.workflow-tools/.github/scripts/install-cmake.sh /tmp/cmake-native) && \
+            export PATH=\$cmake_bin:\$PATH && \
             NINJA_PATH=/work/tools/ninja/linux/ninja && \
             if [ "\$ARCH_SUFFIX" = "aarch64" ]; then \
               NINJA_PATH=/work/tools/ninja/linux-aarch64/ninja; \
             fi && \
             chmod +x \$NINJA_PATH && \
-            python3.9 -m pip install --no-cache-dir --upgrade pip && \
-            python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B out/build -G Ninja \
               -DCMAKE_MAKE_PROGRAM=\$NINJA_PATH \
               -DOPENSSL_INCLUDE_DIR=\$(dirname \$(dirname \$OPENSSL_HEADER)) \
@@ -167,25 +172,6 @@ jobs:
               --verbosity=2 && \
             mv SPRING2-*.AppImage spring2-linux-${{ matrix.arch }}.AppImage
           "
-
-      - name: Install macOS dependencies
-        if: matrix.name == 'macos'
-        env:
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
-        run: |
-          # Remove preinstalled third-party taps that are unrelated to this build.
-          # Use --force so taps with installed formulae are removed without error.
-          for tap in aws/tap azure/bicep hashicorp/tap; do
-            if brew tap | grep -qx "$tap"; then
-              brew untap --force "$tap" 2>/dev/null || true
-            fi
-          done
-          brew update 2>/dev/null || true
-          CMAKE_VENV="$RUNNER_TEMP/cmake-venv"
-          python3 -m venv "$CMAKE_VENV"
-          "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir --upgrade pip
-          "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir "cmake==4.2.0"
-          echo "$CMAKE_VENV/bin" >> "$GITHUB_PATH"
 
       - name: Install native MinGW-w64 toolchain (winlibs) and tools
         if: matrix.name == 'windows' && matrix.arch == 'x86_64'
@@ -249,25 +235,6 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINLIBS_BIN=$($gcc.DirectoryName)"
           Add-Content -Path $env:GITHUB_PATH -Value $gcc.DirectoryName
 
-          # Install pinned CMake in a Python virtualenv and prepend it to PATH.
-          $cmakeVenv = Join-Path $env:RUNNER_TEMP "cmake-venv"
-          py -3 -m venv $cmakeVenv
-          & "$cmakeVenv\Scripts\python.exe" -m pip install --no-cache-dir --upgrade pip
-          & "$cmakeVenv\Scripts\python.exe" -m pip install --no-cache-dir "cmake==4.2.0"
-          Add-Content -Path $env:GITHUB_PATH -Value "$cmakeVenv\Scripts"
-          & "$cmakeVenv\Scripts\cmake.exe" --version
-
-      - name: Install CMake on Windows arm64
-        if: matrix.name == 'windows' && matrix.arch == 'arm64'
-        shell: powershell
-        run: |
-          $cmakeVenv = Join-Path $env:RUNNER_TEMP 'cmake-venv'
-          py -3 -m venv $cmakeVenv
-          & "$cmakeVenv\Scripts\python.exe" -m pip install --no-cache-dir --upgrade pip
-          & "$cmakeVenv\Scripts\python.exe" -m pip install --no-cache-dir "cmake==4.2.0"
-          Add-Content -Path $env:GITHUB_PATH -Value "$cmakeVenv\Scripts"
-          & "$cmakeVenv\Scripts\cmake.exe" --version
-
       - name: Resolve Visual Studio environment for Windows arm64
         if: matrix.name == 'windows' && matrix.arch == 'arm64'
         shell: powershell
@@ -323,6 +290,10 @@ jobs:
           Write-Host "Using vendored Ninja executable: $vendoredNinja"
 
       # Build jobs (Non-Windows)
+      - name: Install native CMake
+        if: matrix.name != 'linux'
+        uses: ./.workflow-tools/.github/actions/setup-cmake
+
       - name: Configure (macOS)
         if: matrix.name == 'macos'
         run: |
@@ -496,6 +467,13 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
           persist-credentials: false
 
+      - name: Checkout workflow tooling
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-tools
+          persist-credentials: false
+
       - name: Verify the tag matches the source version
         run: |
           source_version=$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' src/common/version.h)
@@ -512,18 +490,18 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Install native CMake
+        uses: ./.workflow-tools/.github/actions/setup-cmake
+
       - name: Generate SBOM (CycloneDX)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ninja-build libcurl4-openssl-dev libssl-dev python3-venv
-          python3 -m venv "$RUNNER_TEMP/cmake-venv"
-          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install --no-cache-dir 'cmake==4.2.0'
-          cmake="$RUNNER_TEMP/cmake-venv/bin/cmake"
-          "$cmake" -S . -B "$RUNNER_TEMP/spring2-devtools" -G Ninja \
+            ninja-build libcurl4-openssl-dev libssl-dev
+          cmake -S . -B "$RUNNER_TEMP/spring2-devtools" -G Ninja \
             -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_COMPILER_CACHE=OFF \
             -DSPRING_ENABLE_PRECOMPILED_HEADERS=OFF
-          "$cmake" --build "$RUNNER_TEMP/spring2-devtools" --target spring-generate-sbom --parallel 2
+          cmake --build "$RUNNER_TEMP/spring2-devtools" --target spring-generate-sbom --parallel 2
           "$RUNNER_TEMP/spring2-devtools/spring-generate-sbom" \
             --output release/sbom.cdx.json \
             --tag "$RELEASE_TAG" \

@@ -20,7 +20,7 @@ ctest --preset tests
 ctest --test-dir out/build --output-on-failure --tests-regex '^unit_concurrency$'
 ```
 
-The `dev` and `tests` presets use separate Ninja build directories. Doctest suites are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives. The `cppcheck_driver`, `mint_fixtures`, and `sbom_generator` tests exercise developer tools.
+The `dev` and `tests` presets use separate Ninja build directories. Doctest suites are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives.
 
 GNU Make provides shortcuts (on Windows, run from a configured compiler environment):
 
@@ -30,7 +30,6 @@ make build       # Release executable
 make dev         # Debug executable, C API library, and tests
 make test        # Build and run all CTest tests, including C API
 make test-unit
-make test-support
 make test-integration
 make test-capi
 make test-smoke
@@ -56,7 +55,7 @@ These use separate `out/build/release`, `out/build/make-dev`, `out/build/make-fu
 
 The `make-dev` configuration includes benchmark targets in its compilation database for editor and lint support; `make dev` and `make test` do not build or run them.
 
-`make test-support` runs the developer-tool tests; `make test-integration` also runs the independent archive-spec reader. Fuzzing is separate from `make test`: it requires Clang and libFuzzer on Linux, seeds and mutates `out/fuzz-corpus/make`, and runs each of the five fuzzers for at most 10,000 inputs or 60 seconds. Crash artifacts are retained under that corpus directory.
+`make test-integration` also runs the independent archive-spec reader. The C API integration test remains a separate `make test-capi` target. Fuzzing is separate from `make test`: it requires Clang and libFuzzer on Linux, seeds and mutates `out/fuzz-corpus/make`, and runs each of the five fuzzers for at most 10,000 inputs or 60 seconds. Crash artifacts are retained under that corpus directory.
 
 Benchmarks are separate from tests and use a Release build. The default `make bench` runs quick, regression, and vendor benchmarks sequentially; large-data and legacy comparisons are opt-in. The memory and disk comparisons may download large datasets, thread/CRC requires those inputs, and legacy comparison also requires a legacy SPRING executable. Pass vendor options with `VENDOR_ARGS`, for example `make bench-vendor-xxhash VENDOR_ARGS="--seconds 0.1 --budget 60"`.
 
@@ -90,6 +89,8 @@ out/build/spring-cppcheck
 ```
 
 Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `spring-clang-tidy --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `cmake --build out/build --target spring-valgrind-smoke` and then `out/build/spring-valgrind-smoke` for leak checks.
+
+CI checks formatting with native clang-format 23. CI, release, and benchmark workflows install CMake 4.2.0 from checksum-verified native archives.
 
 Clangd diagnostics are suppressed for historical code under `deprecated/`; this does not change compiler or command-line lint diagnostics.
 

@@ -242,26 +242,16 @@ auto jobs_count() -> unsigned int {
   return cpu > 1 ? cpu - 1 : 1;
 }
 
-auto source_kind(const fs::path &path) -> int {
+auto is_cpp_source(const fs::path &path) -> bool {
   const auto extension = lower(path.extension().string());
-  if (extension == ".py")
-    return 2;
-  if (extension == ".c" || extension == ".cc" || extension == ".cpp" ||
-      extension == ".cxx" || extension == ".h" || extension == ".hh" ||
-      extension == ".hpp" || extension == ".hxx")
-    return 1;
-  return 0;
+  return extension == ".c" || extension == ".cc" || extension == ".cpp" ||
+         extension == ".cxx" || extension == ".h" || extension == ".hh" ||
+         extension == ".hpp" || extension == ".hxx";
 }
 
-struct Sources {
-  std::vector<fs::path> cpp;
-  std::vector<fs::path> python;
-};
-
 auto collect_sources(const std::vector<fs::path> &targets, bool include_headers)
-    -> Sources {
+    -> std::vector<fs::path> {
   std::set<fs::path> cpp;
-  std::set<fs::path> python;
   for (const auto &target : targets) {
     const auto path =
         fs::weakly_canonical(target.is_absolute() ? target : kRoot / target);
@@ -270,27 +260,22 @@ auto collect_sources(const std::vector<fs::path> &targets, bool include_headers)
         if (!it->is_regular_file())
           continue;
         const auto file = it->path();
-        const auto kind = source_kind(file);
         const auto ext = lower(file.extension().string());
         const auto generated =
             std::any_of(file.begin(), file.end(),
                         [](const auto &part) { return part == "CMakeFiles"; });
-        if (kind == 1 && !generated &&
+        if (is_cpp_source(file) && !generated &&
             (include_headers || ext == ".c" || ext == ".cc" || ext == ".cpp" ||
              ext == ".cxx")) {
           cpp.insert(fs::weakly_canonical(it->path()));
-        } else if (kind == 2) {
-          python.insert(fs::weakly_canonical(it->path()));
         }
       }
     } else if (fs::is_regular_file(path)) {
-      if (source_kind(path) == 1)
+      if (is_cpp_source(path))
         cpp.insert(path);
-      if (source_kind(path) == 2)
-        python.insert(path);
     }
   }
-  return {{cpp.begin(), cpp.end()}, {python.begin(), python.end()}};
+  return {cpp.begin(), cpp.end()};
 }
 
 auto discover_system_includes(tidy::CommandRunner &runner)
@@ -688,8 +673,8 @@ auto main(int argc, char **argv) -> int {
     const auto count = jobs_count();
     const auto sources =
         collect_sources(options.targets, options.include_headers);
-    if (sources.cpp.empty() && sources.python.empty()) {
-      std::cout << "No C/C++ or Python source files found to lint.\n";
+    if (sources.empty()) {
+      std::cout << "No C/C++ source files found to lint.\n";
       return 0;
     }
     tidy::CommandRunner runner;
@@ -710,26 +695,24 @@ auto main(int argc, char **argv) -> int {
     std::vector<fs::path> standalone;
     std::map<std::string, std::string> fingerprints;
     const auto db_dir = options.build_dir / "tidy_db";
-    if (!sources.cpp.empty()) {
-      const auto source = compile_database_path(options.build_dir, runner);
-      if (fs::exists(build_db)) {
-        clang_cl = tidy::compile_database_uses_clang_cl(
-            tidy::read_compile_database(build_db));
-      }
-      auto database =
-          tidy::sanitize_compile_database(tidy::read_compile_database(source));
-      fs::create_directories(db_dir);
-      database.entries.save(db_dir / "compile_commands.json");
-      fingerprints = std::move(database.fingerprints);
-      for (const auto &path : sources.cpp) {
-        (fingerprints.count(tidy::normalize_path(path)) != 0 ? matched
-                                                             : standalone)
-            .push_back(path);
-      }
-      if (matched.empty() && !standalone.empty()) {
-        std::cerr << "No files matched compile_commands.json; using standalone "
-                     "clang-tidy driver flags for unmatched sources.\n";
-      }
+    const auto source = compile_database_path(options.build_dir, runner);
+    if (fs::exists(build_db)) {
+      clang_cl = tidy::compile_database_uses_clang_cl(
+          tidy::read_compile_database(build_db));
+    }
+    auto database =
+        tidy::sanitize_compile_database(tidy::read_compile_database(source));
+    fs::create_directories(db_dir);
+    database.entries.save(db_dir / "compile_commands.json");
+    fingerprints = std::move(database.fingerprints);
+    for (const auto &path : sources) {
+      (fingerprints.count(tidy::normalize_path(path)) != 0 ? matched
+                                                           : standalone)
+          .push_back(path);
+    }
+    if (matched.empty() && !standalone.empty()) {
+      std::cerr << "No files matched compile_commands.json; using standalone "
+                   "clang-tidy driver flags for unmatched sources.\n";
     }
     std::vector<tidy::LintJob> jobs;
     for (const auto &path : matched) {
@@ -758,24 +741,6 @@ auto main(int argc, char **argv) -> int {
       jobs.push_back(
           {"Running clang-tidy on standalone file " + path.string() + ".",
            std::move(command), true, "", false});
-    }
-    if (!sources.python.empty()) {
-      std::vector<std::string> python;
-#ifdef _WIN32
-      if (const auto launcher = spring::dev::find_executable("py")) {
-        python = {launcher->string(), "-3"};
-      } else {
-        python = {required_command({"python", "python3"}, "python").string()};
-      }
-#else
-      python = {required_command({"python3", "python"}, "python").string()};
-#endif
-      for (const auto &path : sources.python) {
-        auto command = python;
-        command.insert(command.end(), {"-m", "py_compile", path.string()});
-        jobs.push_back({"Checking Python syntax in " + path.string() + ".",
-                        std::move(command), false, "", false});
-      }
     }
     std::optional<tidy::LintCache> cache;
     if (!options.no_cache) {

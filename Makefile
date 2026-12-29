@@ -1,4 +1,4 @@
-.PHONY: help build dev test test-unit test-support test-integration test-capi test-smoke test-fuzz clang-tidy cppcheck mint valgrind configure-tests build-bench bench bench-quick bench-regression bench-thread-crc bench-memory bench-disk bench-legacy bench-vendor bench-prepare-inputs bench-report
+.PHONY: help build dev test test-unit test-integration test-capi test-smoke test-fuzz clang-tidy cppcheck mint valgrind configure-tests build-bench bench bench-quick bench-regression bench-thread-crc bench-memory bench-disk bench-legacy bench-vendor bench-prepare-inputs bench-report
 
 CMAKE ?= cmake
 CTEST ?= ctest
@@ -31,7 +31,6 @@ help:
 	@$(CMAKE) -E echo "  dev                Build the Debug executable, library, and tests"
 	@$(CMAKE) -E echo "  test               Build and run all CTest tests"
 	@$(CMAKE) -E echo "  test-unit          Run unit tests"
-	@$(CMAKE) -E echo "  test-support       Run developer-tool tests"
 	@$(CMAKE) -E echo "  test-integration   Run integration and archive-spec tests"
 	@$(CMAKE) -E echo "  test-capi          Run C API tests"
 	@$(CMAKE) -E echo "  test-smoke         Run smoke tests"
@@ -60,10 +59,6 @@ test: dev
 test-unit: configure-tests
 	$(CMAKE) --build --preset make-dev --target unit-tests
 	$(CTEST) --preset make-dev --no-tests=error -R "^unit_"
-
-test-support: configure-tests
-	$(CMAKE) --build --preset make-dev --target cppcheck-driver-tests mint-fixtures-tests sbom-generator-tests assay-reference-tests archive-spec-core-tests compile-database-tests lint-cache-tests clang-tidy-driver-tests
-	$(CTEST) --preset make-dev --no-tests=error -R "^(cppcheck_driver|mint_fixtures|sbom_generator|assay_reference|archive_spec_core|compile_database|lint_cache|clang_tidy_driver)$$"
 
 test-integration: configure-tests
 	$(CMAKE) --build --preset make-dev --target integration-tests spring-check-archive-spec

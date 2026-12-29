@@ -1,0 +1,20 @@
+name: Install native CMake
+description: Install the pinned CMake release without a Python runtime
+runs:
+  using: composite
+  steps:
+    - name: Install CMake on Linux or macOS
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        cmake_bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-cmake.sh" "$RUNNER_TEMP/cmake-native")
+        "$cmake_bin/cmake" --version
+        echo "$cmake_bin" >> "$GITHUB_PATH"
+    - name: Install CMake on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $cmakeBin = & "$env:GITHUB_ACTION_PATH\..\..\scripts\install-cmake.ps1" -Destination "$env:RUNNER_TEMP\cmake-native"
+        & "$cmakeBin\cmake.exe" --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Add-Content -Path $env:GITHUB_PATH -Value $cmakeBin

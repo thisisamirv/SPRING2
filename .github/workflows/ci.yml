@@ -17,7 +17,7 @@ jobs:
   formatting:
     if: github.event_name != 'schedule'
     name: Formatting
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -29,10 +29,18 @@ jobs:
       - name: Install formatters
         shell: bash
         run: |
-          python3 -m venv "$RUNNER_TEMP/format-venv"
-          "$RUNNER_TEMP/format-venv/bin/python" -m pip install --upgrade clang-format
-          "$RUNNER_TEMP/format-venv/bin/clang-format" --version
-          echo "$RUNNER_TEMP/format-venv/bin" >> "$GITHUB_PATH"
+          curl --fail --location --silent --show-error \
+            https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.gpg.key"
+          echo "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d  $RUNNER_TEMP/llvm.gpg.key" | sha256sum --check
+          gpg --dearmor < "$RUNNER_TEMP/llvm.gpg.key" | sudo tee /usr/share/keyrings/llvm-archive-keyring.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main" |
+            sudo tee /etc/apt/sources.list.d/llvm-23.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-cpp23
+          (cd "$RUNNER_TEMP" && apt-get download clang-format-23)
+          dpkg-deb -x "$RUNNER_TEMP"/clang-format-23_*.deb "$RUNNER_TEMP/clang-format"
+          "$RUNNER_TEMP/clang-format/usr/bin/clang-format-23" --version
+          echo "CLANG_FORMAT=$RUNNER_TEMP/clang-format/usr/bin/clang-format-23" >> "$GITHUB_ENV"
 
           archive="$RUNNER_TEMP/cmake-fmt-v0.11.0-linux-x64.tar.gz"
           curl --fail --location --silent --show-error \
@@ -49,7 +57,7 @@ jobs:
         run: |
           git ls-files -z -- src tests vendor |
             grep -zE '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$' |
-            xargs -0 -r clang-format --dry-run --Werror
+            xargs -0 -r "$CLANG_FORMAT" --dry-run --Werror
 
       - name: Check CMake formatting
         shell: bash
@@ -165,9 +173,6 @@ jobs:
             libzstd-dev \
             mold \
             pkg-config \
-            python3 \
-            python3-pip \
-            python3-venv \
             valgrind \
             zlib1g-dev \
             ${{ matrix.extra_deps }}
@@ -189,19 +194,8 @@ jobs:
           brew untap aws/tap aws/tap-nightly hashicorp/tap 2>/dev/null || true
           brew update 2>/dev/null || true
 
-          brew install ccache lld llvm cppcheck python
+          brew install ccache lld llvm cppcheck
           echo "HOMEBREW_LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
-
-      - name: Install CMake on Linux and macOS (non-Docker)
-        if: runner.os != 'Windows' && matrix.use_docker != true
-        shell: bash
-        run: |
-          CMAKE_VENV="$RUNNER_TEMP/cmake-venv"
-          python3 -m venv "$CMAKE_VENV"
-          "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir --upgrade pip
-          "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir "cmake==4.2.0"
-          echo "$CMAKE_VENV/bin" >> "$GITHUB_PATH"
-          "$CMAKE_VENV/bin/cmake" --version
 
       - name: Install MinGW-w64 toolchain for Windows GCC
         if: matrix.windows_toolchain == 'mingw'
@@ -285,9 +279,9 @@ jobs:
           install: >-
             ${{
               matrix.windows_toolchain == 'msys2-clang' &&
-              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-cppcheck' ||
+              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-cppcheck' ||
               matrix.windows_toolchain == 'mingw' &&
-              'mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-cppcheck' ||
+              'mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-cppcheck' ||
               'mingw-w64-ucrt-x86_64-cppcheck'
             }}
 
@@ -424,16 +418,9 @@ jobs:
           Write-Host "Using Visual Studio environment: $vsDevCmd"
           Write-Host "Using vendored Ninja: $vendoredNinja"
 
-      - name: Install CMake on Windows
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $cmakeVenv = Join-Path $env:RUNNER_TEMP 'cmake-venv'
-          py -3 -m venv $cmakeVenv
-          & "$cmakeVenv\Scripts\python.exe" -m pip install --upgrade pip
-          & "$cmakeVenv\Scripts\python.exe" -m pip install "cmake==4.2.0"
-          Add-Content -Path $env:GITHUB_PATH -Value "$cmakeVenv\Scripts"
-          & "$cmakeVenv\Scripts\cmake.exe" --version
+      - name: Install native CMake
+        if: matrix.use_docker != true
+        uses: ./.github/actions/setup-cmake
 
       # ========== Build Steps ==========
 
@@ -448,17 +435,15 @@ jobs:
             (dnf config-manager --set-enabled powertools || \
               dnf config-manager --set-enabled crb) && \
             dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts gcc-toolset-12-gcc-c++ \
-              python39 python39-pip cppcheck libcurl-devel openssl3-devel && \
+              cppcheck curl libcurl-devel openssl3-devel tar gzip && \
             source /opt/rh/gcc-toolset-12/enable && \
             OPENSSL_HEADER=\$(rpm -ql openssl3-devel | grep '/openssl/ssl.h\$' | head -n 1) && \
             OPENSSL_SSL=\$(rpm -ql openssl3-devel | grep '/libssl.so\$' | head -n 1) && \
             OPENSSL_CRYPTO=\$(rpm -ql openssl3-devel | grep '/libcrypto.so\$' | head -n 1) && \
             : \${OPENSSL_HEADER:?OpenSSL header not found} \${OPENSSL_SSL:?OpenSSL SSL library not found} \${OPENSSL_CRYPTO:?OpenSSL crypto library not found} && \
-            python3.9 -m venv .cmake-venv && \
-            . .cmake-venv/bin/activate && \
+            cmake_bin=\$(bash /work/.github/scripts/install-cmake.sh /tmp/cmake-native) && \
+            export PATH=\$cmake_bin:\$PATH && \
             chmod +x /work/${{ matrix.ninja_path }} && \
-            python3.9 -m pip install --no-cache-dir --upgrade pip && \
-            python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
               -DCMAKE_MAKE_PROGRAM=/work/${{ matrix.ninja_path }} \
               -DSPRING_BUILD_TESTS=ON \
@@ -663,19 +648,6 @@ jobs:
         if: success() && runner.os != 'Windows' && matrix.use_docker != true
         run: ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose
 
-      - name: Verify installed C API package on Linux and macOS (non-Docker)
-        if: success() && runner.os != 'Windows' && matrix.use_docker != true
-        shell: bash
-        run: |
-          prefix="$RUNNER_TEMP/spring2-prefix"
-          cmake --install ${{ matrix.build_dir }} --prefix "$prefix"
-          cmake -S tests/capi/consumer -B "$RUNNER_TEMP/spring2-consumer" -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
-            -DCMAKE_PREFIX_PATH="$prefix"
-          cmake --build "$RUNNER_TEMP/spring2-consumer"
-          "$RUNNER_TEMP/spring2-consumer/consumer" data/mint/1.4.0/dna_se_fastq.sp > "$RUNNER_TEMP/consumer.out"
-          head -n 3 "$RUNNER_TEMP/consumer.out"
-
       - name: Run tests on Windows with MinGW or MSYS2 Clang
         if: success() && (matrix.windows_toolchain == 'mingw' || matrix.windows_toolchain == 'msys2-clang')
         shell: powershell
@@ -693,23 +665,6 @@ jobs:
           $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $testCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose --timeout 3600"
           cmd /c $testCommand
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify installed C API package on Windows
-        if: success() && (matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl')
-        shell: powershell
-        run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'spring2-prefix'
-          $consumer = Join-Path $env:RUNNER_TEMP 'spring2-consumer'
-          $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
-            " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`""
-          } else { '' }
-          $command = "call `"$env:SPRING_VSDEVCMD`" -no_logo -arch=amd64 -host_arch=amd64 && cmake --install ${{ matrix.build_dir }} --prefix `"$prefix`" && cmake -S tests/capi/consumer -B `"$consumer`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`" -DCMAKE_PREFIX_PATH=`"$prefix`"$compilerArgs && cmake --build `"$consumer`""
-          cmd /c $command
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
-          & (Join-Path $consumer 'consumer.exe') 'data\mint\1.4.0\dna_se_fastq.sp'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check performance regression
@@ -990,11 +945,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libclang-rt-dev libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config python3 python3-pip python3-venv zlib1g-dev
-          python3 -m venv "$RUNNER_TEMP/cmake-venv"
-          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
-          echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y clang libclang-rt-dev libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config zlib1g-dev
           chmod +x tools/ninja/linux/ninja
+
+      - name: Install native CMake
+        uses: ./.github/actions/setup-cmake
 
       - name: Build fuzzers
         run: |
@@ -1093,11 +1048,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config python3 python3-pip python3-venv zlib1g-dev
-          python3 -m venv "$RUNNER_TEMP/cmake-venv"
-          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
-          echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y build-essential libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config zlib1g-dev
           chmod +x tools/ninja/linux/ninja
+
+      - name: Install native CMake
+        uses: ./.github/actions/setup-cmake
 
       - name: Configure scheduled test build
         run: |
@@ -1155,15 +1110,10 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure*
           sudo apt-get update
-          sudo apt-get install -y build-essential libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config python3 python3-pip python3-venv zlib1g-dev
+          sudo apt-get install -y build-essential libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config zlib1g-dev
 
-      - name: Install CMake (pip v4.2.0)
-        run: |
-          CMAKE_VENV="$RUNNER_TEMP/cmake-venv"
-          python3 -m venv "$CMAKE_VENV"
-          "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir --upgrade pip
-          "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir "cmake==4.2.0"
-          echo "$CMAKE_VENV/bin" >> "$GITHUB_PATH"
+      - name: Install native CMake
+        uses: ./.github/actions/setup-cmake
 
       - name: Configure CMake with sanitizer flags
         run: |

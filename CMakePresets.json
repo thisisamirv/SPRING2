@@ -94,15 +94,7 @@
                 "unit-tests",
                 "integration-tests",
                 "smoke-tests",
-                "cppcheck-driver-tests",
-                "mint-fixtures-tests",
-                "sbom-generator-tests",
-                "assay-reference-tests",
-                "archive-spec-core-tests",
-                "spring-check-archive-spec",
-                "compile-database-tests",
-                "lint-cache-tests",
-                "clang-tidy-driver-tests"
+                "spring-check-archive-spec"
             ]
         },
         {

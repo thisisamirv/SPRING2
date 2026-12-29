@@ -1,7 +1,7 @@
 /*
- * Tests for the SPRING2 C API. Written in plain C on purpose: it proves that
- * include/spring2.h is valid C and that nothing needs a C++ runtime on
- * the caller's side.
+ * Integration tests for the SPRING2 C API. Written in plain C on purpose: it
+ * proves that include/spring2.h is valid C and that nothing needs a C++
+ * runtime on the caller's side.
  *
  * Usage: capi-tests <data/fixtures directory> <data/mint directory> <scratch
  * file path>

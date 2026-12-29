@@ -7,7 +7,7 @@ are included even when inactive on the current host. Build outputs, ignored
 files, and external dependencies are excluded.
 
 Counts are sites, not individual check names: 49 clang-tidy sites, no inline
-Cppcheck suppressions, 11 IWYU annotations, and no Python suppressions. The
+Cppcheck suppressions and 11 IWYU annotations. The
 compiler-warning and configuration sections are listed separately. An entry
 here does not imply that it is necessary or active in every configuration.
 
@@ -54,10 +54,6 @@ No inline suppressions. The remaining driver-level suppression is listed below.
 - [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): 43 KEEP `windows.h`
 - [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`
 - [vendor/libdeflate.c](../../vendor/libdeflate.c): 170 KEEP `TargetConditionals.h`; 173 KEEP `windows.h`
-
-## Python lint and type-check suppressions
-
-None.
 
 ## Compiler-warning directives
 
