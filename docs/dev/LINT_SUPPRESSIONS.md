@@ -6,7 +6,7 @@ to annotation lines; a range lists both endpoints. Platform-conditional entries
 are included even when inactive on the current host. Build outputs, ignored
 files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 55 clang-tidy sites, no inline
+Counts are sites, not individual check names: 57 clang-tidy sites, no inline
 Cppcheck suppressions, 11 IWYU annotations, and no Python suppressions. The
 compiler-warning and configuration sections are listed separately. An entry
 here does not imply that it is necessary or active in every configuration.
@@ -19,6 +19,7 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 ## Clang-tidy
 
 - [src/app/main.cpp](../../src/app/main.cpp): 47 NEXTLINE `modernize-deprecated-headers`
+- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): 34 NEXTLINE `bugprone-easily-swappable-parameters` (stable plugin ABI).
 - [src/archive/sha256.cpp](../../src/archive/sha256.cpp): 136–221 RANGE `portability-simd-intrinsics`
 - [src/capi/spring2_capi.cpp](../../src/capi/spring2_capi.cpp): 177, 281 NEXTLINE `cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays`; 331 NEXTLINE `bugprone-easily-swappable-parameters`
 - [src/common/bounded_access.h](../../src/common/bounded_access.h): 22 NEXTLINE `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`
@@ -27,9 +28,10 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 - [src/common/params.h](../../src/common/params.h): 75–203 RANGE `cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays`
 - [src/common/progress.h](../../src/common/progress.h): 65, 70 INLINE `cppcoreguidelines-macro-usage`
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 71 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr`
+- [src/compression/workflow/compression_workflow.cpp](../../src/compression/workflow/compression_workflow.cpp): 852 NEXTLINE `cppcoreguidelines-pro-type-member-init` (aggregate initialization supplies all reference wrappers).
 - [src/reorder/read_reordering_impl.h](../../src/reorder/read_reordering_impl.h): 2172 INLINE `cppcoreguidelines-owning-memory`
 - [src/resource/memory_budget.cpp](../../src/resource/memory_budget.cpp): 92–152 RANGE `cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic`; 169 NEXTLINE `misc-include-cleaner`
-- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 52 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 386 NEXTLINE `misc-const-correctness`; 602, 614, 1355 NEXTLINE and 1364–1385 RANGE `misc-include-cleaner`; 1373–1383 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
+- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 52 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 386 NEXTLINE `misc-const-correctness`; 606, 618, 1361 NEXTLINE and 1370–1391 RANGE `misc-include-cleaner`; 1379–1389 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
 - [tests/integration/integration_test_support.cpp](../../tests/integration/integration_test_support.cpp): 555, 558 NEXTLINE `bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe`
 - [tests/integration/reorder_integration_tests.cpp](../../tests/integration/reorder_integration_tests.cpp): 59 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 17 NEXTLINE `modernize-deprecated-headers`

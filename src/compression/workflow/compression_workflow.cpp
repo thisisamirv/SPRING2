@@ -847,6 +847,9 @@ void configure_disk_backed_mphf(compression_params &cp,
 
 template <typename StageMembers, typename StageFromDir,
           typename EnsureWorkspace, typename DiskCheck>
+// The reference wrappers have no default constructor and are initialized by
+// the aggregate initializer in encode_short_read_members.
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 struct short_read_encode_state {
   std::reference_wrapper<compression_params> cp;
   std::reference_wrapper<preprocess_artifact> preprocess_output;

@@ -561,7 +561,8 @@ void check_ordered_grouped_output(
   std::string decompress_cmd =
       spring_exe() + " -d -i " + q(dir + "/shared.sp") + " -o";
   for (const auto &path : ordered_outputs) {
-    decompress_cmd += " " + q(path);
+    decompress_cmd += ' ';
+    decompress_cmd += q(path);
   }
   run_spring(decompress_cmd + " -t 2");
   for (size_t i = 0; i < paths.size(); ++i) {

@@ -400,15 +400,19 @@ auto parse_memory_amount_bytes(const std::string_view text,
     unit = default_unit;
   }
 
+  constexpr uint64_t kKibibyte = 1024;
+  constexpr uint64_t kMebibyte = kKibibyte * kKibibyte;
+  constexpr uint64_t kGibibyte = kMebibyte * kKibibyte;
+  constexpr uint64_t kTebibyte = kGibibyte * kKibibyte;
   uint64_t multiplier = 1;
   if (unit == "K" || unit == "KB" || unit == "KIB") {
-    multiplier = 1ULL << 10U;
+    multiplier = kKibibyte;
   } else if (unit == "M" || unit == "MB" || unit == "MIB") {
-    multiplier = 1ULL << 20U;
+    multiplier = kMebibyte;
   } else if (unit == "G" || unit == "GB" || unit == "GIB") {
-    multiplier = 1ULL << 30U;
+    multiplier = kGibibyte;
   } else if (unit == "T" || unit == "TB" || unit == "TIB") {
-    multiplier = 1ULL << 40U;
+    multiplier = kTebibyte;
   } else if (unit != "B") {
     return std::nullopt;
   }

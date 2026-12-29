@@ -4,13 +4,34 @@
 
 #include <httplib.h>
 
+#include <algorithm>
 #include <cstddef>
-#include <cstdio>
+#include <cstring>
 #include <exception>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+
+namespace {
+
+void write_error(char *error, std::size_t capacity,
+                 std::string_view message) noexcept {
+  if (capacity == 0) {
+    return;
+  }
+  const auto size = std::min(message.size(), capacity - 1);
+  if (size != 0) {
+    std::memcpy(error, message.data(), size);
+  }
+  std::span<char>(error, capacity)[size] = '\0';
+}
+
+} // namespace
 
 extern "C" auto spring2_metadata_openssl_get_v1(
+    // The path and host order is part of the stable plugin ABI.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     const char *path, const char *host, unsigned short port, bool secure,
     bool (*sink)(const char *, std::size_t, void *), void *context, int *status,
     char *error, std::size_t error_capacity) noexcept -> int {
@@ -39,10 +60,9 @@ extern "C" auto spring2_metadata_openssl_get_v1(
     *status = response->status;
     return 0;
   } catch (const std::exception &exception) {
-    std::snprintf(error, error_capacity, "%s", exception.what());
+    write_error(error, error_capacity, exception.what());
   } catch (...) {
-    std::snprintf(error, error_capacity, "%s",
-                  "Unknown OpenSSL backend error.");
+    write_error(error, error_capacity, "Unknown OpenSSL backend error.");
   }
   return -1;
 }
@@ -51,13 +71,13 @@ extern "C" auto spring2_metadata_openssl_get_v1(
 
 #include <windows.h> // IWYU pragma: keep
 
-#include <corecrt_wstring.h>
 #include <errhandlingapi.h>
 #include <minwindef.h>
 #include <winhttp.h>
 
 #include <array>
 #include <cstddef>
+#include <cwchar>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -402,7 +422,7 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 namespace spring {
 namespace {
 
-constexpr std::size_t kMaxResponse = 1024 * 1024;
+constexpr std::size_t kMaxResponse = std::size_t{1024} * 1024U;
 
 struct library_closer {
   void operator()(void *library) const { dlclose(library); }

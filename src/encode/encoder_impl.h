@@ -666,8 +666,7 @@ template <size_t bitset_size> struct encoder_shard_worker {
       const std::span<const std::bitset<bitset_size>> &length_masks_row0_value,
       std::vector<std::string> &open_stream_errors_data_value,
       std::vector<encoded_metadata_buffer> &thread_metadata_outputs_value,
-      std::atomic<uint32_t> &total_reads_encoded_value,
-      int64_t thread_id_value)
+      std::atomic<uint32_t> &total_reads_encoded_value, int64_t thread_id_value)
       : reads_view(reads_view_value),
         dictionaries_view(dictionaries_view_value),
         read_orders_view(read_orders_view_value),
@@ -676,8 +675,7 @@ template <size_t bitset_size> struct encoder_shard_worker {
         read_locks_view(read_locks_view_value),
         dictionary_locks_view(dictionary_locks_view_value),
         reorder_artifact(reorder_artifact_value),
-        encoder_state(encoder_state_value),
-        egb(egb_value),
+        encoder_state(encoder_state_value), egb(egb_value),
         index_masks_data(index_masks_data_value),
         length_masks_row0(length_masks_row0_value),
         open_stream_errors_data(open_stream_errors_data_value),

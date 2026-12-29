@@ -8,12 +8,13 @@ fi
 
 corpus=$1
 spring2=${2:-${SPRING2_EXECUTABLE:-}}
-fixture=tests/data/compat/1.5.0/dna_se_fastq.sp
+fixture_dir=tests/data/compat/1.4.0
+fixture=$fixture_dir/dna_se_fastq.sp
 mkdir -p "$corpus"/{fastq,tar,metadata,blocks,archive,seed}
 cp tests/data/fixture_4.fastq tests/data/fixture_2.fasta "$corpus/fastq/"
 cp "$fixture" "$corpus/tar/"
-cp "$fixture" tests/data/compat/1.5.0/dna_se_fasta.sp \
-	tests/data/compat/1.5.0/dna_pe_fastq.sp "$corpus/archive/"
+cp "$fixture" "$fixture_dir/dna_se_fasta.sp" \
+	"$fixture_dir/dna_pe_fastq.sp" "$corpus/archive/"
 for version in 1.0.0 1.3.6 1.4.0; do
 	for format in dna_se_fastq dna_pe_fastq dna_se_fasta; do
 		cp "tests/data/compat/$version/$format.sp" \
@@ -71,7 +72,7 @@ PY
 	encode_seed() {
 		local name=$1
 		shift
-		"$spring2" -c "$@" -o "$corpus/archive/$name.sp" -t 1 -y dna
+		"$spring2" -c "$@" -o "$corpus/archive/$name.sp" -t 1
 	}
 
 	for mode in short long; do

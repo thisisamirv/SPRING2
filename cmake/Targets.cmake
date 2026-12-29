@@ -61,7 +61,11 @@ function(spring_enable_sra_metadata target_name)
         )
         set_source_files_properties(
             "${source_dir}/archive/inspection/metadata_http.cpp"
-            PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc"
+            PROPERTIES LANGUAGE OBJCXX
+        )
+        target_compile_options(
+            ${target_name}
+            PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
         )
         set_target_properties(
             ${target_name}
