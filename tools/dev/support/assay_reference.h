@@ -12,9 +12,13 @@ struct Config {
   std::vector<std::string> regions;
 };
 
-auto build(const std::filesystem::path &genome,
-           const std::filesystem::path &annotation, const Config &config,
-           unsigned int threads) -> std::string;
+struct Inputs {
+  std::filesystem::path genome;
+  std::filesystem::path annotation;
+};
+
+auto build(const Inputs &inputs, const Config &config, unsigned int threads)
+    -> std::string;
 auto default_config() -> Config;
 
 } // namespace assay_reference

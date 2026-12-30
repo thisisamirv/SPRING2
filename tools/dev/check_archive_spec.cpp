@@ -1,5 +1,6 @@
 #include "archive_spec.h"
 #include "bounded_access.h"
+#include "cleanup_error.h"
 #include "json.h"
 #include "json_writer.h"
 #include "platform.h"
@@ -160,16 +161,13 @@ public:
       std::error_code error;
       fs::remove(path_, error);
       if (error) {
-        // Destructors must not throw while reporting cleanup failures.
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-        static_cast<void>(std::fprintf(
-            stderr, "Cannot remove preview capture: %d\n", error.value()));
+        spring::dev::report_cleanup_error("Cannot remove preview capture: ",
+                                          error.value());
       }
       fs::remove(directory_, error);
       if (error) {
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-        static_cast<void>(std::fprintf(
-            stderr, "Cannot remove preview directory: %d\n", error.value()));
+        spring::dev::report_cleanup_error("Cannot remove preview directory: ",
+                                          error.value());
       }
     }
   }
@@ -346,9 +344,7 @@ void report(const std::vector<Entry> &entries) {
 }
 } // namespace
 
-// The standard main signature requires mutable argv.
-// NOLINTNEXTLINE(misc-const-correctness)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     const auto options =
         parse_args(std::span(argv, static_cast<std::size_t>(argc)));

@@ -1,5 +1,50 @@
 # Included from the top-level CMakeLists.txt.
 
+# libdeflate's C compiler requirements, including clang-cl's MSVC compatibility.
+if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang|MSVC)$"
+	AND NOT CMAKE_C_COMPILER_VERSION
+)
+	message(FATAL_ERROR "Cannot determine the C compiler version for libdeflate")
+endif()
+
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU"
+	AND CMAKE_C_COMPILER_VERSION VERSION_LESS 4.9
+)
+	message(FATAL_ERROR "libdeflate requires GCC 4.9 or newer")
+elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang"
+	AND CMAKE_C_COMPILER_VERSION VERSION_LESS 3.9
+)
+	message(FATAL_ERROR "libdeflate requires Clang 3.9 or newer")
+elseif(CMAKE_C_COMPILER_ID STREQUAL "AppleClang")
+	# CMake records __apple_build_version__ as the fourth version component.
+	if(NOT CMAKE_C_COMPILER_VERSION MATCHES
+		"^[0-9]+\\.[0-9]+\\.[0-9]+\\.([0-9]+)$"
+	)
+		message(FATAL_ERROR
+			"Cannot determine the Apple Clang build version for libdeflate"
+		)
+	endif()
+	if(CMAKE_MATCH_1 LESS 8000000)
+		message(FATAL_ERROR "libdeflate requires Apple Clang build 8000000 or newer")
+	endif()
+elseif(CMAKE_C_COMPILER_ID STREQUAL "MSVC"
+	AND CMAKE_C_COMPILER_VERSION VERSION_LESS 19.0
+)
+	message(FATAL_ERROR "libdeflate requires Visual Studio 2015 or newer")
+endif()
+
+if(CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+	if(NOT CMAKE_C_SIMULATE_VERSION)
+		message(FATAL_ERROR
+			"Cannot determine the MSVC compatibility version for libdeflate"
+		)
+	elseif(CMAKE_C_SIMULATE_VERSION VERSION_LESS 19.0)
+		message(FATAL_ERROR
+			"libdeflate requires MSVC compatibility version 19.0 or newer"
+		)
+	endif()
+endif()
+
 # =============================================================================
 # Runtime linking options
 # =============================================================================
@@ -122,6 +167,7 @@ add_library(spring_cloudflare_zlib STATIC "${build_vendor_dir}/zlib.c")
 # exported symbols separate so both libraries can coexist.
 target_compile_definitions(spring_cloudflare_zlib
 	PUBLIC
+		ZLIB_CONST
 		crc32=spring_zlib_crc32
 		gzbuffer=spring_zlib_gzbuffer
 		gzclose=spring_zlib_gzclose

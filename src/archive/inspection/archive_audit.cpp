@@ -36,16 +36,15 @@ auto copy_digest_array(std::span<const std::uint32_t, 2> values)
   return {spring::at(values, 0), spring::at(values, 1)};
 }
 
-void fill_reconstructed_digests(const NullDecompressionSink &sink,
-                                // The sink writes into these arrays via spans.
-                                // cppcheck-suppress constParameter
-                                // cppcheck-suppress constParameterReference
-                                reconstructed_stream_digests &digests) {
+auto read_reconstructed_digests(const NullDecompressionSink &sink)
+    -> reconstructed_stream_digests {
+  reconstructed_stream_digests digests;
   sink.get_digests({
       .sequence = digests.sequence,
       .quality = digests.quality,
       .id = digests.id,
   });
+  return digests;
 }
 
 auto verify_sink_digests(const NullDecompressionSink &sink,
@@ -57,7 +56,7 @@ auto verify_sink_digests(const NullDecompressionSink &sink,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
   if (channels.any()) {
-    fill_reconstructed_digests(sink, digests);
+    digests = read_reconstructed_digests(sink);
   }
   return verify_reconstructed_digests(
       channels, cp.read_info.digests_present, cp.encoding.paired_end,
@@ -168,8 +167,10 @@ auto audit_standard_artifact(
     -> audit_member_report {
   audit_member_report report;
   report.label = std::string(archive_label);
-  SPRING_LOG_DEBUG("Audit (standard) started for archive: " + report.label +
-                   " (in-memory)");
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Audit (standard) started for archive: " + report.label +
+            " (in-memory)");
+  });
 
   report.container =
       precomputed_container != nullptr
@@ -186,8 +187,9 @@ auto audit_standard_artifact(
 
   NullDecompressionSink sink;
   sink.set_digest_length_framed(report.cp.read_info.digest_length_framed);
-  SPRING_LOG_DEBUG("Audit decode thread limit: " +
-                   std::to_string(policy.num_threads));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Audit decode thread limit: " + std::to_string(policy.num_threads));
+  });
   execute_archive_decompression_plan(artifact, sink, report.cp,
                                      decompression_plan, policy.num_threads);
 
@@ -229,8 +231,9 @@ void audit_archive(const std::string &archive_path, const audit_policy &policy,
   if (policy.num_threads > 0) {
     budget.emplace(policy.num_threads);
   }
-  SPRING_LOG_DEBUG("Audit started for archive: " + archive_path +
-                   " (in-memory)");
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Audit started for archive: " + archive_path + " (in-memory)");
+  });
 
   std::unordered_map<std::string, std::string> top_level_files =
       read_all_files_from_tar_memory(archive_path);

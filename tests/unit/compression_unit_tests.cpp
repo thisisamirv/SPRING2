@@ -230,6 +230,31 @@ TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {
   }
 }
 
+TEST_CASE("zlib fast inflate handles zero and nonzero length extra bits") {
+  // Fixed-Huffman matches include lengths 3 (zero extra bits) and 12 (one).
+  std::array<Bytef, 29> compressed{
+      0x73, 0x04, 0x02, 0x64, 0x30, 0x0a, 0x46, 0x81, 0xa3, 0xa3,
+      0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3,
+      0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0x23, 0x00,
+  };
+  constexpr std::size_t kOutputSize = 552;
+  std::vector<Bytef> output(kOutputSize + 1);
+  z_stream stream{};
+  REQUIRE(inflateInit2(&stream, -MAX_WBITS) == Z_OK);
+  stream.next_in = compressed.data();
+  stream.avail_in = static_cast<uInt>(compressed.size());
+  stream.next_out = output.data();
+  stream.avail_out = static_cast<uInt>(output.size());
+  const int result = inflate(&stream, Z_FINISH);
+  const auto decoded_size = stream.total_out;
+  const int end_result = inflateEnd(&stream);
+  CHECK(result == Z_STREAM_END);
+  CHECK(end_result == Z_OK);
+  REQUIRE(decoded_size == kOutputSize);
+  CHECK(std::ranges::all_of(std::span(output).first(kOutputSize),
+                            [](Bytef value) { return value == 'A'; }));
+}
+
 TEST_CASE("zlib inflate handles matches at every distance class") {
   // Periodic data forces matches at distance == period, covering the
   // single-byte fill, the short-distance byte loop, and the 8/16-byte copies.

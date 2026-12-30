@@ -404,12 +404,14 @@ void detect_quality_header_format(
 
     quality_header_has_id_by_stream.at(stream_index) = line.length() > 1;
 
-    SPRING_LOG_DEBUG(
-        "Quality header detection: stream=" + std::to_string(stream_index + 1) +
-        ", plus_line_length=" + std::to_string(line.length()) + ", has_id=" +
-        std::string(quality_header_has_id_by_stream.at(stream_index)
-                        ? "true"
-                        : "false"));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Quality header detection: stream=" +
+              std::to_string(stream_index + 1) + ", plus_line_length=" +
+              std::to_string(line.length()) + ", has_id=" +
+              std::string(quality_header_has_id_by_stream.at(stream_index)
+                              ? "true"
+                              : "false"));
+    });
 
     reset_input_stream(
         input_files.at(stream_index), input_streams.at(stream_index),
@@ -651,7 +653,9 @@ auto detect_input_properties(const std::string &infile_1,
                              const std::string &infile_2, const bool paired_end,
                              const bool fasta_input)
     -> input_detection_summary {
-  SPRING_LOG_INFO("Auto-detecting read lengths and line endings ...");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return "Auto-detecting read lengths and line endings ...";
+  });
   input_detection_summary summary;
   detect_input_properties_in_file(infile_1, fasta_input, summary, 0);
   if (paired_end) {
@@ -875,7 +879,8 @@ auto log_stream_step(int stream_index, const stream_step_data &step,
   preprocess_step_log.append(std::to_string(step.reads_in_step));
   preprocess_step_log.append(", blocks_done=");
   preprocess_step_log.append(std::to_string(num_blocks_done));
-  SPRING_LOG_DEBUG(preprocess_step_log);
+  spring::Logger::log_debug_lazy(
+      [&]() -> const std::string & { return preprocess_step_log; });
 }
 
 auto update_ingest_progress(const prep_state &state) -> void {
@@ -1703,25 +1708,25 @@ auto finish_prepared_input(const prep_state &state) -> void {
   cp.read_info.paired_id_code = paired_id_code;
   cp.read_info.paired_id_match = paired_id_match;
   cp.read_info.quality_header_has_id = quality_header_has_id_by_stream.at(0);
-  cp.read_info.quality_header_has_id_by_stream[0] =
+  cp.read_info.quality_header_has_id_by_stream.at(0) =
       quality_header_has_id_by_stream.at(0);
-  cp.read_info.quality_header_has_id_by_stream[1] =
+  cp.read_info.quality_header_has_id_by_stream.at(1) =
       cp.encoding.paired_end ? quality_header_has_id_by_stream.at(1) : false;
   if (!cp.encoding.record_text_format) {
-    cp.encoding.use_crlf_by_stream[0] =
+    cp.encoding.use_crlf_by_stream.at(0) =
         observed_summary.use_crlf_by_stream.at(0);
-    cp.encoding.use_crlf_by_stream[1] =
+    cp.encoding.use_crlf_by_stream.at(1) =
         cp.encoding.paired_end ? observed_summary.use_crlf_by_stream.at(1)
                                : false;
   }
   cp.encoding.use_crlf =
-      cp.encoding.use_crlf_by_stream[0] ||
-      (cp.encoding.paired_end && cp.encoding.use_crlf_by_stream[1]);
+      cp.encoding.use_crlf_by_stream.at(0) ||
+      (cp.encoding.paired_end && cp.encoding.use_crlf_by_stream.at(1));
   cp.read_info.num_reads =
       static_cast<uint32_t>(num_reads.at(0) + num_reads.at(1));
-  cp.read_info.num_reads_clean[0] =
+  cp.read_info.num_reads_clean.at(0) =
       static_cast<uint32_t>(num_reads_clean.at(0));
-  cp.read_info.num_reads_clean[1] =
+  cp.read_info.num_reads_clean.at(1) =
       static_cast<uint32_t>(num_reads_clean.at(1));
   cp.read_info.max_readlen = max_readlen;
 
@@ -1764,32 +1769,42 @@ auto finish_prepared_input(const prep_state &state) -> void {
         output_artifact.archive_members);
   }
 
-  SPRING_LOG_DEBUG(
-      "Preprocess complete: num_reads=" +
-      std::to_string(cp.read_info.num_reads) +
-      ", num_reads_clean_1=" + std::to_string(cp.read_info.num_reads_clean[0]) +
-      ", num_reads_clean_2=" + std::to_string(cp.read_info.num_reads_clean[1]) +
-      ", max_readlen=" + std::to_string(cp.read_info.max_readlen) +
-      ", sequence_crc_1=" + std::to_string(cp.read_info.sequence_crc[0]) +
-      ", sequence_crc_2=" + std::to_string(cp.read_info.sequence_crc[1]) +
-      ", quality_crc_1=" + std::to_string(cp.read_info.quality_crc[0]) +
-      ", quality_crc_2=" + std::to_string(cp.read_info.quality_crc[1]) +
-      ", id_crc_1=" + std::to_string(cp.read_info.id_crc[0]) +
-      ", id_crc_2=" + std::to_string(cp.read_info.id_crc[1]));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "Preprocess complete: num_reads=" +
+        std::to_string(cp.read_info.num_reads) + ", num_reads_clean_1=" +
+        std::to_string(cp.read_info.num_reads_clean.at(0)) +
+        ", num_reads_clean_2=" +
+        std::to_string(cp.read_info.num_reads_clean.at(1)) +
+        ", max_readlen=" + std::to_string(cp.read_info.max_readlen) +
+        ", sequence_crc_1=" + std::to_string(cp.read_info.sequence_crc.at(0)) +
+        ", sequence_crc_2=" + std::to_string(cp.read_info.sequence_crc.at(1)) +
+        ", quality_crc_1=" + std::to_string(cp.read_info.quality_crc.at(0)) +
+        ", quality_crc_2=" + std::to_string(cp.read_info.quality_crc.at(1)) +
+        ", id_crc_1=" + std::to_string(cp.read_info.id_crc.at(0)) +
+        ", id_crc_2=" + std::to_string(cp.read_info.id_crc.at(1)));
+  });
 
-  SPRING_LOG_INFO("Max Read length: " +
-                  format_uint_with_commas(cp.read_info.max_readlen));
-  SPRING_LOG_INFO("Total number of reads: " +
-                  format_uint_with_commas(cp.read_info.num_reads));
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Max Read length: " +
+            format_uint_with_commas(cp.read_info.max_readlen));
+  });
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Total number of reads: " +
+            format_uint_with_commas(cp.read_info.num_reads));
+  });
 
   if (cp.encoding.paired_end) {
-    SPRING_LOG_INFO("Total number of reads without N: " +
-                    format_uint_with_commas(static_cast<uint64_t>(
-                        cp.read_info.num_reads_clean[0] +
-                        cp.read_info.num_reads_clean[1])));
-    SPRING_LOG_INFO(
-        "Paired id match code: " +
-        std::to_string(static_cast<int>(cp.read_info.paired_id_code)));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Total number of reads without N: " +
+              format_uint_with_commas(
+                  static_cast<uint64_t>(cp.read_info.num_reads_clean.at(0)) +
+                  cp.read_info.num_reads_clean.at(1)));
+    });
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Paired id match code: " +
+              std::to_string(static_cast<int>(cp.read_info.paired_id_code)));
+    });
   }
 }
 
@@ -1854,18 +1869,21 @@ auto log_preprocess_start(const std::string &infile_1,
                           const std::string &infile_2,
                           const compression_params &cp, bool fasta_input)
     -> void {
-  SPRING_LOG_DEBUG(
-      "Preprocess start: input1=" + infile_1 +
-      (cp.encoding.paired_end ? (", input2=" + infile_2) : std::string()) +
-      ", long_mode=" + std::string(cp.encoding.long_flag ? "true" : "false") +
-      ", paired_end=" + std::string(cp.encoding.paired_end ? "true" : "false") +
-      ", preserve_order=" +
-      std::string(cp.encoding.preserve_order ? "true" : "false") +
-      ", preserve_id=" +
-      std::string(cp.encoding.preserve_id ? "true" : "false") +
-      ", preserve_quality=" +
-      std::string(cp.encoding.preserve_quality ? "true" : "false") +
-      ", fasta_input=" + std::string(fasta_input ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "Preprocess start: input1=" + infile_1 +
+        (cp.encoding.paired_end ? (", input2=" + infile_2) : std::string()) +
+        ", long_mode=" + std::string(cp.encoding.long_flag ? "true" : "false") +
+        ", paired_end=" +
+        std::string(cp.encoding.paired_end ? "true" : "false") +
+        ", preserve_order=" +
+        std::string(cp.encoding.preserve_order ? "true" : "false") +
+        ", preserve_id=" +
+        std::string(cp.encoding.preserve_id ? "true" : "false") +
+        ", preserve_quality=" +
+        std::string(cp.encoding.preserve_quality ? "true" : "false") +
+        ", fasta_input=" + std::string(fasta_input ? "true" : "false"));
+  });
 }
 
 auto input_file_bytes(const std::string &infile_1, const std::string &infile_2,
@@ -1940,13 +1958,15 @@ void detect_and_log_quality_header_formats(
           spring::at(cp.read_info.quality_header_has_id_by_stream, stream);
     }
   }
-  SPRING_LOG_DEBUG(
-      "Quality header formats: stream1=" +
-      std::string(quality_header_has_id_by_stream.at(0) ? "+ID" : "+") +
-      (cp.encoding.paired_end
-           ? (", stream2=" +
-              std::string(quality_header_has_id_by_stream.at(1) ? "+ID" : "+"))
-           : std::string()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Quality header formats: stream1=" +
+            std::string(quality_header_has_id_by_stream.at(0) ? "+ID" : "+") +
+            (cp.encoding.paired_end
+                 ? (", stream2=" +
+                    std::string(quality_header_has_id_by_stream.at(1) ? "+ID"
+                                                                      : "+"))
+                 : std::string()));
+  });
 }
 
 } // namespace
@@ -2032,10 +2052,11 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   detect_paired_id_pattern(input_files, input_streams, gzip_streams, paths, cp,
                            input_gzip_enabled, paired_id_code, paired_id_match);
   if (cp.encoding.paired_end && cp.encoding.preserve_id) {
-    SPRING_LOG_DEBUG(
-        "Paired ID pattern detection: code=" +
-        std::to_string(static_cast<int>(paired_id_code)) +
-        ", match=" + std::string(paired_id_match ? "true" : "false"));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Paired ID pattern detection: code=" +
+              std::to_string(static_cast<int>(paired_id_code)) +
+              ", match=" + std::string(paired_id_match ? "true" : "false"));
+    });
   }
 
   // Detect quality header format ("+ID" vs just "+")

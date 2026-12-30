@@ -32,7 +32,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <random>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -52,6 +51,12 @@ constexpr int kHalfTypicalReadLength = 75;
 constexpr int kExpectedCoarseMaxShift = 50;
 constexpr uint64_t kExpectedBitsetBytesPerRead = 40;
 constexpr std::chrono::seconds kExpectedProgressInterval{60};
+
+auto deterministic_test_values(uint64_t seed) {
+  return [seed, index = uint64_t{0}]() mutable {
+    return pthash::xxhash_64::hash(index++, seed);
+  };
+}
 
 auto settings(int max_readlen, int compression_level = kDefaultCompressionLevel,
               const char *max_shift_env = nullptr,
@@ -119,14 +124,13 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
   constexpr std::size_t kDeletedRead = 200;
   constexpr std::size_t kDeletedRangeBegin = 64;
   constexpr std::size_t kDeletedRangeEnd = 128;
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): deterministic test data
-  std::mt19937_64 random(kSeed);
+  auto next_value = deterministic_test_values(kSeed);
   std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   std::vector<bool> active(kReadCount, true);
   for (std::size_t i = 0; i < kReadCount; ++i) {
     ids.at(i) = static_cast<uint32_t>(i);
-    reads.at(i) = std::bitset<kReadBitsetBits>(random());
+    reads.at(i) = std::bitset<kReadBitsetBits>(next_value());
   }
   spring::detail::ReorderSecondaryBucket bucket(ids, reads);
   for (std::size_t i = kDeletedRangeBegin; i < kDeletedRangeEnd; ++i) {
@@ -136,13 +140,15 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
   bucket.erase(kDeletedRead);
   active.at(kDeletedRead) = false;
 
+  int trials_with_matches = 0;
   for (int trial = 0; trial < kTrials; ++trial) {
-    const uint64_t reference = random();
-    const uint64_t random_mask = random();
-    const uint64_t mask = trial % 2 == 0 ? random_mask & random() : random_mask;
-    const auto first = static_cast<uint32_t>(random() % kReadCount);
+    const uint64_t reference = next_value();
+    const uint64_t random_mask = next_value();
+    const uint64_t mask =
+        trial % 2 == 0 ? random_mask & next_value() : random_mask;
+    const auto first = static_cast<uint32_t>(next_value() % kReadCount);
     const auto last =
-        first + static_cast<uint32_t>(random() % (kReadCount - first));
+        first + static_cast<uint32_t>(next_value() % (kReadCount - first));
     std::vector<uint32_t> actual;
     CHECK_FALSE(
         bucket.find(reference, mask, first, last, [&](uint32_t read_id) {
@@ -153,6 +159,7 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
         expected_secondary_matches(reads, active, reference, mask, first, last);
     CHECK(actual == expected);
     if (!expected.empty()) {
+      ++trials_with_matches;
       uint32_t found = 0;
       CHECK(bucket.find(reference, mask, first, last, [&](uint32_t read_id) {
         found = read_id;
@@ -161,6 +168,8 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
       CHECK(found == expected.front());
     }
   }
+  CHECK(trials_with_matches > 0);
+  CHECK(trials_with_matches < kTrials);
 }
 
 TEST_CASE("Secondary index preserves the candidate snapshot limit") {
@@ -189,30 +198,36 @@ TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
   constexpr uint64_t kSeed = 1234;
   constexpr int kTrials = 100;
   constexpr uint32_t kDeletedRead = 64;
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): deterministic test data
-  std::mt19937_64 random(kSeed);
+  auto next_value = deterministic_test_values(kSeed);
   std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   std::vector<bool> active(kReadCount, true);
   for (std::size_t i = 0; i < kReadCount; ++i) {
     ids.at(i) = static_cast<uint32_t>(i);
-    reads.at(i) = std::bitset<kReadBitsetBits>(random());
+    reads.at(i) = std::bitset<kReadBitsetBits>(next_value());
   }
   spring::detail::ReorderSecondaryBucket bucket(ids, reads, kIndexedBits);
   bucket.erase(kDeletedRead);
   active.at(kDeletedRead) = false;
+  int trials_with_matches = 0;
   for (int trial = 0; trial < kTrials; ++trial) {
-    const uint64_t reference = random();
-    const uint64_t mask = random() & kIndexedBits;
+    const uint64_t reference = next_value();
+    const uint64_t mask = next_value() & kIndexedBits;
     std::vector<uint32_t> actual;
     CHECK_FALSE(
         bucket.find(reference, mask, 0, kReadCount - 1, [&](uint32_t read_id) {
           actual.push_back(read_id);
           return false;
         }));
-    CHECK(actual == expected_secondary_matches(reads, active, reference, mask,
-                                               0, kReadCount - 1));
+    const auto expected = expected_secondary_matches(reads, active, reference,
+                                                     mask, 0, kReadCount - 1);
+    CHECK(actual == expected);
+    if (!expected.empty()) {
+      ++trials_with_matches;
+    }
   }
+  CHECK(trials_with_matches > 0);
+  CHECK(trials_with_matches < kTrials);
 }
 
 TEST_CASE("Secondary index applies the exact mismatch threshold") {
@@ -825,8 +840,8 @@ TEST_CASE("disk reorder chunk sizing accounts for partition read IDs") {
 TEST_CASE("reorder rejects clean-read counts beyond the ID range") {
   spring::compression_params params;
   params.read_info.max_readlen = 1;
-  params.read_info.num_reads_clean[0] = std::numeric_limits<uint32_t>::max();
-  params.read_info.num_reads_clean[1] = 1;
+  params.read_info.num_reads_clean.at(0) = std::numeric_limits<uint32_t>::max();
+  params.read_info.num_reads_clean.at(1) = 1;
   CHECK_THROWS_WITH_AS(spring::reorder_main<kReadBitsetBits>(
                            spring::reorder_input_artifact{}, params),
                        "Clean read count exceeds reorder ID range.",

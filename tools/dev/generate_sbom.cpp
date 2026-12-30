@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include <ctime>
 #include <exception>
 #include <filesystem>
@@ -24,6 +25,8 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <bit>
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -199,17 +202,15 @@ auto sha1(const std::vector<unsigned char> &input)
   };
   std::unique_ptr<void, decltype(close_algorithm)> algorithm_guard(
       algorithm, close_algorithm);
-  ULONG object_size = 0;
+  alignas(ULONG) std::array<unsigned char, sizeof(ULONG)> object_size_bytes{};
   ULONG returned = 0;
-  // BCrypt's property API writes the native integer through a byte pointer.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  auto *object_size_bytes = reinterpret_cast<PUCHAR>(&object_size);
-  const auto property_status =
-      BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, object_size_bytes,
-                        static_cast<ULONG>(sizeof(object_size)), &returned, 0);
-  if (property_status < 0 || returned != sizeof(object_size)) {
+  const auto property_status = BCryptGetProperty(
+      algorithm, BCRYPT_OBJECT_LENGTH, object_size_bytes.data(),
+      static_cast<ULONG>(object_size_bytes.size()), &returned, 0);
+  if (property_status < 0 || returned != object_size_bytes.size()) {
     throw std::runtime_error("Cannot initialize UUID digest.");
   }
+  const auto object_size = std::bit_cast<ULONG>(object_size_bytes);
   std::vector<unsigned char> hash_object(object_size);
   BCRYPT_HASH_HANDLE hash_handle = nullptr;
   const auto create_status = BCryptCreateHash(
@@ -593,10 +594,7 @@ void validate_components(const fs::path &root) {
 }
 } // namespace
 
-// The standard main signature requires mutable argv; exceptions are caught
-// below.
-// NOLINTNEXTLINE(bugprone-exception-escape,misc-const-correctness)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     Options options =
         parse_args(std::span(argv, static_cast<std::size_t>(argc)));
@@ -631,7 +629,11 @@ auto main(int argc, char **argv) -> int {
               << artifacts.size() << " artifacts)\n";
     return 0;
   } catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("Unknown SBOM generation error\n", stderr));
     return 1;
   }
 }

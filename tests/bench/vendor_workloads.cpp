@@ -95,9 +95,7 @@ auto prepare_dataset(const benchmark::Options &options, const char *pattern)
                                       original_size) == LIBBSC_NO_ERROR,
                        "libbsc decompression failed");
     benchmark::require(restored == dataset.input, "libbsc round trip mismatch");
-    // Verify that the external decoder did not modify its input buffer.
-    // cppcheck-suppress knownConditionTrueFalse
-    benchmark::require(block == original_block,
+    benchmark::require(std::ranges::equal(block, original_block),
                        "libbsc decompression modified its input");
     benchmark::require(dataset.input ==
                            benchmark::make_bytes(options.size, pattern),
@@ -292,10 +290,9 @@ constexpr std::size_t kChecksumChunkRange = 997;
 auto inflate_with_zlib(const std::vector<unsigned char> &compressed,
                        std::vector<unsigned char> &output, int window_bits)
     -> void {
-  auto input = compressed;
   z_stream stream{};
-  stream.next_in = input.data();
-  stream.avail_in = static_cast<uInt>(input.size());
+  stream.next_in = compressed.data();
+  stream.avail_in = static_cast<uInt>(compressed.size());
   stream.next_out = output.data();
   stream.avail_out = static_cast<uInt>(output.size());
 
@@ -1364,8 +1361,6 @@ auto run(int argc, char **argv) -> int {
 
 } // namespace
 
-// The standard main signature requires mutable argv.
-// NOLINTNEXTLINE(misc-const-correctness)
 auto main(int argc, char **argv) -> int {
   try {
     if (argc < 2) {

@@ -3,10 +3,10 @@
 #include "benchmark_commands.h"
 
 #include <cstddef>
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,7 +34,8 @@ auto dispatch(const std::string &command, const std::vector<std::string> &args)
     return run_vendor(args);
   }
   if (!args.empty()) {
-    throw std::runtime_error(command + " takes no arguments.");
+    std::cerr << "spring-bench: " << command << " takes no arguments.\n";
+    return 1;
   }
   if (command == "regression") {
     return run_regression();
@@ -64,8 +65,6 @@ auto dispatch(const std::string &command, const std::vector<std::string> &args)
 } // namespace
 } // namespace spring::bench
 
-// All exceptions from dispatch are caught at this program boundary.
-// NOLINTNEXTLINE(bugprone-exception-escape)
 auto main(int argc, char **argv) -> int {
   try {
     if (argc <= 1) {
@@ -78,10 +77,12 @@ auto main(int argc, char **argv) -> int {
     const std::vector<std::string> args(remaining.begin(), remaining.end());
     return spring::bench::dispatch(arguments.front(), args);
   } catch (const std::exception &error) {
-    std::cerr << "spring-bench: " << error.what() << '\n';
+    (void)std::fputs("spring-bench: ", stderr);
+    (void)std::fputs(error.what(), stderr);
+    (void)std::fputc('\n', stderr);
     return 1;
   } catch (...) {
-    std::cerr << "spring-bench: unknown error\n";
+    (void)std::fputs("spring-bench: unknown error\n", stderr);
     return 1;
   }
 }

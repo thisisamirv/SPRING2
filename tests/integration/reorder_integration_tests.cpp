@@ -29,13 +29,12 @@ using test_support::check_bytes_equal;
 using test_support::create_custom_fastq;
 using test_support::create_gzip_copy;
 using test_support::create_late_long_fastq;
-using test_support::q;
 using test_support::read_file_binary;
 using test_support::run_spring;
 using test_support::sample_asset_path;
 using test_support::ScopedCoutCapture;
 using test_support::ScopedEnvVar;
-using test_support::spring_exe;
+using test_support::spring_binary;
 using test_support::system_status;
 using test_support::write_fastq_record;
 
@@ -133,10 +132,10 @@ TEST_CASE(
   create_gzip_copy(
       {.input_path = r2, .output_path = gz2, .level = kHighestGzipLevel});
 
-  run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
-             q(archive) + " -t 4 -r memory -q lossless --audit");
-  run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(out1) +
-             " " + q(out2) + " -t 4 --audit");
+  run_spring({spring_binary(), "-c", "--R1", gz1, "--R2", gz2, "-o", archive,
+              "-t", "4", "-r", "memory", "-q", "lossless", "--audit",});
+  run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", out1, out2,
+              "-t", "4", "--audit",});
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "complex gzip R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -153,10 +152,9 @@ TEST_CASE("Reorder stage info logs appear in verbose compression") {
   REQUIRE(fs::exists(input));
   fs::create_directories(test_dir);
 
-  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
-                          " 2>&1";
-  REQUIRE(system_status(cmd) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", input, "-o", archive,
+                         "-t", "1", "-m", "1024", "-v", "info"},
+                        log) == 0);
 
   const std::string log_contents = read_file_binary(log);
   // "Reordering reads" fires before the parallel region; "Reorder pass time:"
@@ -183,10 +181,9 @@ TEST_CASE("Maxshift cap log fires for reads longer than 100 bp") {
   create_custom_fastq(input, kMaxshiftRecords, false, false,
                       kMaxshiftReadLength);
 
-  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -l 5 -m 1024 -v info > " +
-                          q(log) + " 2>&1";
-  REQUIRE(system_status(cmd) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", input, "-o", archive,
+                         "-t", "1", "-l", "5", "-m", "1024", "-v", "info"},
+                        log) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(
@@ -206,10 +203,9 @@ TEST_CASE(
   REQUIRE(fs::exists(input));
   fs::create_directories(test_dir);
 
-  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 1 -r disk -v info > " +
-                          q(log) + " 2>&1";
-  REQUIRE(system_status(cmd) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", input, "-o", archive,
+                         "-t", "1", "-m", "1", "-r", "disk", "-v", "info"},
+                        log) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(log_contents.find("preprocess archive members to work directory") !=
@@ -251,8 +247,8 @@ TEST_CASE("Disk preprocessing removes only redundant paired ID blocks") {
         }
       }
 
-      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
-                 " -o " + q(archive) + " -t 1 -m 1 -r disk -q lossless");
+      run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
+                  "-t", "1", "-m", "1", "-r", "disk", "-q", "lossless",});
       const auto members = spring::read_all_files_from_tar_memory(archive);
       bool has_mate2_ids = false;
       for (const auto &[name, contents] : members) {
@@ -261,8 +257,8 @@ TEST_CASE("Disk preprocessing removes only redundant paired ID blocks") {
         }
       }
       CHECK(has_mate2_ids == !matching_ids);
-      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
-                 " " + q(out2) + " -t 1");
+      run_spring(
+          {spring_binary(), "-d", "-i", archive, "-o", out1, out2, "-t", "1"});
       check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                         "disk paired ID R1 round-trip");
       check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -290,10 +286,9 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
   const test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
-  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
-                          " 2>&1";
-  REQUIRE(system_status(cmd) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", input, "-o", archive,
+                         "-t", "1", "-m", "1024", "-v", "info"},
+                        log) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(log_contents.find("splitting") != std::string::npos);
@@ -302,10 +297,8 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
 
   // Verify the archive decompresses correctly even after chunked reorder.
   fs::create_directories(test_dir + "/decomp");
-  const std::string decomp_cmd = spring_exe() + " -d -i " + q(archive) +
-                                 " -o " + q(restored) + " > " + q(log) +
-                                 " 2>&1";
-  REQUIRE(system_status(decomp_cmd) == 0);
+  REQUIRE(system_status({spring_binary(), "-d", "-i", archive, "-o", restored},
+                        log) == 0);
   check_bytes_equal(read_file_binary(restored), read_file_binary(input),
                     "chunked reorder round-trip");
 
@@ -331,30 +324,28 @@ TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
   });
   const test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
-  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input) +
-                                   " -o " + q(archive) + " -t 1 -v info > " +
-                                   q(log) + " 2>&1";
-  REQUIRE(system_status(compress_cmd) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", input, "-o", archive,
+                         "-t", "1", "-v", "info"},
+                        log) == 0);
   const std::string log_contents = read_file_binary(log);
   CHECK(log_contents.find("chunks of up to 100 reads") != std::string::npos);
   CHECK(log_contents.find("Reorder chunk 1") != std::string::npos);
-  const std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) +
-                                     " -o " + q(restored) + " -t 1 > " +
-                                     q(log) + " 2>&1";
-  REQUIRE(system_status(decompress_cmd) == 0);
+  REQUIRE(system_status(
+              {spring_binary(), "-d", "-i", archive, "-o", restored, "-t", "1"},
+              log) == 0);
   check_bytes_equal(read_file_binary(restored), read_file_binary(input),
                     "mixed-length chunk round-trip");
   const std::string disk_archive = test_dir + "/disk.sp";
   const std::string disk_restored = test_dir + "/disk_restored.fastq";
-  const std::string disk_command =
-      spring_exe() + " -c --R1 " + q(input) + " -o " + q(disk_archive) +
-      " -r disk -m 4 -t 1 -v info > " + q(log) + " 2>&1";
-  REQUIRE(system_status(disk_command) == 0);
+  REQUIRE(
+      system_status({spring_binary(), "-c", "--R1", input, "-o", disk_archive,
+                     "-r", "disk", "-m", "4", "-t", "1", "-v", "info"},
+                    log) == 0);
   CHECK(read_file_binary(log).find(
             "Matching spilled singletons across reorder chunks") !=
         std::string::npos);
-  run_spring(spring_exe() + " -d -i " + q(disk_archive) + " -o " +
-             q(disk_restored) + " -t 1");
+  run_spring({spring_binary(), "-d", "-i", disk_archive, "-o", disk_restored,
+              "-t", "1",});
   check_bytes_equal(read_file_binary(disk_restored), read_file_binary(input),
                     "mixed-length disk chunk round-trip");
   fs::remove_all(test_dir);
@@ -419,12 +410,24 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     const test_support::ScopedEnvVar chunk_size(
         {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
 
-    const std::string compress_cmd =
-        spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
-        " -o " + q(archive) + " -t " + std::to_string(variant.threads) +
-        " -m " + variant.memory + (variant.expect_disk_path ? " -r disk" : "") +
-        " -q lossless --audit -v info > " + q(log) + " 2>&1";
-    const int compress_status = system_status(compress_cmd);
+    std::vector<std::string> compress_cmd{spring_binary(),
+                                          "-c",
+                                          "--R1",
+                                          input_r1,
+                                          "--R2",
+                                          input_r2,
+                                          "-o",
+                                          archive,
+                                          "-t",
+                                          std::to_string(variant.threads),
+                                          "-m",
+                                          variant.memory,};
+    if (variant.expect_disk_path) {
+      compress_cmd.insert(compress_cmd.end(), {"-r", "disk"});
+    }
+    compress_cmd.insert(compress_cmd.end(),
+                        {"-q", "lossless", "--audit", "-v", "info"});
+    const int compress_status = system_status(compress_cmd, log);
 
     REQUIRE(compress_status == 0);
     const std::string log_contents = read_file_binary(log);
@@ -435,9 +438,8 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
         std::string::npos;
     CHECK(used_disk_path == variant.expect_disk_path);
 
-    run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " +
-               q(output_r1) + " " + q(output_r2) + " -t " +
-               std::to_string(variant.threads));
+    run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", output_r1,
+                output_r2, "-t", std::to_string(variant.threads),});
     check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),
                       "paired multi-chunk R1 round-trip");
     check_bytes_equal(read_file_binary(output_r2), read_file_binary(input_r2),
@@ -487,16 +489,15 @@ TEST_CASE("Disk similarity partitions preserve paired variable-length reads") {
 
   const ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "7"});
-  const std::string command =
-      spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-      q(archive) + " -r disk -m 4 -t 1 -q lossless --audit -v info > " +
-      q(log) + " 2>&1";
-  REQUIRE(system_status(command) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o",
+                         archive, "-r", "disk", "-m", "4", "-t", "1", "-q",
+                         "lossless", "--audit", "-v", "info"},
+                        log) == 0);
   CHECK(read_file_binary(log).find(
             "Partitioning disk-backed reads by similarity") !=
         std::string::npos);
-  run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(out1) +
-             " " + q(out2) + " -t 1 --audit");
+  run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", out1, out2,
+              "-t", "1", "--audit",});
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "partitioned paired R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -553,18 +554,17 @@ TEST_CASE("Disk reorder matches singleton reads across original chunks") {
 
   const ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "128"});
-  const std::string command =
-      spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-      q(archive) + " -r disk -m 4 -t 1 -q lossless --audit -v info > " +
-      q(log) + " 2>&1";
-  REQUIRE(system_status(command) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o",
+                         archive, "-r", "disk", "-m", "4", "-t", "1", "-q",
+                         "lossless", "--audit", "-v", "info"},
+                        log) == 0);
   const std::string contents = read_file_binary(log);
   const std::string marker = "Cross-chunk reorder incorporated ";
   const auto pos = contents.find(marker);
   REQUIRE(pos != std::string::npos);
   CHECK(std::stoul(contents.substr(pos + marker.size())) > 0);
-  run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(out1) +
-             " " + q(out2) + " -t 1 --audit");
+  run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", out1, out2,
+              "-t", "1", "--audit",});
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "cross-chunk paired R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -583,15 +583,14 @@ TEST_CASE("Disk reorder skips cross-chunk matching for a one-read cap") {
   create_custom_fastq(input, 4, false, false, kReadLength);
   const ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "1"});
-  const std::string command = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                              q(archive) + " -r disk -m 4 -t 1 -v info > " +
-                              q(log) + " 2>&1";
-  REQUIRE(system_status(command) == 0);
+  REQUIRE(system_status({spring_binary(), "-c", "--R1", input, "-o", archive,
+                         "-r", "disk", "-m", "4", "-t", "1", "-v", "info"},
+                        log) == 0);
   const std::string contents = read_file_binary(log);
   CHECK(contents.find("Reorder chunk 2") != std::string::npos);
   CHECK(contents.find("Matching spilled singletons across reorder chunks") ==
         std::string::npos);
-  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output));
+  run_spring({spring_binary(), "-d", "-i", archive, "-o", output});
   check_bytes_equal(read_file_binary(output), read_file_binary(input),
                     "one-read chunk round-trip");
   fs::remove_all(test_dir);
@@ -635,9 +634,8 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
 
   // Verify round-trip correctness after chunked spill reorder.
   fs::create_directories(test_dir + "/decomp");
-  const std::string decomp_cmd =
-      spring_exe() + " -d -i " + q(archive) + " -o " + q(restored);
-  REQUIRE(system_status(decomp_cmd) == 0);
+  REQUIRE(system_status(
+              {spring_binary(), "-d", "-i", archive, "-o", restored}) == 0);
   check_bytes_equal(read_file_binary(restored), read_file_binary(input),
                     "chunked spill reorder round-trip");
 

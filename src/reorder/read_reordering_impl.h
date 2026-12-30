@@ -1210,10 +1210,12 @@ struct reorder_progress_state {
         const auto elapsed_s =
             std::chrono::duration_cast<std::chrono::seconds>(now - start)
                 .count();
-        SPRING_LOG_INFO("Reorder pass: " +
-                        format_uint_with_commas(std::min(placed, numreads)) +
-                        "/" + format_uint_with_commas(numreads) + " reads, " +
-                        std::to_string(elapsed_s) + " s elapsed");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return ("Reorder pass: " +
+                  format_uint_with_commas(std::min(placed, numreads)) + "/" +
+                  format_uint_with_commas(numreads) + " reads, " +
+                  std::to_string(elapsed_s) + " s elapsed");
+        });
       }
     }
     return static_cast<float>(snapshot.unmatched_in_window) >
@@ -1250,10 +1252,11 @@ void build_reorder_secondary_indexes(
             return total + index.bucket_count();
           });
       if (bucket_count != 0) {
-        SPRING_LOG_INFO("Reorder secondary index: " +
-                        format_uint_with_commas(bucket_count) + " buckets, " +
-                        format_uint_with_commas(initial_budget - budget) +
-                        " bytes");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return ("Reorder secondary index: " +
+                  format_uint_with_commas(bucket_count) + " buckets, " +
+                  format_uint_with_commas(initial_budget - budget) + " bytes");
+        });
       }
     }
   }
@@ -1852,8 +1855,10 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
 
   if (recovered_singletons > 0) {
     unmatched_counts_data.at(0) += recovered_singletons;
-    SPRING_LOG_DEBUG("Recovered leftover reorder reads as singletons: " +
-                     format_uint_with_commas(recovered_singletons));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Recovered leftover reorder reads as singletons: " +
+              format_uint_with_commas(recovered_singletons));
+    });
   }
 
   artifact.singleton_order_bytes.clear();
@@ -1864,8 +1869,10 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       artifact.singleton_order_bytes.size() / sizeof(uint32_t));
   const uint32_t unmatched_total = std::accumulate(
       unmatched_counts.begin(), unmatched_counts.end(), uint32_t{0});
-  SPRING_LOG_INFO("Reordering done, " +
-                  format_uint_with_commas(unmatched_total) + " were unmatched");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Reordering done, " + format_uint_with_commas(unmatched_total) +
+            " were unmatched");
+  });
 }
 template <size_t bitset_size>
 void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
@@ -1983,10 +1990,12 @@ void reorder_fast_low_diversity(
   const std::span<uint16_t> read_lengths_view(read_lengths,
                                               reorder_state.numreads);
   const int num_thr = std::max(1, reorder_state.num_thr);
-  SPRING_LOG_INFO("Low-diversity fast path (keys=" +
-                  format_uint_with_commas(dictionary.numkeys) +
-                  ", reads=" + format_uint_with_commas(reorder_state.numreads) +
-                  ", threads=" + std::to_string(num_thr) + ")");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Low-diversity fast path (keys=" +
+            format_uint_with_commas(dictionary.numkeys) +
+            ", reads=" + format_uint_with_commas(reorder_state.numreads) +
+            ", threads=" + std::to_string(num_thr) + ")");
+  });
 
   // aligned_shards must be sized before workers write by thread index.
   artifact.aligned_shards.assign(static_cast<size_t>(num_thr), {});
@@ -2044,12 +2053,16 @@ void reorder_fast_low_diversity(
     }
   }
 
-  SPRING_LOG_INFO("Reordering done, " +
-                  format_uint_with_commas(artifact.singleton_count) +
-                  " were unmatched");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Reordering done, " +
+            format_uint_with_commas(artifact.singleton_count) +
+            " were unmatched");
+  });
 }
 
 namespace detail {
+
+inline constexpr unsigned kReorderLogMebibyteShift = 20U;
 
 template <size_t bitset_size>
 void configure_reorder_shift(reorder_global<bitset_size> &reorder_state,
@@ -2069,45 +2082,53 @@ void configure_reorder_shift(reorder_global<bitset_size> &reorder_state,
   reorder_state.shift_step = shift_settings.shift_step;
 
   if (shift_settings.invalid_max_shift_override) {
-    SPRING_LOG_INFO(
-        "Ignoring invalid SPRING2_MAX_REORDER_SHIFT; using auto maxshift " +
-        std::to_string(reorder_state.maxshift));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return (
+          "Ignoring invalid SPRING2_MAX_REORDER_SHIFT; using auto maxshift " +
+          std::to_string(reorder_state.maxshift));
+    });
   } else if (shift_settings.max_shift_overridden) {
-    SPRING_LOG_INFO(
-        "Reorder maxshift configured by SPRING2_MAX_REORDER_SHIFT: " +
-        std::to_string(reorder_state.maxshift) +
-        (shift_settings.max_shift_uncapped ? " (uncapped)" : ""));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Reorder maxshift configured by SPRING2_MAX_REORDER_SHIFT: " +
+              std::to_string(reorder_state.maxshift) +
+              (shift_settings.max_shift_uncapped ? " (uncapped)" : ""));
+    });
   }
   if (shift_settings.invalid_shift_step_override) {
-    SPRING_LOG_INFO(
-        "Ignoring invalid SPRING2_REORDER_SHIFT_STEP; using auto step " +
-        std::to_string(reorder_state.shift_step));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Ignoring invalid SPRING2_REORDER_SHIFT_STEP; using auto step " +
+              std::to_string(reorder_state.shift_step));
+    });
   } else if (shift_settings.shift_step_overridden) {
-    SPRING_LOG_INFO(
-        "Reorder shift step overridden by SPRING2_REORDER_SHIFT_STEP: " +
-        std::to_string(reorder_state.shift_step));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Reorder shift step overridden by SPRING2_REORDER_SHIFT_STEP: " +
+              std::to_string(reorder_state.shift_step));
+    });
   }
   if (!shift_settings.max_shift_overridden &&
       !shift_settings.shift_step_overridden) {
     if (shift_settings.dense) {
-      SPRING_LOG_INFO(
-          "Reorder shift search: dense (step=" +
-          std::to_string(reorder_state.shift_step) +
-          ", maxshift=" + std::to_string(reorder_state.maxshift) +
-          ", readlen=" + std::to_string(reorder_state.max_readlen) +
-          " bp, level=" + std::to_string(cp.encoding.compression_level) + ")");
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return ("Reorder shift search: dense (step=" +
+                std::to_string(reorder_state.shift_step) +
+                ", maxshift=" + std::to_string(reorder_state.maxshift) +
+                ", readlen=" + std::to_string(reorder_state.max_readlen) +
+                " bp, level=" + std::to_string(cp.encoding.compression_level) +
+                ")");
+      });
     } else {
-      SPRING_LOG_INFO(
-          "Reorder shift search: coarse (step=" +
-          std::to_string(reorder_state.shift_step) +
-          ", maxshift=" + std::to_string(reorder_state.maxshift) +
-          ", readlen=" + std::to_string(reorder_state.max_readlen) +
-          " bp, level=" + std::to_string(cp.encoding.compression_level) +
-          ", ~" +
-          std::to_string((reorder_state.maxshift / reorder_state.shift_step) +
-                         1) +
-          " iterations vs " + std::to_string(reorder_state.max_readlen / 2) +
-          " dense)");
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return ("Reorder shift search: coarse (step=" +
+                std::to_string(reorder_state.shift_step) +
+                ", maxshift=" + std::to_string(reorder_state.maxshift) +
+                ", readlen=" + std::to_string(reorder_state.max_readlen) +
+                " bp, level=" + std::to_string(cp.encoding.compression_level) +
+                ", ~" +
+                std::to_string(
+                    (reorder_state.maxshift / reorder_state.shift_step) + 1) +
+                " iterations vs " +
+                std::to_string(reorder_state.max_readlen / 2) + " dense)");
+      });
     }
   }
 }
@@ -2202,14 +2223,20 @@ struct reorder_input_streams {
       if (!input_streams_on_disk) {
         write_stream(s0, input.clean_read_streams.at(0));
         std::string().swap(input.clean_read_streams.at(0));
-        SPRING_LOG_INFO("Spilled read stream 0 (" +
-                        std::to_string(fs::file_size(s0) >> 20U) +
-                        " MiB) to disk; freed from RAM");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return (
+              "Spilled read stream 0 (" +
+              std::to_string(fs::file_size(s0) >> kReorderLogMebibyteShift) +
+              " MiB) to disk; freed from RAM");
+        });
         write_stream(s1, input.clean_read_streams.at(1));
         std::string().swap(input.clean_read_streams.at(1));
-        SPRING_LOG_INFO("Spilled read stream 1 (" +
-                        std::to_string(fs::file_size(s1) >> 20U) +
-                        " MiB) to disk; freed from RAM");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return (
+              "Spilled read stream 1 (" +
+              std::to_string(fs::file_size(s1) >> kReorderLogMebibyteShift) +
+              " MiB) to disk; freed from RAM");
+        });
         created_chunk_streams = true;
       }
       first = open_reorder_stream(input_streams_on_disk
@@ -2308,8 +2335,10 @@ inline void finalize_reorder_spill(reorder_encoder_artifact &artifact,
   }
   artifact.singleton_read_file =
       (spill.directory / "singleton_read_bytes.bin").string();
-  SPRING_LOG_INFO("Done! Reorder artifact pre-spilled to " +
-                  spill.directory.string());
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Done! Reorder artifact pre-spilled to " +
+            spill.directory.string());
+  });
 }
 
 struct reorder_chunk_merge {
@@ -2365,27 +2394,34 @@ auto plan_reorder_chunks(const reorder_global<bitset_size> &reorder_state,
   }
   const bool use_chunked = reorder_state.numreads > chunk_reads;
   if (!spill_dir.empty()) {
-    SPRING_LOG_INFO(
-        "Disk-backed reorder chunk cap: " +
-        format_uint_with_commas(chunk_reads) + " reads (" +
-        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
-        " MiB available)");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Disk-backed reorder chunk cap: " +
+              format_uint_with_commas(chunk_reads) + " reads (" +
+              format_uint_with_commas(cp.encoding.available_memory_bytes >>
+                                      kReorderLogMebibyteShift) +
+              " MiB available)");
+    });
   } else if (chunk_reads > kDefaultReorderChunkReads) {
-    SPRING_LOG_INFO(
-        "Reorder chunk cap raised to " + format_uint_with_commas(chunk_reads) +
-        " reads from memory budget (" +
-        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
-        " MiB)");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Reorder chunk cap raised to " +
+              format_uint_with_commas(chunk_reads) +
+              " reads from memory budget (" +
+              format_uint_with_commas(cp.encoding.available_memory_bytes >>
+                                      kReorderLogMebibyteShift) +
+              " MiB)");
+    });
   }
   if (use_chunked) {
     const uint64_t num_chunks =
         (static_cast<uint64_t>(reorder_state.numreads) + chunk_reads - 1) /
         chunk_reads;
-    SPRING_LOG_INFO("Large dataset: splitting " +
-                    format_uint_with_commas(reorder_state.numreads) +
-                    " reads into " + format_uint_with_commas(num_chunks) +
-                    " chunks of up to " + format_uint_with_commas(chunk_reads) +
-                    " reads to reduce working-set pressure");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Large dataset: splitting " +
+              format_uint_with_commas(reorder_state.numreads) + " reads into " +
+              format_uint_with_commas(num_chunks) + " chunks of up to " +
+              format_uint_with_commas(chunk_reads) +
+              " reads to reduce working-set pressure");
+    });
   }
   return {
       .chunk_reads = chunk_reads,
@@ -2491,7 +2527,8 @@ auto process_reorder_chunk(std::vector<std::bitset<bitset_size>> &chunk_read,
   std::array<bbhashdict, NUM_DICT_REORDER> chunk_dict;
   initialize_reorder_dict_ranges(chunk_dict, reorder_state.max_readlen);
   if (reorder_state.numreads > 0) {
-    SPRING_LOG_INFO("Building reorder dictionaries");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Building reorder dictionaries"; });
     const auto dictionary_stage_start = std::chrono::steady_clock::now();
     constructdictionary<bitset_size>(
         chunk_read.data(), chunk_dict.data(), chunk_read_lengths.data(),
@@ -2504,16 +2541,19 @@ auto process_reorder_chunk(std::vector<std::bitset<bitset_size>> &chunk_read,
             .available_memory_bytes = cp.encoding.available_memory_bytes,
         });
     const auto dictionary_stage_end = std::chrono::steady_clock::now();
-    SPRING_LOG_INFO(
-        "Reorder dictionary stage time: " +
-        reorder_elapsed_string(dictionary_stage_end - dictionary_stage_start) +
-        " s");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Reorder dictionary stage time: " +
+              reorder_elapsed_string(dictionary_stage_end -
+                                     dictionary_stage_start) +
+              " s");
+    });
   }
   const bool use_low_diversity_fast_path =
       reorder_state.numreads > 0 && chunk_dict.at(0).numkeys > 0 &&
       reorder_state.numreads / chunk_dict.at(0).numkeys >
           kLowDiversityReadsPerKeyThreshold;
-  SPRING_LOG_INFO("Reordering reads");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Reordering reads"; });
   const auto reorder_stage_start = std::chrono::steady_clock::now();
   reorder_encoder_artifact chunk_artifact;
   if (use_low_diversity_fast_path) {
@@ -2526,17 +2566,21 @@ auto process_reorder_chunk(std::vector<std::bitset<bitset_size>> &chunk_read,
                          chunk_artifact);
   }
   const auto reorder_stage_end = std::chrono::steady_clock::now();
-  SPRING_LOG_INFO(
-      "Reorder pass time: " +
-      reorder_elapsed_string(reorder_stage_end - reorder_stage_start) + " s");
-  SPRING_LOG_INFO("Writing to file");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Reorder pass time: " +
+            reorder_elapsed_string(reorder_stage_end - reorder_stage_start) +
+            " s");
+  });
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Writing to file"; });
   const auto write_stage_start = std::chrono::steady_clock::now();
   writetofile<bitset_size>(chunk_read.data(), chunk_read_lengths.data(),
                            reorder_state, chunk_artifact);
   const auto write_stage_end = std::chrono::steady_clock::now();
-  SPRING_LOG_INFO("Reorder write time: " +
-                  reorder_elapsed_string(write_stage_end - write_stage_start) +
-                  " s");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Reorder write time: " +
+            reorder_elapsed_string(write_stage_end - write_stage_start) + " s");
+  });
   return chunk_artifact;
 }
 
@@ -2736,8 +2780,10 @@ auto match_spilled_singletons(reorder_encoder_artifact &artifact,
                          static_cast<uint32_t>(chunk_reads / sources.size())));
   std::string sequence;
   sequence.reserve(static_cast<size_t>(reorder_state.max_readlen));
-  SPRING_LOG_INFO("Matching spilled singletons across reorder chunks (" +
-                  format_uint_with_commas(remaining) + " reads)");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Matching spilled singletons across reorder chunks (" +
+            format_uint_with_commas(remaining) + " reads)");
+  });
   while (remaining > 0) {
     const uint32_t count = std::min(remaining, chunk_reads);
     std::vector<std::bitset<bitset_size>> reads(count);
@@ -2824,10 +2870,11 @@ auto match_spilled_singletons(reorder_encoder_artifact &artifact,
   if (!std::filesystem::remove(input_order_path)) {
     throw std::runtime_error("Cannot remove original singleton order stream.");
   }
-  SPRING_LOG_INFO(
-      "Cross-chunk reorder incorporated " +
-      format_uint_with_commas(original_count - artifact.singleton_count) +
-      " singleton reads into aligned chains");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Cross-chunk reorder incorporated " +
+            format_uint_with_commas(original_count - artifact.singleton_count) +
+            " singleton reads into aligned chains");
+  });
   return true;
 }
 
@@ -2849,26 +2896,31 @@ auto reorder_main(reorder_input_artifact input_artifact,
   reorder_state.num_thr = cp.encoding.num_thr;
   detail::configure_reorder_shift(reorder_state, cp);
   const uint64_t total_clean_reads =
-      static_cast<uint64_t>(cp.read_info.num_reads_clean[0]) +
-      cp.read_info.num_reads_clean[1];
+      static_cast<uint64_t>(cp.read_info.num_reads_clean.at(0)) +
+      cp.read_info.num_reads_clean.at(1);
   if (!std::in_range<uint32_t>(total_clean_reads)) {
     throw std::runtime_error("Clean read count exceeds reorder ID range.");
   }
   reorder_state.numreads = static_cast<uint32_t>(total_clean_reads);
-  reorder_state.numreads_array.at(0) = cp.read_info.num_reads_clean[0];
-  reorder_state.numreads_array.at(1) = cp.read_info.num_reads_clean[1];
+  reorder_state.numreads_array.at(0) = cp.read_info.num_reads_clean.at(0);
+  reorder_state.numreads_array.at(1) = cp.read_info.num_reads_clean.at(1);
   reorder_state.numdict =
       (reorder_state.numreads < DICT_SINGLE_STAGE_READ_THRESHOLD)
           ? 1
           : NUM_DICT_REORDER;
-  SPRING_LOG_DEBUG("Reorder dictionary configuration: active_dicts=" +
-                   std::to_string(reorder_state.numdict) + ", clean_reads=" +
-                   format_uint_with_commas(reorder_state.numreads));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Reorder dictionary configuration: active_dicts=" +
+            std::to_string(reorder_state.numdict) +
+            ", clean_reads=" + format_uint_with_commas(reorder_state.numreads));
+  });
   if (reorder_state.num_thr > 1) {
-    SPRING_LOG_INFO("Reorder mode: shared-dict parallel (threads=" +
-                    std::to_string(reorder_state.num_thr) + ")");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Reorder mode: shared-dict parallel (threads=" +
+              std::to_string(reorder_state.num_thr) + ")");
+    });
   } else {
-    SPRING_LOG_INFO("Reorder mode: deterministic");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Reorder mode: deterministic"; });
   }
 
   setglobalarrays(reorder_state);
@@ -2894,7 +2946,9 @@ auto reorder_main(reorder_input_artifact input_artifact,
   const bool use_similarity_partitions = use_spill && kReorderChunkReads >= 2;
   detail::reorder_similarity_partitions<bitset_size> partitions;
   if (use_similarity_partitions) {
-    SPRING_LOG_INFO("Partitioning disk-backed reads by similarity");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "Partitioning disk-backed reads by similarity";
+    });
     partitions.build(streams, reorder_state, spill_dir, kReorderChunkReads,
                      {total0, total1});
   }
@@ -2943,11 +2997,12 @@ auto reorder_main(reorder_input_artifact input_artifact,
             : NUM_DICT_REORDER;
 
     if (use_chunked) {
-      SPRING_LOG_INFO("Reorder chunk " +
-                      format_uint_with_commas(chunk_idx + 1) + " (" +
-                      format_uint_with_commas(reorder_state.numreads) +
-                      " reads, global offset " +
-                      format_uint_with_commas(global_offset) + ")");
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return ("Reorder chunk " + format_uint_with_commas(chunk_idx + 1) +
+                " (" + format_uint_with_commas(reorder_state.numreads) +
+                " reads, global offset " +
+                format_uint_with_commas(global_offset) + ")");
+      });
     }
 
     std::vector<std::bitset<bitset_size>> chunk_read(reorder_state.numreads);
@@ -2966,13 +3021,16 @@ auto reorder_main(reorder_input_artifact input_artifact,
                                     chunk_read_lengths.data(), input_artifact,
                                     cursor1, cursor2, reorder_state);
     } else {
-      SPRING_LOG_INFO("Reading file");
+      spring::Logger::log_info_lazy(
+          [&]() -> decltype(auto) { return "Reading file"; });
       readDnaFile<bitset_size>(chunk_read.data(), chunk_read_lengths.data(),
                                input_artifact, reorder_state);
       // Free streams now that all reads are decoded — not used again.
       std::string().swap(input_artifact.clean_read_streams.at(0));
       std::string().swap(input_artifact.clean_read_streams.at(1));
-      SPRING_LOG_DEBUG("Freed raw clean-read byte streams after decode.");
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return "Freed raw clean-read byte streams after decode.";
+      });
     }
 
     reorder_encoder_artifact chunk_artifact = detail::process_reorder_chunk(
@@ -3062,7 +3120,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
     artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
     artifact.n_read_order_bytes = std::move(input_artifact.n_read_order_bytes);
   }
-  SPRING_LOG_INFO("Done!");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) { return "Done!"; });
   return artifact;
 }
 } // namespace spring

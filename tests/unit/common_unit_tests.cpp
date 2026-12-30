@@ -6,6 +6,7 @@
 #include "environment.h"
 #include "parse_utils.h"
 #include "platform.h"
+#include "progress.h"
 #include "sra_accessions.h"
 #include "test_environment.h"
 #include <array>
@@ -13,10 +14,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <ios>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -35,6 +38,63 @@ using spring::parse_int_or_throw;
 
 namespace {
 
+class ScopedLogCapture {
+public:
+  explicit ScopedLogCapture(std::ostream &output)
+      : previous_(std::cout.rdbuf(output.rdbuf())) {}
+  ~ScopedLogCapture() noexcept {
+    spring::Logger::set_level(spring::log_level::quiet);
+    try {
+      std::cout.rdbuf(previous_);
+    } catch (const std::ios_base::failure &) {
+      std::terminate();
+    }
+  }
+  ScopedLogCapture(const ScopedLogCapture &) = delete;
+  auto operator=(const ScopedLogCapture &) -> ScopedLogCapture & = delete;
+  ScopedLogCapture(ScopedLogCapture &&) = delete;
+  auto operator=(ScopedLogCapture &&) -> ScopedLogCapture & = delete;
+
+private:
+  std::streambuf *previous_;
+};
+
+TEST_CASE("Lazy logging evaluates messages only at enabled levels") {
+  std::ostringstream output;
+  {
+    const ScopedLogCapture capture(output);
+    int info_evaluations = 0;
+    int debug_evaluations = 0;
+    const auto info = [&] {
+      ++info_evaluations;
+      return "info";
+    };
+    const auto debug = [&] {
+      ++debug_evaluations;
+      return "debug";
+    };
+
+    spring::Logger::set_level(spring::log_level::quiet);
+    spring::Logger::log_info_lazy(info);
+    spring::Logger::log_debug_lazy(debug);
+    CHECK(info_evaluations == 0);
+    CHECK(debug_evaluations == 0);
+
+    spring::Logger::set_level(spring::log_level::info);
+    spring::Logger::log_info_lazy(info);
+    spring::Logger::log_debug_lazy(debug);
+    CHECK(info_evaluations == 1);
+    CHECK(debug_evaluations == 0);
+
+    spring::Logger::set_level(spring::log_level::debug);
+    spring::Logger::log_info_lazy(info);
+    spring::Logger::log_debug_lazy(debug);
+    CHECK(info_evaluations == 2);
+    CHECK(debug_evaluations == 1);
+  }
+  CHECK(output.str() == "info\ninfo\n[DEBUG] debug\n");
+}
+
 TEST_CASE("Binary read streams preserve bytes and report missing files") {
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto path = std::filesystem::temp_directory_path() /
@@ -48,19 +108,14 @@ TEST_CASE("Binary read streams preserve bytes and report missing files") {
     REQUIRE(output.good());
   }
   const std::string filename = path.string();
-  const auto close_stream = [](std::FILE *file) {
-    // The unique_ptr deleter receives ownership of this stream.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    CHECK(std::fclose(file) == 0);
-  };
-  std::unique_ptr<std::FILE, decltype(close_stream)> stream(
-      spring::platform::open_binary_read(filename.c_str()), close_stream);
+  std::unique_ptr<std::FILE, int (*)(std::FILE *)> stream(
+      spring::platform::open_binary_read(filename.c_str()), &std::fclose);
   REQUIRE(stream != nullptr);
   std::array<char, 4> actual{};
   CHECK(std::fread(actual.data(), 1, actual.size(), stream.get()) ==
         expected.size());
   CHECK(actual == expected);
-  stream.reset();
+  CHECK(std::fclose(stream.release()) == 0);
   CHECK(std::filesystem::remove(path));
   CHECK(spring::platform::open_binary_read(filename.c_str()) == nullptr);
 }

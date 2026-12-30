@@ -271,12 +271,14 @@ void partition_reordered_batches_from_buffer(
   }
   const uint32_t num_batches = batch_count_for_reads(
       static_cast<uint32_t>(reordered_positions.size()), batch_size);
-  SPRING_LOG_DEBUG("block_id=reorder-partition, Partitioning reordered stream "
-                   "from memory: path=" +
-                   input_path +
-                   ", reads=" + std::to_string(reordered_positions.size()) +
-                   ", batch_size=" + std::to_string(batch_size) +
-                   ", num_batches=" + std::to_string(num_batches));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=reorder-partition, Partitioning reordered stream "
+            "from memory: path=" +
+            input_path +
+            ", reads=" + std::to_string(reordered_positions.size()) +
+            ", batch_size=" + std::to_string(batch_size) +
+            ", num_batches=" + std::to_string(num_batches));
+  });
   batch_buffers.resize(num_batches);
 
   size_t cursor = 0;
@@ -331,12 +333,14 @@ void partition_reordered_batches_from_file(
   }
   const uint32_t num_batches = batch_count_for_reads(
       static_cast<uint32_t>(reordered_positions.size()), batch_size);
-  SPRING_LOG_DEBUG("block_id=reorder-partition, Partitioning reordered stream "
-                   "from file: path=" +
-                   input_path +
-                   ", reads=" + std::to_string(reordered_positions.size()) +
-                   ", batch_size=" + std::to_string(batch_size) +
-                   ", num_batches=" + std::to_string(num_batches));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=reorder-partition, Partitioning reordered stream "
+            "from file: path=" +
+            input_path +
+            ", reads=" + std::to_string(reordered_positions.size()) +
+            ", batch_size=" + std::to_string(batch_size) +
+            ", num_batches=" + std::to_string(num_batches));
+  });
 
   batch_paths.resize(num_batches);
   batch_buffers.resize(num_batches);
@@ -424,10 +428,12 @@ void partition_reordered_batches_from_file(
     flush_batch_buffers();
   }
 
-  SPRING_LOG_DEBUG(
-      "block_id=reorder-partition, Partition complete: path=" + input_path +
-      ", spilled=" + std::string(spilled_any ? "true" : "false") +
-      ", scatter_cap_bytes=" + std::to_string(scatter_cap_bytes));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "block_id=reorder-partition, Partition complete: path=" + input_path +
+        ", spilled=" + std::string(spilled_any ? "true" : "false") +
+        ", scatter_cap_bytes=" + std::to_string(scatter_cap_bytes));
+  });
 }
 
 void load_partitioned_batch_from_file(
@@ -446,11 +452,12 @@ void compress_block_batch(
     std::vector<std::vector<char>> *id_block_outputs = nullptr) {
   const char *mode_name =
       (mode == reorder_compress_mode::id) ? "id" : "quality";
-  SPRING_LOG_DEBUG(
-      "block_id=reorder-batch-compress, Compressing batch blocks: mode=" +
-      std::string(mode_name) + ", input=" + input_path + ", begin=" +
-      std::to_string(batch.begin) + ", end=" + std::to_string(batch.end) +
-      ", reads_per_block=" + std::to_string(num_reads_per_block));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=reorder-batch-compress, Compressing batch blocks: mode=" +
+            std::string(mode_name) + ", input=" + input_path + ", begin=" +
+            std::to_string(batch.begin) + ", end=" + std::to_string(batch.end) +
+            ", reads_per_block=" + std::to_string(num_reads_per_block));
+  });
   const uint64_t batch_size = batch.end - batch.begin;
   const uint64_t num_blocks_in_batch =
       (batch_size == 0)
@@ -505,11 +512,13 @@ void compress_block_batch(
                       compression_params::ReadMetadata::kFileLenThrSize) +
                   "). Increase array size in util.h.");
             }
-            SPRING_LOG_DEBUG(
-                "block_id=id-block-" + std::to_string(global_block_idx) +
-                ", Compressed id block=" + std::to_string(global_block_idx) +
-                ", reads=" + std::to_string(reads_in_block) +
-                ", bytes=" + std::to_string(id_block_sizes.at(block_slot)));
+            spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+              return (
+                  "block_id=id-block-" + std::to_string(global_block_idx) +
+                  ", Compressed id block=" + std::to_string(global_block_idx) +
+                  ", reads=" + std::to_string(reads_in_block) +
+                  ", bytes=" + std::to_string(id_block_sizes.at(block_slot)));
+            });
           } else {
             for (uint64_t read_offset = 0; read_offset < reads_in_block;
                  read_offset++) {
@@ -521,11 +530,13 @@ void compress_block_batch(
             }
             block_outputs.at(block_slot) = bsc_str_array_compress_bytes(
                 block_strings.data(), reads_in_block, read_lengths.data());
-            SPRING_LOG_DEBUG("block_id=quality-block-" +
-                             std::to_string(global_block_idx) +
-                             ", Compressed quality block=" +
-                             std::to_string(global_block_idx) +
-                             ", reads=" + std::to_string(reads_in_block));
+            spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+              return ("block_id=quality-block-" +
+                      std::to_string(global_block_idx) +
+                      ", Compressed quality block=" +
+                      std::to_string(global_block_idx) +
+                      ", reads=" + std::to_string(reads_in_block));
+            });
           }
         } catch (const std::exception &ex) {
           block_errors.at(static_cast<std::size_t>(block_index_i)) = ex.what();
@@ -673,11 +684,12 @@ void reorder_compress_from_buffer(
   std::vector<std::string> batch_buffers;
   partition_reordered_batches_from_buffer(
       input_path, reordered_positions, input_bytes, batch_size, batch_buffers);
-  SPRING_LOG_DEBUG("block_id=reorder-stream, Reorder/compress stream start "
-                   "from memory: path=" +
-                   input_path +
-                   ", total_reads=" + std::to_string(num_reads_per_file) +
-                   ", batches=" + std::to_string(batch_buffers.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=reorder-stream, Reorder/compress stream start "
+            "from memory: path=" +
+            input_path + ", total_reads=" + std::to_string(num_reads_per_file) +
+            ", batches=" + std::to_string(batch_buffers.size()));
+  });
 
   for (uint32_t batch_index = 0;; batch_index++) {
     const batch_range batch =
@@ -716,11 +728,13 @@ void reorder_compress_from_buffer(
     }
     batch_buffers.at(batch_index).clear();
     batch_buffers.at(batch_index).shrink_to_fit();
-    SPRING_LOG_DEBUG("block_id=reorder-batch-" + std::to_string(batch_index) +
-                     ", Reorder/compress batch done: path=" + input_path +
-                     ", batch_index=" + std::to_string(batch_index) +
-                     ", begin=" + std::to_string(batch.begin) +
-                     ", end=" + std::to_string(batch.end));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=reorder-batch-" + std::to_string(batch_index) +
+              ", Reorder/compress batch done: path=" + input_path +
+              ", batch_index=" + std::to_string(batch_index) +
+              ", begin=" + std::to_string(batch.begin) +
+              ", end=" + std::to_string(batch.end));
+    });
   }
 }
 
@@ -745,12 +759,13 @@ void reorder_compress_from_file(
       input_path, source_path, reordered_positions, batch_size,
       scratch_root_dir, memory_budget_bytes, batch_paths, batch_buffers,
       spilled_any);
-  SPRING_LOG_DEBUG("block_id=reorder-stream, Reorder/compress stream start "
-                   "from file: path=" +
-                   input_path +
-                   ", total_reads=" + std::to_string(num_reads_per_file) +
-                   ", batches=" + std::to_string(batch_paths.size()) +
-                   ", spilled=" + std::string(spilled_any ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=reorder-stream, Reorder/compress stream start "
+            "from file: path=" +
+            input_path + ", total_reads=" + std::to_string(num_reads_per_file) +
+            ", batches=" + std::to_string(batch_paths.size()) +
+            ", spilled=" + std::string(spilled_any ? "true" : "false"));
+  });
 
   for (uint32_t batch_index = 0;; ++batch_index) {
     const batch_range batch =
@@ -800,11 +815,13 @@ void reorder_compress_from_file(
       batch_buffers.at(batch_index).clear();
       batch_buffers.at(batch_index).shrink_to_fit();
     }
-    SPRING_LOG_DEBUG("block_id=reorder-batch-" + std::to_string(batch_index) +
-                     ", Reorder/compress batch done: path=" + input_path +
-                     ", batch_index=" + std::to_string(batch_index) +
-                     ", begin=" + std::to_string(batch.begin) +
-                     ", end=" + std::to_string(batch.end));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=reorder-batch-" + std::to_string(batch_index) +
+              ", Reorder/compress batch done: path=" + input_path +
+              ", batch_index=" + std::to_string(batch_index) +
+              ", begin=" + std::to_string(batch.begin) +
+              ", end=" + std::to_string(batch.end));
+    });
   }
 
   std::error_code cleanup_ec;
@@ -818,16 +835,19 @@ void compress_preserved_id_streams(
     const std::vector<uint32_t> &reordered_positions, bool paired_id_match,
     std::unordered_map<std::string, std::string> &archive_members,
     compression_params &cp, uint32_t num_reads_per_block, int num_thr) {
-  SPRING_LOG_INFO("Compressing ids");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Compressing ids"; });
   for (int stream_index = 0; stream_index < 2; stream_index++) {
     if (!should_process_stream(stream_index, paired_end, paired_id_match)) {
       continue;
     }
-    SPRING_LOG_DEBUG(
-        "block_id=id-stream-" + std::to_string(stream_index) +
-        ", ID stream selected: index=" + std::to_string(stream_index) +
-        ", path=" + id_paths.at(static_cast<std::size_t>(stream_index)) +
-        ", paired_id_match=" + std::string(paired_id_match ? "true" : "false"));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=id-stream-" + std::to_string(stream_index) +
+              ", ID stream selected: index=" + std::to_string(stream_index) +
+              ", path=" + id_paths.at(static_cast<std::size_t>(stream_index)) +
+              ", paired_id_match=" +
+              std::string(paired_id_match ? "true" : "false"));
+    });
     const uint32_t file_read_count = reads_per_file(num_reads, paired_end);
     std::vector<char> merged_packed_id_blocks;
     reorder_compress_from_buffer(
@@ -838,9 +858,11 @@ void compress_preserved_id_streams(
         paired_end ? nullptr : &merged_packed_id_blocks);
 
     if (paired_end) {
-      SPRING_LOG_DEBUG("block_id=id-stream-" + std::to_string(stream_index) +
-                       ", Skipping monolithic ID merge for paired-end mode; "
-                       "keeping per-block compressed ID files.");
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=id-stream-" + std::to_string(stream_index) +
+                ", Skipping monolithic ID merge for paired-end mode; "
+                "keeping per-block compressed ID files.");
+      });
       continue;
     }
 
@@ -856,13 +878,15 @@ void compress_preserved_id_streams(
         id_paths.at(static_cast<std::size_t>(stream_index)) + ".bsc";
     add_archive_member(archive_members, monolithic_path,
                        bsc_compress_bytes(merged_packed_id_blocks));
-    SPRING_LOG_DEBUG(
-        "block_id=id-merge-stream-" + std::to_string(stream_index) +
-        ", Monolithic ID block merge/compress complete from memory: stream=" +
-        std::to_string(stream_index) +
-        ", blocks=" + std::to_string(num_blocks) +
-        ", packed_bytes=" + std::to_string(merged_packed_id_blocks.size()) +
-        ", output=" + monolithic_path);
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return (
+          "block_id=id-merge-stream-" + std::to_string(stream_index) +
+          ", Monolithic ID block merge/compress complete from memory: stream=" +
+          std::to_string(stream_index) +
+          ", blocks=" + std::to_string(num_blocks) +
+          ", packed_bytes=" + std::to_string(merged_packed_id_blocks.size()) +
+          ", output=" + monolithic_path);
+    });
   }
 }
 
@@ -892,9 +916,11 @@ auto reorder_compress_quality_id(
           "Corruption in read order stream: entry count does not match reads.");
     }
     generate_order_pe(read_order_entries, reordered_positions, num_reads);
-    SPRING_LOG_DEBUG("block_id=reorder-map-pe, Quality/ID reorder map "
-                     "generated for paired-end reads: spots=" +
-                     std::to_string(reordered_positions.size()));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=reorder-map-pe, Quality/ID reorder map "
+              "generated for paired-end reads: spots=" +
+              std::to_string(reordered_positions.size()));
+    });
   } else {
     reordered_positions.resize(num_reads);
     if (read_order_entries.size() != num_reads) {
@@ -902,9 +928,11 @@ auto reorder_compress_quality_id(
           "Corruption in read order stream: entry count does not match reads.");
     }
     generate_order_se(read_order_entries, reordered_positions, num_reads);
-    SPRING_LOG_DEBUG("block_id=reorder-map-se, Quality/ID reorder map "
-                     "generated for single-end reads: reads=" +
-                     std::to_string(reordered_positions.size()));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=reorder-map-se, Quality/ID reorder map "
+              "generated for single-end reads: reads=" +
+              std::to_string(reordered_positions.size()));
+    });
   }
 
   const uint32_t batch_size =
@@ -918,15 +946,18 @@ auto reorder_compress_quality_id(
   // Bound the working set so this stage stays within the reorder memory budget.
 
   if (preserve_quality) {
-    SPRING_LOG_INFO("Compressing qualities");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Compressing qualities"; });
     for (int stream_index = 0; stream_index < 2; stream_index++) {
       if (!should_process_stream(stream_index, paired_end, false)) {
         continue;
       }
-      SPRING_LOG_DEBUG(
-          "block_id=quality-stream-" + std::to_string(stream_index) +
-          ", Quality stream selected: index=" + std::to_string(stream_index) +
-          ", path=" + quality_paths.at(static_cast<std::size_t>(stream_index)));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=quality-stream-" + std::to_string(stream_index) +
+                ", Quality stream selected: index=" +
+                std::to_string(stream_index) + ", path=" +
+                quality_paths.at(static_cast<std::size_t>(stream_index)));
+      });
       const uint32_t file_read_count = reads_per_file(num_reads, paired_end);
       reorder_compress_from_buffer(
           quality_paths.at(static_cast<std::size_t>(stream_index)),
@@ -989,7 +1020,8 @@ auto reorder_compress_quality_id(const std::filesystem::path &artifact_root_dir,
   std::vector<std::string> reordered_strings(batch_size);
 
   if (preserve_quality) {
-    SPRING_LOG_INFO("Compressing qualities");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Compressing qualities"; });
     for (int stream_index = 0; stream_index < 2; ++stream_index) {
       if (!should_process_stream(stream_index, paired_end, false)) {
         continue;
@@ -1008,7 +1040,8 @@ auto reorder_compress_quality_id(const std::filesystem::path &artifact_root_dir,
   }
 
   if (preserve_id) {
-    SPRING_LOG_INFO("Compressing ids");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Compressing ids"; });
     for (int stream_index = 0; stream_index < 2; ++stream_index) {
       if (!should_process_stream(stream_index, paired_end, paired_id_match)) {
         continue;

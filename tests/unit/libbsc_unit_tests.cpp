@@ -180,7 +180,20 @@ TEST_CASE("libbsc initialization is safe during concurrent decoding") {
   for (std::size_t i = 0; i < input.size(); i += kPeriod) {
     input.at(i) = 'C';
   }
-  REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
+  std::barrier init_start(static_cast<std::ptrdiff_t>(kThreadCount));
+  std::array<int, kThreadCount> init_results{};
+  std::array<std::thread, kThreadCount> threads;
+  for (std::size_t i = 0; i < threads.size(); ++i) {
+    threads.at(i) = std::thread([&, i] {
+      init_start.arrive_and_wait();
+      init_results.at(i) = bsc_init();
+    });
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+  REQUIRE(std::ranges::all_of(
+      init_results, [](int result) { return result == LIBBSC_NO_ERROR; }));
   std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);
   const int compressed_size = bsc_compress(
       input.data(), compressed.data(), static_cast<int>(input.size()), 0, 0);
@@ -192,7 +205,6 @@ TEST_CASE("libbsc initialization is safe during concurrent decoding") {
 
   std::barrier start(static_cast<std::ptrdiff_t>(kThreadCount));
   std::array<bool, kThreadCount> succeeded{};
-  std::array<std::thread, kThreadCount> threads;
   for (std::size_t i = 0; i < threads.size(); ++i) {
     threads.at(i) = std::thread([&, i] {
       std::vector<unsigned char> output(input.size());

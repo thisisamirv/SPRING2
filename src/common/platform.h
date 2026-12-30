@@ -20,6 +20,7 @@ struct ProcessOptions {
   const std::filesystem::path *stderr_path = nullptr;
   bool capture_stderr = true;
   bool null_stdin = false;
+  bool inherit_stderr = false;
 };
 
 struct PrivateDirectoryResult {
@@ -65,7 +66,8 @@ struct PrivateDirectoryResult {
                                bool capture_stderr = true) -> ProcessResult;
 
 // Separately captures stderr when stderr_path is provided. null_stdin supplies
-// an empty input stream to the child.
+// an empty input stream to the child. inherit_stderr keeps the parent's stderr
+// when stdout is captured and stderr_path is not provided.
 [[nodiscard]] auto run_process(const std::vector<std::string> &command_args,
                                const ProcessOptions &options) -> ProcessResult;
 

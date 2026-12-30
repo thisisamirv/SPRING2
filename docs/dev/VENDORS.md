@@ -18,6 +18,8 @@ Most consolidated sources are continuous translation units rather than concatena
 
 Integrated dependencies are built with the project. Internal libraries use `POSITION_INDEPENDENT_CODE ON` for enterprise Linux (PIE) compatibility.
 
+CMake enforces libdeflate's minimum C compiler versions: GCC 4.9, Clang 3.9, Apple Clang build 8000000, and MSVC 19.0 (including clang-cl's compatibility version).
+
 ## Original Versions and Upstream Repositories
 
 | Library | Original version / revision | Role in SPRING2 |
@@ -87,7 +89,7 @@ The aligned compressor allocator uses SPRING2's tracked heap allocator. The wide
 
 ### Cloudflare zlib
 
-[zlib.c](../../vendor/zlib.c) and [zlib.h](../../vendor/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
+[zlib.c](../../vendor/zlib.c) and [zlib.h](../../vendor/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. The build enables `ZLIB_CONST` for zlib and its consumers so stream inputs remain read-only. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
 
 The default inflate allocator and gzip-reader state and buffers use SPRING2's tracked heap allocator. The libbsc, libdeflate, and zlib build targets link the shared budget implementation, so these allocations participate in the active compression memory budget.
 

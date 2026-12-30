@@ -42,12 +42,11 @@ using test_support::create_dummy_fastq;
 using test_support::create_grouped_sc_rna_like_fastqs;
 using test_support::create_gzip_copy;
 using test_support::memory_tar_sources;
-using test_support::q;
 using test_support::read_file_binary;
 using test_support::run_spring;
 using test_support::ScopedDirectoryCleanup;
 using test_support::ScopedEnvVar;
-using test_support::spring_exe;
+using test_support::spring_binary;
 using test_support::system_status;
 
 namespace {
@@ -82,14 +81,13 @@ TEST_CASE("Update samples accession IDs only when requested") {
     }
     out << "@SRR42.1001\nACGTACGT\n+\nIIIIIIII\n";
   }
-  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(original) +
-             " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", input, "-o", original, "-t", "1"});
   std::ofstream(source, std::ios::binary)
       << without_accessions(read_file_binary(original));
 
-  REQUIRE(system_status(spring_exe() + " --update --format -an -i " +
-                        q(source) + " -o " + q(sampled) + " -t 1 > " + q(log) +
-                        " 2>&1") == 0);
+  REQUIRE(system_status({spring_binary(), "--update", "--format", "-an", "-i",
+                         source, "-o", sampled, "-t", "1"},
+                        log) == 0);
   const auto messages = read_file_binary(log);
   CHECK(messages.find("Detected SRA accession: SRR390728") !=
         std::string::npos);
@@ -100,8 +98,8 @@ TEST_CASE("Update samples accession IDs only when requested") {
   CHECK(spring::parse_sra_accessions(
             members.at(std::string(spring::kSraAccessionsMember))) ==
         spring::sra_accession_set{"SRR390728"});
-  REQUIRE(system_status(spring_exe() + " --preview -i " + q(sampled) + " > " +
-                        q(log) + " 2>&1") == 0);
+  REQUIRE(system_status({spring_binary(), "--preview", "-i", sampled}, log) ==
+          0);
   CHECK(read_file_binary(log).find("SRR390728") != std::string::npos);
   CHECK(read_file_binary(log).find("SRR42") == std::string::npos);
   const auto decoded = (dir / "sampled.fastq").string();
@@ -114,8 +112,8 @@ TEST_CASE("Update samples accession IDs only when requested") {
   auto merge_sources = memory_tar_sources(existing);
   spring::append_integrity_manifest_to_sources(merge_sources);
   spring::create_tar_archive_from_sources(merge_source, merge_sources);
-  run_spring(spring_exe() + " --update -an -i " + q(merge_source) + " -o " +
-             q(merged) + " -t 1");
+  run_spring({spring_binary(), "--update", "-an", "-i", merge_source, "-o",
+              merged, "-t", "1",});
   members = spring::read_files_from_tar_memory(
       merged, {std::string(spring::kSraAccessionsMember)});
   REQUIRE(members.contains(std::string(spring::kSraAccessionsMember)));
@@ -124,13 +122,13 @@ TEST_CASE("Update samples accession IDs only when requested") {
             std::string(spring::kSraAccessionsMember))) == expected_merged);
   CHECK(spring::read_preview_sra_accessions(merged) == expected_merged);
 
-  run_spring(spring_exe() + " --update -i " + q(source) + " -o " + q(no_flag) +
-             " --level 3 -t 1");
+  run_spring({spring_binary(), "--update", "-i", source, "-o", no_flag,
+              "--level", "3", "-t", "1",});
   CHECK(spring::read_files_from_tar_memory(
             no_flag, {std::string(spring::kSraAccessionsMember)})
             .empty());
-  run_spring(spring_exe() + " --update --accession-number -i " + q(source) +
-             " -o " + q(stripped) + " --strip i -t 1");
+  run_spring({spring_binary(), "--update", "--accession-number", "-i", source,
+              "-o", stripped, "--strip", "i", "-t", "1",});
   members = spring::read_files_from_tar_memory(
       stripped, {std::string(spring::kSraAccessionsMember)});
   REQUIRE(members.contains(std::string(spring::kSraAccessionsMember)));
@@ -164,8 +162,8 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
     std::ofstream out(path, std::ios::binary);
     out << '@' << accession << ".1\nACGTACGT\n+\nIIIIIIII\n";
   }
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
-             q(r3) + " --I1 " + q(i1) + " -o " + q(original) + " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--R3", r3, "--I1",
+              i1, "-o", original, "-t", "1",});
   auto outer = spring::read_all_files_from_tar_memory(original);
   const auto manifest = spring::read_bundle_manifest_from_string(
       outer.at(spring::kBundleManifestName));
@@ -179,8 +177,8 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
   auto sources = memory_tar_sources(outer);
   spring::append_integrity_manifest_to_sources(sources);
   spring::create_tar_archive_from_sources(source, sources);
-  run_spring(spring_exe() + " --update -an -i " + q(source) + " -o " +
-             q(output) + " -t 1");
+  run_spring({spring_binary(), "--update", "-an", "-i", source, "-o", output,
+              "-t", "1",});
   outer = spring::read_all_files_from_tar_memory(output);
   for (const auto &[name, expected] :
        std::vector<std::pair<std::string, spring::sra_accession_set>>{
@@ -201,11 +199,12 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
       "SRR4",
   };
   CHECK(spring::read_preview_sra_accessions(output) == expected_accessions);
-  CHECK(system_status(spring_exe() + " --preview --audit -i " + q(output) +
-                      " -t 1 > " + q(log) + " 2>&1") == 0);
+  CHECK(system_status(
+            {spring_binary(), "--preview", "--audit", "-i", output, "-t", "1"},
+            log) == 0);
   CHECK(read_file_binary(log).find("VERIFIED") != std::string::npos);
-  run_spring(spring_exe() + " --update -an --level 3 -i " + q(source) + " -o " +
-             q(repacked) + " -t 1");
+  run_spring({spring_binary(), "--update", "-an", "--level", "3", "-i", source,
+              "-o", repacked, "-t", "1",});
   const auto repacked_outer = spring::read_all_files_from_tar_memory(repacked);
   for (const auto &name : {
            manifest.read_archive_name,
@@ -265,8 +264,8 @@ TEST_CASE("Update restores in-place source if publication fails") {
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
   const std::string source = (dir / "source.sp").string();
-  run_spring(spring_exe() + " -c --R1 " + q(asset_path("fixture_1.fastq")) +
-             " -o " + q(source) + " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", asset_path("fixture_1.fastq"),
+              "-o", source, "-t", "1",});
   const auto original = read_file_binary(source);
   spring::UpdateOptions options;
   options.input_path = source;
@@ -323,8 +322,7 @@ TEST_CASE("Update recompresses changed settings without converting format") {
     std::ofstream file(input, std::ios::binary);
     file << "@a\nACGT\n+\n!I!I\n@b\nTGCA\n+\nI!I!\n";
   }
-  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
-             " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", input, "-o", source, "-t", "1"});
   const SpringReader before(source, 1);
   spring::UpdateOptions options;
   options.input_path = source;
@@ -374,8 +372,8 @@ TEST_CASE("Update changes grouped notes and quality values") {
   const std::string source = (dir / "source.sp").string();
   const std::string noted = (dir / "noted.sp").string();
   const std::string output = (dir / "updated.sp").string();
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --I1 " +
-             q(i1) + " --I2 " + q(i2) + " -o " + q(source) + " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--I1", i1, "--I2",
+              i2, "-o", source, "-t", "1",});
   spring::UpdateOptions options;
   options.input_path = source;
   options.output_path = noted;
@@ -494,8 +492,7 @@ TEST_CASE("Update preserves format three when stripping order") {
     file << "@a\r\nACGT\r\n+description\r\n!!!!\r\n"
             "@b\nTGCA\n+\n5555";
   }
-  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
-             " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", input, "-o", source, "-t", "1"});
   const SpringReader before(source, 1);
   REQUIRE(before.params().read_info.archive_format_version ==
           spring::ARCHIVE_FORMAT_VERSION_V3);
@@ -578,12 +575,12 @@ TEST_CASE(
     std::ofstream file(input, std::ios::binary);
     file << "@a\r\nACGT\r\n+description\r\n!!!!\r\n@b\nTGCA\n+\n5555";
   }
-  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
-             " -t 1 -q binary " + std::to_string(kQualityThreshold) + " " +
-             std::to_string(kHighQuality) + " " + std::to_string(kLowQuality));
-  REQUIRE(system_status(spring_exe() + " --update --format -i " + q(source) +
-                        " -o " + q(output) + " --level 3 -t 2 -m 1 > " +
-                        q(log) + " 2>&1") == 0);
+  run_spring({spring_binary(), "-c", "--R1", input, "-o", source, "-t", "1",
+              "-q", "binary", std::to_string(kQualityThreshold),
+              std::to_string(kHighQuality), std::to_string(kLowQuality),});
+  REQUIRE(system_status({spring_binary(), "--update", "--format", "-i", source,
+                         "-o", output, "--level", "3", "-t", "2", "-m", "1"},
+                        log) == 0);
   CHECK(read_file_binary(log).find(
             "reducing requested thread count from 2 to 1") !=
         std::string::npos);
@@ -597,9 +594,10 @@ TEST_CASE(
   CHECK(reader.params().quality.bin_thr_high == kHighQuality);
   const std::string too_small = (dir / "insufficient-memory.sp").string();
   const std::string source_bytes = read_file_binary(source);
-  CHECK(system_status(spring_exe() + " --update --format -i " + q(source) +
-                      " -o " + q(too_small) + " --level 3 -t 2 -m 0.00001 > " +
-                      q(log) + " 2>&1") != 0);
+  CHECK(system_status({spring_binary(), "--update", "--format", "-i", source,
+                       "-o", too_small, "--level", "3", "-t", "2", "-m",
+                       "0.00001"},
+                      log) != 0);
   CHECK_FALSE(fs::exists(too_small));
   CHECK(read_file_binary(source) == source_bytes);
 }
@@ -622,8 +620,8 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
   });
   const std::string source = (dir / "source.sp").string();
   const std::string output = (dir / "upgraded.sp").string();
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --I1 " +
-             q(i1) + " --I2 " + q(i2) + " -o " + q(source) + " -t 1 -s io");
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--I1", i1, "--I2",
+              i2, "-o", source, "-t", "1", "-s", "io",});
   spring::UpgradeOptions options;
   options.input_path = source;
   options.output_path = output;
@@ -701,8 +699,7 @@ TEST_CASE("Upgrade rejects corrupt archives before publishing") {
   const std::string corrupt = (dir / "corrupt.sp").string();
   const std::string output = (dir / "output.sp").string();
   create_dummy_fastq(input, kRecordCount);
-  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
-             " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", input, "-o", archive, "-t", "1"});
   auto members = spring::read_all_files_from_tar_memory(archive);
   corrupt_sequence_digest(members);
   spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
@@ -729,8 +726,8 @@ TEST_CASE("Upgrade reports unavailable historical alias binding") {
   const std::string original = (dir / "original.sp").string();
   const std::string source = (dir / "source.sp").string();
   const std::string output = (dir / "upgraded.sp").string();
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
-             q(r1) + " -o " + q(original) + " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--R3", r1, "-o",
+              original, "-t", "1",});
   auto members = spring::read_all_files_from_tar_memory(original);
   auto manifest =
       spring::read_bundle_manifest_from_string(members.at("bundle.meta"));
@@ -907,8 +904,8 @@ TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
       .output_path = gzip,
       .level = kGzipCompressionLevel,
   });
-  run_spring(spring_exe() + " -c --R1 " + q(gzip) + " -o " + q(source) +
-             " -t 1 -n original-note");
+  run_spring({spring_binary(), "-c", "--R1", gzip, "-o", source, "-t", "1",
+              "-n", "original-note",});
   spring::UpgradeOptions options;
   options.input_path = source;
   options.output_path = candidate;
@@ -923,9 +920,9 @@ TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
     CHECK(new_reader.params().read_info.archive_format_version ==
           spring::ARCHIVE_FORMAT_VERSION_V3);
     CHECK(new_reader.params().read_info.note == "original-note");
-    CHECK(new_reader.params().gzip.streams[0].was_gzipped);
-    CHECK(new_reader.params().gzip.streams[0].compressed_size ==
-          old_reader.params().gzip.streams[0].compressed_size);
+    CHECK(new_reader.params().gzip.streams.at(0).was_gzipped);
+    CHECK(new_reader.params().gzip.streams.at(0).compressed_size ==
+          old_reader.params().gzip.streams.at(0).compressed_size);
   }
   fs::remove_all(dir);
 }

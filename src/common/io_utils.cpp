@@ -101,11 +101,12 @@ auto advanced(Element *base, std::size_t count, std::size_t offset)
 auto compute_read_ranges(uint32_t num_reads, int num_thr)
     -> std::vector<read_range> {
   if (num_thr <= 0) {
-    SPRING_LOG_DEBUG("block_id=io-utils:ranges, compute_read_ranges invalid "
-                     "threads: path=compute_read_ranges" +
-                     std::string(", expected_bytes=1, actual_bytes=") +
-                     std::to_string(num_thr) +
-                     ", index=" + std::to_string(num_reads));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:ranges, compute_read_ranges invalid "
+              "threads: path=compute_read_ranges" +
+              std::string(", expected_bytes=1, actual_bytes=") +
+              std::to_string(num_thr) + ", index=" + std::to_string(num_reads));
+    });
     throw std::runtime_error("Number of threads must be positive.");
   }
 
@@ -550,10 +551,11 @@ auto read_fasta_sequence(std::istream &input, std::string &sequence,
     std::string line;
     if (!std::getline(input, line)) {
       if (input.bad() || (!input.eof() && input.fail())) {
-        SPRING_LOG_DEBUG(
-            "block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
-            "path=fasta-sequence, index=" +
-            std::to_string(record_index));
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return ("block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
+                  "path=fasta-sequence, index=" +
+                  std::to_string(record_index));
+        });
         throw std::runtime_error(
             "Failed reading FASTA sequence line (I/O error, not EOF).");
       }
@@ -595,10 +597,11 @@ auto read_fastq_record(std::istream &input, const std::string &read_id,
                        uint8_t *read_contains_n, bool validate_quality_length,
                        fastq_digests digests) -> void {
   if (!std::getline(input, sequence)) {
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
-        "path=sequence, expected_bytes=1, actual_bytes=0, index=" +
-        std::to_string(record_index));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:fastq-read, read_fastq_block parse failure: "
+              "path=sequence, expected_bytes=1, actual_bytes=0, index=" +
+              std::to_string(record_index));
+    });
     throw std::runtime_error(kInvalidFastqError);
   }
   note_line_ending(digests, input, sequence);
@@ -619,10 +622,11 @@ auto read_fastq_record(std::istream &input, const std::string &read_id,
 
   std::string plus_line;
   if (!std::getline(input, plus_line)) {
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
-        "path=plus, expected_bytes=43, actual_bytes=0, index=" +
-        std::to_string(record_index));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:fastq-read, read_fastq_block parse failure: "
+              "path=plus, expected_bytes=43, actual_bytes=0, index=" +
+              std::to_string(record_index));
+    });
     throw std::runtime_error(kInvalidFastqError);
   }
   note_line_ending(digests, input, plus_line);
@@ -630,10 +634,12 @@ auto read_fastq_record(std::istream &input, const std::string &read_id,
   if (plus_line.empty() || plus_line.at(0) != '+') {
     const int actual_plus_char =
         plus_line.empty() ? 0 : static_cast<unsigned char>(plus_line.at(0));
-    SPRING_LOG_DEBUG("block_id=io-utils:fastq-read, read_fastq_block parse "
-                     "failure: path=plus, expected_bytes=43, actual_bytes=" +
-                     std::to_string(actual_plus_char) +
-                     ", index=" + std::to_string(record_index));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:fastq-read, read_fastq_block parse "
+              "failure: path=plus, expected_bytes=43, actual_bytes=" +
+              std::to_string(actual_plus_char) +
+              ", index=" + std::to_string(record_index));
+    });
     throw std::runtime_error(kInvalidFastqError);
   }
   if (digests.notes != nullptr) {
@@ -654,10 +660,11 @@ auto read_fastq_record(std::istream &input, const std::string &read_id,
     }
   }
   if (!std::getline(input, quality)) {
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
-        "path=quality, expected_bytes=1, actual_bytes=0, index=" +
-        std::to_string(record_index));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:fastq-read, read_fastq_block parse failure: "
+              "path=quality, expected_bytes=1, actual_bytes=0, index=" +
+              std::to_string(record_index));
+    });
     throw std::runtime_error(kInvalidFastqError);
   }
   note_line_ending(digests, input, quality);
@@ -890,18 +897,21 @@ auto gzip_istream::compressed_offset() const -> uint64_t {
 }
 
 auto gzip_compress_string(const std::string &input, int level) -> std::string {
-  SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
-                   "start: input_bytes=" +
-                   std::to_string(input.size()) +
-                   ", level=" + std::to_string(level));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:gzip-compress, gzip_compress_string "
+            "start: input_bytes=" +
+            std::to_string(input.size()) + ", level=" + std::to_string(level));
+  });
   std::optional<CompressorLease> lease;
   try {
     lease.emplace(level);
   } catch (const std::runtime_error &) {
-    SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
-                     "alloc failure: input_bytes=" +
-                     std::to_string(input.size()) +
-                     ", level=" + std::to_string(level));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:gzip-compress, gzip_compress_string "
+              "alloc failure: input_bytes=" +
+              std::to_string(input.size()) +
+              ", level=" + std::to_string(level));
+    });
     throw std::runtime_error("Failed allocating libdeflate gzip compressor.");
   }
   libdeflate_compressor *compressor = lease->get();
@@ -912,17 +922,21 @@ auto gzip_compress_string(const std::string &input, int level) -> std::string {
       compressor, input.data(), input.size(), output.data(), output.size());
 
   if (compressed_size == 0) {
-    SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
-                     "compression failure: input_bytes=" +
-                     std::to_string(input.size()) +
-                     ", output_capacity=" + std::to_string(output.size()));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:gzip-compress, gzip_compress_string "
+              "compression failure: input_bytes=" +
+              std::to_string(input.size()) +
+              ", output_capacity=" + std::to_string(output.size()));
+    });
     throw std::runtime_error("Failed compressing gzip payload.");
   }
 
   output.resize(compressed_size);
-  SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
-                   "done: output_bytes=" +
-                   std::to_string(output.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:gzip-compress, gzip_compress_string "
+            "done: output_bytes=" +
+            std::to_string(output.size()));
+  });
   return output;
 }
 
@@ -971,10 +985,11 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
     if (!std::getline(*input_stream, id)) {
       if (input_stream->bad() ||
           (!input_stream->eof() && input_stream->fail())) {
-        SPRING_LOG_DEBUG(
-            "block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
-            "path=id, index=" +
-            std::to_string(reads_processed));
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return ("block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
+                  "path=id, index=" +
+                  std::to_string(reads_processed));
+        });
         throw std::runtime_error(
             "Failed reading FASTQ(A) ID line (I/O error, not EOF).");
       }
@@ -1015,11 +1030,13 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
                       saw_crlf, reads_processed, num_reads, read_lengths,
                       read_contains_n, validate_quality_length, digests);
   }
-  SPRING_LOG_DEBUG("block_id=io-utils:fastq-read, read_fastq_block summary: "
-                   "requested_reads=" +
-                   std::to_string(num_reads) + ", processed_reads=" +
-                   std::to_string(reads_processed) + ", fasta_mode=" +
-                   std::string(fasta_flag ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:fastq-read, read_fastq_block summary: "
+            "requested_reads=" +
+            std::to_string(num_reads) +
+            ", processed_reads=" + std::to_string(reads_processed) +
+            ", fasta_mode=" + std::string(fasta_flag ? "true" : "false"));
+  });
   return reads_processed;
 }
 
@@ -1110,9 +1127,11 @@ void write_plain_fastq_block(std::ofstream &output_stream,
   if (!output_stream || output_stream.bad()) {
     throw std::runtime_error("Failed to write plain FASTQ block");
   }
-  SPRING_LOG_DEBUG("block_id=io-utils:fastq-write, write_fastq_block plain "
-                   "summary: total_plain_bytes=" +
-                   std::to_string(total_plain_bytes));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:fastq-write, write_fastq_block plain "
+            "summary: total_plain_bytes=" +
+            std::to_string(total_plain_bytes));
+  });
 }
 
 } // namespace
@@ -1205,13 +1224,14 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     return;
   }
 
-  SPRING_LOG_DEBUG(
-      "block_id=io-utils:fastq-write, write_fastq_block start: reads=" +
-      std::to_string(num_reads) + ", threads=" + std::to_string(num_thr) +
-      ", gzip=" + std::string(gzip_flag ? "true" : "false") +
-      ", bgzf=" + std::string(bgzf_flag ? "true" : "false") +
-      ", fasta_mode=" + std::string(fasta_mode ? "true" : "false") +
-      ", compression_level=" + std::to_string(compression_level));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:fastq-write, write_fastq_block start: reads=" +
+            std::to_string(num_reads) + ", threads=" + std::to_string(num_thr) +
+            ", gzip=" + std::string(gzip_flag ? "true" : "false") +
+            ", bgzf=" + std::string(bgzf_flag ? "true" : "false") +
+            ", fasta_mode=" + std::string(fasta_mode ? "true" : "false") +
+            ", compression_level=" + std::to_string(compression_level));
+  });
 
   if (bgzf_flag) {
     write_bgzf_fastq_block(output_stream, id_array, read_array, quality_array,
@@ -1262,10 +1282,12 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     if (!output_stream || output_stream.bad()) {
       throw std::runtime_error("Failed to write gzip FASTQ block");
     }
-    SPRING_LOG_DEBUG("block_id=io-utils:fastq-write, write_fastq_block gzip "
-                     "summary: chunks=" +
-                     std::to_string(num_thr) + ", total_compressed_bytes=" +
-                     std::to_string(total_compressed_bytes));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:fastq-write, write_fastq_block gzip "
+              "summary: chunks=" +
+              std::to_string(num_thr) + ", total_compressed_bytes=" +
+              std::to_string(total_compressed_bytes));
+    });
   } else {
     write_plain_fastq_block(
         output_stream,
@@ -1338,12 +1360,14 @@ void write_bgzf_fastq_block(std::ofstream &output_stream,
       output_stream.write(block.data(),
                           static_cast<std::streamsize>(block.size()));
     }
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:bgzf-write:thread-" + std::to_string(i) +
-        ", write_bgzf_fastq_block thread summary: index=" + std::to_string(i) +
-        ", blocks=" +
-        std::to_string(bgzf_blocks.at(static_cast<std::size_t>(i)).size()) +
-        ", bytes=" + std::to_string(thread_bytes));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return (
+          "block_id=io-utils:bgzf-write:thread-" + std::to_string(i) +
+          ", write_bgzf_fastq_block thread summary: index=" +
+          std::to_string(i) + ", blocks=" +
+          std::to_string(bgzf_blocks.at(static_cast<std::size_t>(i)).size()) +
+          ", bytes=" + std::to_string(thread_bytes));
+    });
   }
   // One EOF marker for the concatenated stream (not per-thread chunk).
   const std::string eof_block = bgzf_eof_block();
@@ -1524,11 +1548,12 @@ auto take_id_bytes(std::span<const char> bytes, std::size_t &offset,
     -> std::span<const char> {
   const std::size_t remaining = bytes.size() - offset;
   if (count > remaining) {
-    SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block " +
-                     detail + ": path=" + path +
-                     ", expected_bytes=" + std::to_string(count) +
-                     ", actual_bytes=" + std::to_string(remaining) +
-                     ", index=" + std::to_string(index));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:id-decompress, decompress_id_block " + detail +
+              ": path=" + path + ", expected_bytes=" + std::to_string(count) +
+              ", actual_bytes=" + std::to_string(remaining) +
+              ", index=" + std::to_string(index));
+    });
     throw std::runtime_error(error);
   }
   const auto slice = bytes.subspan(offset, count);
@@ -1591,26 +1616,30 @@ auto decode_packed_ids(std::span<const char> decoded, std::string *id_array,
   std::size_t line_start = 0;
   for (uint32_t index = 0; index < num_ids; ++index) {
     if (line_start > decoded.size()) {
-      SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
-                       "decompress_id_block_bytes pack-only decode "
-                       "failure: path=" +
-                       std::string(input_label) +
-                       ", expected_bytes=" + std::to_string(num_ids) +
-                       ", actual_bytes=" + std::to_string(index) +
-                       ", index=" + std::to_string(index));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=io-utils:id-decompress, "
+                "decompress_id_block_bytes pack-only decode "
+                "failure: path=" +
+                std::string(input_label) +
+                ", expected_bytes=" + std::to_string(num_ids) +
+                ", actual_bytes=" + std::to_string(index) +
+                ", index=" + std::to_string(index));
+      });
       throw std::runtime_error("Failed to decode raw ID block.");
     }
     const std::span<const char> tail = decoded.subspan(line_start);
     const auto newline = std::ranges::find(tail, '\n');
     if (newline == tail.end()) {
       if (index + 1U != num_ids) {
-        SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
-                         "decompress_id_block_bytes pack-only decode "
-                         "failure: path=" +
-                         std::string(input_label) +
-                         ", expected_bytes=" + std::to_string(num_ids) +
-                         ", actual_bytes=" + std::to_string(index) +
-                         ", index=" + std::to_string(index));
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return ("block_id=io-utils:id-decompress, "
+                  "decompress_id_block_bytes pack-only decode "
+                  "failure: path=" +
+                  std::string(input_label) +
+                  ", expected_bytes=" + std::to_string(num_ids) +
+                  ", actual_bytes=" + std::to_string(index) +
+                  ", index=" + std::to_string(index));
+        });
         throw std::runtime_error("Failed to decode raw ID block.");
       }
       nth(id_array, num_ids, index).assign(tail.begin(), tail.end());
@@ -1620,18 +1649,21 @@ auto decode_packed_ids(std::span<const char> decoded, std::string *id_array,
     line_start +=
         static_cast<std::size_t>(std::distance(tail.begin(), newline)) + 1U;
   }
-  SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
-                   "decompress_id_block_bytes pack-only done: input=" +
-                   std::string(input_label));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:id-decompress, "
+            "decompress_id_block_bytes pack-only done: input=" +
+            std::string(input_label));
+  });
 }
 
 auto restore_id_block(labeled_bytes input, std::string *id_array,
                       uint32_t num_ids, bool pack_only) -> void {
-  SPRING_LOG_DEBUG(
-      "block_id=io-utils:id-decompress, decompress_id_block_bytes start: "
-      "input=" +
-      std::string(input.label) + ", num_ids=" + std::to_string(num_ids) +
-      ", pack_only=" + std::string(pack_only ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:id-decompress, decompress_id_block_bytes start: "
+            "input=" +
+            std::string(input.label) + ", num_ids=" + std::to_string(num_ids) +
+            ", pack_only=" + std::string(pack_only ? "true" : "false"));
+  });
 
   std::vector<char> decoded_bytes;
   if (pack_only) {
@@ -1653,11 +1685,13 @@ auto restore_id_block(labeled_bytes input, std::string *id_array,
   const uint32_t num_alpha = read_id_u32(bytes, offset, block_path);
   const uint32_t count_sz = read_id_u32(bytes, offset, block_path);
   if (count_sz != num_ids) {
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:id-decompress, decompress_id_block count mismatch: "
-        "path=" +
-        block_path + ", expected_bytes=" + std::to_string(num_ids) +
-        ", actual_bytes=" + std::to_string(count_sz) + ", index=0");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=io-utils:id-decompress, decompress_id_block count "
+              "mismatch: "
+              "path=" +
+              block_path + ", expected_bytes=" + std::to_string(num_ids) +
+              ", actual_bytes=" + std::to_string(count_sz) + ", index=0");
+    });
     throw std::runtime_error("ID block mismatch in count");
   }
 
@@ -1699,12 +1733,13 @@ auto restore_id_block(labeled_bytes input, std::string *id_array,
     const uint8_t count = spring::at(counts, index);
     if (static_cast<uint32_t>(count) > num_nalpha ||
         static_cast<uint32_t>(count) > num_alpha) {
-      SPRING_LOG_DEBUG(
-          "block_id=io-utils:id-decompress, decompress_id_block column "
-          "count OOB: path=" +
-          block_path + ", count=" + std::to_string(count) +
-          ", num_nalpha=" + std::to_string(num_nalpha) + ", num_alpha=" +
-          std::to_string(num_alpha) + ", index=" + std::to_string(index));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=io-utils:id-decompress, decompress_id_block column "
+                "count OOB: path=" +
+                block_path + ", count=" + std::to_string(count) +
+                ", num_nalpha=" + std::to_string(num_nalpha) + ", num_alpha=" +
+                std::to_string(num_alpha) + ", index=" + std::to_string(index));
+      });
       throw std::runtime_error("Corrupt ID block: column count out of range");
     }
     for (uint8_t pair = 0; pair < count; ++pair) {
@@ -1719,9 +1754,11 @@ auto restore_id_block(labeled_bytes input, std::string *id_array,
       }
     }
   }
-  SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block done: "
-                   "decoded_ids=" +
-                   std::to_string(num_ids));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:id-decompress, decompress_id_block done: "
+            "decoded_ids=" +
+            std::to_string(num_ids));
+  });
 }
 
 } // namespace
@@ -2203,11 +2240,12 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
       std::pair<std::string_view, std::string_view>{input_bytes, input_label};
   input_bytes = labeled_input.first;
   input_label = labeled_input.second;
-  SPRING_LOG_DEBUG(
-      "block_id=io-utils:bsc-array, safe_bsc_str_array_decompress_bytes "
-      "start: input=" +
-      std::string(input_label) +
-      ", num_strings=" + std::to_string(num_strings));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:bsc-array, safe_bsc_str_array_decompress_bytes "
+            "start: input=" +
+            std::string(input_label) +
+            ", num_strings=" + std::to_string(num_strings));
+  });
 
   ensure_libbsc_ready();
 
@@ -2340,10 +2378,11 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
                              ": decoded string payload length mismatch.");
   }
 
-  SPRING_LOG_DEBUG(
-      "block_id=io-utils:bsc-array, safe_bsc_str_array_decompress_bytes "
-      "done: input=" +
-      std::string(input_label));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=io-utils:bsc-array, safe_bsc_str_array_decompress_bytes "
+            "done: input=" +
+            std::string(input_label));
+  });
 }
 
 namespace {

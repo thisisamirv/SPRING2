@@ -2,64 +2,32 @@
 
 This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, `deprecated`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 84 clang-tidy sites, 22 inline Cppcheck suppressions and 17 IWYU annotations. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
+Counts are sites, not individual check names: 38 clang-tidy sites, 0 inline Cppcheck suppressions and 18 IWYU annotations. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
 
 `NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions.
 
 ## Clang-tidy
 
 - [src/app/main.cpp](../../src/app/main.cpp): 47 NEXTLINE `modernize-deprecated-headers`
-- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): 34 NEXTLINE `bugprone-easily-swappable-parameters` (stable plugin ABI).
-- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` for POSIX `dlsym`; RANGE `cppcoreguidelines-pro-bounds-pointer-arithmetic` for libcurl's null-terminated protocol array; NEXTLINE `concurrency-mt-unsafe` for thread-local `dlerror` on Linux.
-- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): two NEXTLINE `google-runtime-int` sites preserve the OpenSSL module ABI and libcurl's `long` output parameter.
-- [src/archive/inspection/assay_detector.cpp](../../src/archive/inspection/assay_detector.cpp): NEXTLINE `cppcoreguidelines-pro-type-const-cast` and `cppcoreguidelines-pro-type-reinterpret-cast` for zlib's legacy byte-stream interface.
+- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` for POSIX `dlsym`; NEXTLINE `concurrency-mt-unsafe` for `dlerror`, which is thread-safe on glibc but not guaranteed so by POSIX.
 - [src/archive/sha256.cpp](../../src/archive/sha256.cpp): 148–234 RANGE `portability-simd-intrinsics`
-- [src/capi/spring2_capi.cpp](../../src/capi/spring2_capi.cpp): 177, 281 NEXTLINE `cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays`; 331 NEXTLINE `bugprone-easily-swappable-parameters`
 - [src/common/bounded_access.h](../../src/common/bounded_access.h): 22 NEXTLINE `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`
 - [src/common/core_utils.h](../../src/common/core_utils.h): 17 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void`
-- [src/common/platform.cpp](../../src/common/platform.cpp): 37 NEXTLINE `modernize-deprecated-headers`; NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` for Win32's opaque process attribute buffer; 382 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg` (two-argument `open` needs no variadic mode); 549 NEXTLINE `concurrency-mt-unsafe`
-- [src/common/params.h](../../src/common/params.h): 77–206 RANGE `cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays`
-- [src/common/progress.h](../../src/common/progress.h): 65, 70 INLINE `cppcoreguidelines-macro-usage`
+- [src/common/platform.cpp](../../src/common/platform.cpp): NEXTLINE `modernize-deprecated-headers`; NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg` (two-argument `open` needs no variadic mode); NEXTLINE `concurrency-mt-unsafe`
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 71 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr`
 - [src/reorder/read_reordering_impl.h](../../src/reorder/read_reordering_impl.h): 2179 INLINE `cppcoreguidelines-owning-memory`
 - [src/resource/memory_budget.cpp](../../src/resource/memory_budget.cpp): 92–152 RANGE `cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic`; 169 NEXTLINE `misc-include-cleaner`
-- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 52 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 386 NEXTLINE `misc-const-correctness`; 606, 618, 1361 NEXTLINE and 1370–1391 RANGE `misc-include-cleaner`; 1379–1389 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
-- [tests/bench/main.cpp](../../tests/bench/main.cpp): NEXTLINE `bugprone-exception-escape` incorrectly reports exceptions from dispatch, which are caught at the program boundary.
-- [tests/bench/vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp): NEXTLINE `misc-const-correctness` retains the standard `main` signature.
-- [tests/unit/archive_unit_tests.cpp](../../tests/unit/archive_unit_tests.cpp): two NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` sites for socket address APIs.
-- [tests/support/test_main.cpp](../../tests/support/test_main.cpp): NEXTLINE `misc-const-correctness` retains the standard `main` signature.
-- [tests/unit/common_unit_tests.cpp](../../tests/unit/common_unit_tests.cpp): NEXTLINE `cppcoreguidelines-owning-memory` for the owning stream deleter.
-- [tools/dev/build_assay_reference.cpp](../../tools/dev/build_assay_reference.cpp): two NEXTLINE `cppcoreguidelines-owning-memory` annotations for streams owned via CRT out-parameters.
-- [tools/dev/mint_compat_fixtures.cpp](../../tools/dev/mint_compat_fixtures.cpp): NEXTLINE `bugprone-exception-escape,misc-const-correctness` for the standard `main` signature and caught exceptions.
-- [tools/dev/support/archive_spec.cpp](../../tools/dev/support/archive_spec.cpp): NEXTLINE `misc-no-recursion` for depth-limited bundle traversal and `bugprone-suspicious-stringview-data-usage` for bounded `from_chars`.
-- [tools/dev/generate_sbom.cpp](../../tools/dev/generate_sbom.cpp): one `cppcoreguidelines-pro-type-reinterpret-cast` for BCrypt output, plus NEXTLINE `bugprone-exception-escape,misc-const-correctness` for `main`.
-- [tools/dev/support/archive_spec_digest.cpp](../../tools/dev/support/archive_spec_digest.cpp): three casts for BCrypt's byte-pointer API.
-- [tools/dev/clang_tidy.cpp](../../tools/dev/clang_tidy.cpp): NEXTLINE `bugprone-exception-escape` for the driver's exception boundary.
-- [tools/dev/check_archive_spec.cpp](../../tools/dev/check_archive_spec.cpp) and [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): NEXTLINE `misc-const-correctness` retains the standard `main` signature; three NEXTLINE `cppcoreguidelines-pro-type-vararg` sites report cleanup errors without throwing.
-- [tools/dev/support/command_runner.cpp](../../tools/dev/support/command_runner.cpp): two NEXTLINE `cppcoreguidelines-pro-type-vararg` sites report cleanup errors without throwing.
-- [tools/dev/valgrind_smoke.cpp](../../tools/dev/valgrind_smoke.cpp): NEXTLINE `misc-const-correctness` retains the standard `main` signature.
-- [tools/dev/support/assay_reference.cpp](../../tools/dev/support/assay_reference.cpp): NEXTLINE `bugprone-easily-swappable-parameters` retains the existing reference-building API; NEXTLINE `bugprone-suspicious-stringview-data-usage` for bounded `from_chars`.
-- [tests/support/command_line.cpp](../../tests/support/command_line.cpp): 95, 98 NEXTLINE `bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe`
+- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; two NEXTLINE and one RANGE `misc-include-cleaner`; one RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
+- [tests/integration/capi_integration_tests.c](../../tests/integration/capi_integration_tests.c): NEXTLINE `misc-include-cleaner` for `EINTR`, which POSIX provides through `<errno.h>`.
 - [tests/integration/reorder_integration_tests.cpp](../../tests/integration/reorder_integration_tests.cpp): 65 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 17 NEXTLINE `modernize-deprecated-headers`
-- [tests/unit/reorder_unit_tests.cpp](../../tests/unit/reorder_unit_tests.cpp): 120, 190 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tools/dev/support/system-stubs/TargetConditionals.h](../../tools/dev/support/system-stubs/TargetConditionals.h): 5–9 RANGE `cppcoreguidelines-macro-usage`
 - [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 106, 125, 142, 165 NEXTLINE `misc-include-cleaner`; 116, 156 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 264–368, 3507–4049 RANGE `portability-simd-intrinsics`
-- [vendor/libdeflate.c](../../vendor/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 665 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 4117–5261 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 5225–5238 RANGE `misc-redundant-expression`
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 656 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 4093–5237 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 5202–5215 RANGE `misc-redundant-expression`
 - [vendor/zlib.c](../../vendor/zlib.c): 868, 874 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2695, 2810, 2814 NEXTLINE `misc-include-cleaner`
 
 ## Cppcheck
 
-- [src/archive/inspection/archive_audit.cpp](../../src/archive/inspection/archive_audit.cpp): `constParameter` and `constParameterReference` on digest arrays written through spans.
-- [src/archive/inspection/assay_bisulfite.cpp](../../src/archive/inspection/assay_bisulfite.cpp): `mismatchingContainerExpression` on an iterator returned by a search of the same read.
-- [tools/dev/support/compile_database.cpp](../../tools/dev/support/compile_database.cpp): two `accessMoved` findings on moves into the returned object.
-- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): `returnReference` on a member of a static model.
-- [vendor/zlib.c](../../vendor/zlib.c): `unassignedVariable` on an array initialized through a helper and `knownConditionTrueFalse` on a variable extra-bit count.
-- [vendor/httplib.h](../../vendor/httplib.h): nine `unreadVariable` findings on RAII guards that hold socket or logger mutexes for their enclosing scopes.
-- [tests/bench/vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp): `knownConditionTrueFalse` on a check that a decoder preserved its input.
-- [vendor/libdeflate.c](../../vendor/libdeflate.c): two `preprocessorErrorDirective` findings on unsupported compiler-version branches.
-- [vendor/libsais.c](../../vendor/libsais.c): `unassignedVariable` on scratch buckets initialized by the selected counting routine.
-- [vendor/zlib.c](../../vendor/zlib.c): `knownConditionTrueFalse` on a byte-order probe whose other branch is required on big-endian targets.
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): file-specific `noExplicitConstructor` exclusion for doctest's conversion API.
 
 ## IWYU include annotations
@@ -70,13 +38,14 @@ Counts are sites, not individual check names: 84 clang-tidy sites, 22 inline Cpp
 - [src/pch.h](../../src/pch.h): 9–42 EXPORT RANGE
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 29 KEEP `windows.h`; 40 KEEP `mach/mach.h`
 - [tests/support/measured_process.cpp](../../tests/support/measured_process.cpp): KEEP `windows.h` for dependent Win32 headers.
+- [tests/support/command_line.cpp](../../tests/support/command_line.cpp): KEEP `windows.h` for dependent Win32 headers.
 - [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): 43 KEEP `windows.h`
 - [tools/dev/generate_sbom.cpp](../../tools/dev/generate_sbom.cpp): KEEP `windows.h` for BCrypt declarations.
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp) and [tools/dev/support/compile_database.cpp](../../tools/dev/support/compile_database.cpp): KEEP `windows.h` for dependent Win32 headers.
 - [tools/dev/support/lint_cache.cpp](../../tools/dev/support/lint_cache.cpp): KEEP `windows.h` for dependent Win32 headers.
 - [tools/dev/support/archive_spec_digest.cpp](../../tools/dev/support/archive_spec_digest.cpp): KEEP `windows.h` for BCrypt declarations.
 - [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`
-- [vendor/libdeflate.c](../../vendor/libdeflate.c): 170 KEEP `TargetConditionals.h`; 173 KEEP `windows.h`
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): 161 KEEP `TargetConditionals.h`; 164 KEEP `windows.h`
 
 ## Compiler-warning directives
 
@@ -89,7 +58,7 @@ These are compiler diagnostics, not the inline clang-tidy, Cppcheck, or IWYU sit
   - GCC, continued: `-Wredundant-decls`, `-Wsign-conversion`, `-Wsign-compare`, `-Wsign-conversion`, `-Wsign-compare`, `-Wuseless-cast`, `-Wmissing-field-initializers`, `-Wswitch-enum`, `-Wcatch-value`, `-Wdeprecated-declarations`, `-Wnull-dereference`, `-Wmaybe-uninitialized`.
   - MSVC: `4514`, `4571`, `4710`, `4711`, `4616`, `4619`, `4996`, `4706`, `4512`, `4127`, `4820`, `4625`, `4626`, `5027`, `5026`, `4640`, `5045`, `5264`, `26439`, `26495`, `26451`, `26444`, `26812`, `4623`, `4267`, `4530`, `4577`, `4774`, `4365`, `5039`, `4800`, `5245`.
   - MSVC, continued: `4643`, `5285`, `4866`, `4180`, `4388`, `4389`, `4018`, `4388`, `4389`, `4018`, `4800`, `26434`, `4866`, `4640`, `4061`, `4350`, `4625`, `4668`, `4774`, `4820`, `5026`, `5045`, `5262`, `4101`, `4007`, `4738`, `26434`.
-- [vendor/libdeflate.c](../../vendor/libdeflate.c): MSVC 182:`4146`, 183:`4018`, 184:`4244`, 185:`4267`, 186:`4310`.
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): MSVC 173:`4146`, 174:`4018`, 175:`4244`, 176:`4267`, 177:`4310`.
 - [vendor/zlib.c](../../vendor/zlib.c): Borland 234:`8004`, 235:`8008`, 236:`8066`.
 
 ## Driver and build configuration

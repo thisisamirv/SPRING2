@@ -6,10 +6,11 @@
 #endif
 #include <winsock2.h>
 
-#include <inaddr.h>
 #include <minwindef.h>
+#include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/select.h>
@@ -21,6 +22,8 @@
 #include "../../src/archive/archive_integrity.h"
 #include "../../src/archive/bundle_manifest.h"
 #include "../../src/archive/fs_utils.h"
+#include "../../src/archive/inspection/assay_bisulfite.h"
+#include "../../src/archive/inspection/assay_detector.h"
 #include "../../src/archive/inspection/metadata_http.h"
 #include "../../src/archive/inspection/sra_metadata.h"
 #include "../../src/archive/sha256.h"
@@ -42,6 +45,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #ifdef __linux__
 #include <chrono>
 #include <cstdio>
@@ -50,16 +54,17 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
-#ifdef __linux__
+#include <limits>
 #include <memory>
-#endif
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // --- from archive_integrity_unit_tests.cpp ---
@@ -67,6 +72,46 @@
 using spring::archive_integrity_status;
 using spring::sha256_digest;
 using spring::tar_archive_source;
+
+TEST_CASE("Bisulfite pair detection ignores adapter read-through") {
+  const std::string c_depleted = std::string(20, 'T') + std::string(20, 'G');
+  const std::string g_depleted = std::string(20, 'C') + std::string(20, 'A');
+  constexpr std::string_view kAdapter = "aGaTcGgAaGaGc";
+  spring::AssayDetectionStats stats;
+
+  SUBCASE("No adapter preserves both orientations") {
+    spring::note_bisulfite_pair(stats, c_depleted, g_depleted);
+    spring::note_bisulfite_pair(stats, g_depleted, c_depleted);
+    CHECK(stats.bisulfite_cg_pairs == 1);
+    CHECK(stats.bisulfite_gc_pairs == 1);
+  }
+  SUBCASE("Mixed-case adapter trims the first matching suffix") {
+    const std::string first = c_depleted + std::string(kAdapter) +
+                              std::string(60, 'C') + std::string(kAdapter);
+    const std::string second =
+        g_depleted + std::string(kAdapter) + std::string(60, 'G');
+    const std::string padded = "xx" + first + "yy";
+    spring::note_bisulfite_pair(
+        stats, std::string_view(padded).substr(2, first.size()), second);
+    CHECK(stats.bisulfite_cg_pairs == 1);
+  }
+  SUBCASE("Adapter at the end is excluded") {
+    spring::note_bisulfite_pair(stats, c_depleted + std::string(kAdapter),
+                                g_depleted + std::string(kAdapter));
+    CHECK(stats.bisulfite_cg_pairs == 1);
+  }
+  SUBCASE("Adapter at the beginning leaves no composition") {
+    spring::note_bisulfite_pair(stats, std::string(kAdapter) + c_depleted,
+                                g_depleted);
+    CHECK(stats.bisulfite_cg_pairs == 0);
+  }
+  SUBCASE("Partial adapter does not truncate the read") {
+    const std::string first =
+        c_depleted + "AGATCGGAAGAGT" + std::string(60, 'C');
+    spring::note_bisulfite_pair(stats, first, g_depleted);
+    CHECK(stats.bisulfite_cg_pairs == 0);
+  }
+}
 
 #ifdef __linux__
 TEST_CASE("HTTP interface address contains only the formatted address") {
@@ -574,11 +619,11 @@ auto make_sample_params() -> spring::compression_params {
   cp.encoding.num_reads_per_block_long = kSampleLongReadsPerBlock;
   cp.encoding.fasta_mode = false;
   cp.encoding.use_crlf = false;
-  cp.encoding.use_crlf_by_stream[0] = false;
-  cp.encoding.use_crlf_by_stream[1] = true;
+  cp.encoding.use_crlf_by_stream.at(0) = false;
+  cp.encoding.use_crlf_by_stream.at(1) = true;
   cp.read_info.num_reads = kSampleNumReads;
-  cp.read_info.num_reads_clean[0] = kSampleCleanReadsPerMate;
-  cp.read_info.num_reads_clean[1] = kSampleCleanReadsPerMate;
+  cp.read_info.num_reads_clean.at(0) = kSampleCleanReadsPerMate;
+  cp.read_info.num_reads_clean.at(1) = kSampleCleanReadsPerMate;
   cp.read_info.max_readlen = kSampleMaxReadLength;
   cp.read_info.paired_id_code = kSamplePairedIdCode;
   cp.read_info.paired_id_match = true;
@@ -588,19 +633,19 @@ auto make_sample_params() -> spring::compression_params {
   cp.read_info.assay = "rna";
   cp.read_info.assay_confidence = "high";
   cp.read_info.compressor_version = "1.0.0-rc.2";
-  cp.read_info.sequence_crc[0] = kSampleSequenceCrc0;
-  cp.read_info.sequence_crc[1] = kSampleSequenceCrc1;
-  cp.read_info.quality_crc[0] = kSampleQualityCrc0;
-  cp.read_info.quality_crc[1] = kSampleQualityCrc1;
-  cp.read_info.id_crc[0] = kSampleIdCrc0;
-  cp.read_info.id_crc[1] = kSampleIdCrc1;
-  cp.read_info.quality_header_has_id_by_stream[0] = false;
-  cp.read_info.quality_header_has_id_by_stream[1] = true;
+  cp.read_info.sequence_crc.at(0) = kSampleSequenceCrc0;
+  cp.read_info.sequence_crc.at(1) = kSampleSequenceCrc1;
+  cp.read_info.quality_crc.at(0) = kSampleQualityCrc0;
+  cp.read_info.quality_crc.at(1) = kSampleQualityCrc1;
+  cp.read_info.id_crc.at(0) = kSampleIdCrc0;
+  cp.read_info.id_crc.at(1) = kSampleIdCrc1;
+  cp.read_info.quality_header_has_id_by_stream.at(0) = false;
+  cp.read_info.quality_header_has_id_by_stream.at(1) = true;
   cp.read_info.digest_length_framed = true;
-  cp.gzip.streams[0].was_gzipped = true;
-  cp.gzip.streams[1].was_gzipped = true;
-  cp.gzip.streams[0].name = "reads_1.fastq";
-  cp.gzip.streams[1].name = "reads_2.fastq";
+  cp.gzip.streams.at(0).was_gzipped = true;
+  cp.gzip.streams.at(1).was_gzipped = true;
+  cp.gzip.streams.at(0).name = "reads_1.fastq";
+  cp.gzip.streams.at(1).name = "reads_2.fastq";
   return cp;
 }
 
@@ -630,8 +675,8 @@ auto serialize_legacy_archive_metadata(const spring::compression_params &cp)
   write_object(output, cp.quality.bin_thr_high);
   write_object(output, cp.quality.bin_thr_low);
   write_object(output, cp.read_info.num_reads);
-  write_object(output, cp.read_info.num_reads_clean[0]);
-  write_object(output, cp.read_info.num_reads_clean[1]);
+  write_object(output, cp.read_info.num_reads_clean.at(0));
+  write_object(output, cp.read_info.num_reads_clean.at(1));
   write_object(output, cp.read_info.max_readlen);
   write_object(output, cp.read_info.paired_id_code);
   spring::write_bool(output, cp.read_info.paired_id_match);
@@ -639,8 +684,12 @@ auto serialize_legacy_archive_metadata(const spring::compression_params &cp)
   write_object(output, cp.encoding.num_reads_per_block_long);
   write_object(output, cp.encoding.num_thr);
   write_object(output, cp.encoding.compression_level);
-  write_object(output, cp.read_info.file_len_seq_thr);
-  write_object(output, cp.read_info.file_len_id_thr);
+  for (const uint64_t value : cp.read_info.file_len_seq_thr) {
+    write_object(output, value);
+  }
+  for (const uint64_t value : cp.read_info.file_len_id_thr) {
+    write_object(output, value);
+  }
   spring::write_bool(output, cp.encoding.use_crlf);
   spring::write_string(output, cp.read_info.input_filename_1);
   spring::write_string(output, cp.read_info.input_filename_2);
@@ -837,6 +886,30 @@ auto serialize_legacy_spring_raw_cp() -> std::string {
 
 } // namespace
 
+TEST_CASE("Archive metadata preserves file length table bytes") {
+  constexpr uint64_t kFirstSequenceLength = 0x0102030405060708ULL;
+  constexpr uint64_t kLastSequenceLength = 0x1122334455667788ULL;
+  constexpr uint64_t kFirstIdLength = 0x8877665544332211ULL;
+  constexpr uint64_t kLastIdLength = 0x1020304050607080ULL;
+  spring::compression_params cp = make_sample_params();
+  cp.read_info.file_len_seq_thr.front() = kFirstSequenceLength;
+  cp.read_info.file_len_seq_thr.back() = kLastSequenceLength;
+  cp.read_info.file_len_id_thr.front() = kFirstIdLength;
+  cp.read_info.file_len_id_thr.back() = kLastIdLength;
+
+  const std::string expected = serialize_legacy_archive_metadata(cp);
+  const std::string bytes = serialize_current_archive_metadata(cp);
+  REQUIRE(bytes.size() >= kVersionedMetadataHeaderBytes + expected.size());
+  CHECK(bytes.substr(kVersionedMetadataHeaderBytes, expected.size()) ==
+        expected);
+
+  std::istringstream input(bytes, std::ios::binary);
+  spring::compression_params parsed{};
+  spring::read_compression_params(input, parsed);
+  CHECK(parsed.read_info.file_len_seq_thr == cp.read_info.file_len_seq_thr);
+  CHECK(parsed.read_info.file_len_id_thr == cp.read_info.file_len_id_thr);
+}
+
 TEST_CASE("Current archive metadata stores format header") {
   const spring::compression_params cp = make_sample_params();
   const std::string bytes = serialize_current_archive_metadata(cp);
@@ -850,8 +923,8 @@ TEST_CASE("Current archive metadata stores format header") {
   CHECK(parsed.read_info.compressor_version == cp.read_info.compressor_version);
   CHECK(parsed.read_info.digest_length_framed == true);
   CHECK(parsed.read_info.digests_present == true);
-  CHECK(parsed.read_info.sequence_crc[0] == cp.read_info.sequence_crc[0]);
-  CHECK(parsed.read_info.quality_crc[1] == cp.read_info.quality_crc[1]);
+  CHECK(parsed.read_info.sequence_crc.at(0) == cp.read_info.sequence_crc.at(0));
+  CHECK(parsed.read_info.quality_crc.at(1) == cp.read_info.quality_crc.at(1));
 
   const spring::archive_decompression_plan plan =
       spring::build_archive_decompression_plan(parsed);
@@ -872,8 +945,8 @@ TEST_CASE("Format v1 peek-based digest trailer remains readable") {
   CHECK(parsed.read_info.archive_format_version ==
         spring::ARCHIVE_FORMAT_VERSION_V1);
   CHECK(parsed.read_info.digests_present == true);
-  CHECK(parsed.read_info.sequence_crc[0] == cp.read_info.sequence_crc[0]);
-  CHECK(parsed.read_info.id_crc[1] == cp.read_info.id_crc[1]);
+  CHECK(parsed.read_info.sequence_crc.at(0) == cp.read_info.sequence_crc.at(0));
+  CHECK(parsed.read_info.id_crc.at(1) == cp.read_info.id_crc.at(1));
   CHECK(parsed.read_info.digest_length_framed == true);
 }
 
@@ -1340,27 +1413,54 @@ public:
       throw std::runtime_error("Test listener exceeds select descriptor limit");
     }
 #endif
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    // Socket APIs require the generic address pointer for IPv4 addresses.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    if (bind(listener_.get(), reinterpret_cast<sockaddr *>(&address),
-             sizeof(address)) != 0 ||
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+    addrinfo *resolved = nullptr;
+    const int address_error = getaddrinfo("127.0.0.1", "0", &hints, &resolved);
+    if (address_error != 0 || resolved == nullptr) {
+      throw std::runtime_error(
+          "Cannot resolve metadata test loopback address: " +
+          std::to_string(address_error));
+    }
+    const std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> address(
+        resolved, &freeaddrinfo);
+#ifdef _WIN32
+    if (address->ai_addrlen >
+        static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error("Metadata test address is too large");
+    }
+    int size = static_cast<int>(address->ai_addrlen);
+#else
+    socklen_t size = address->ai_addrlen;
+#endif
+    if (bind(listener_.get(), address->ai_addr, size) != 0 ||
         listen(listener_.get(), kMetadataListenBacklog) != 0) {
       throw std::runtime_error("Cannot bind metadata test listener");
     }
-#ifdef _WIN32
-    int size = sizeof(address);
-#else
-    socklen_t size = sizeof(address);
-#endif
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    if (getsockname(listener_.get(), reinterpret_cast<sockaddr *>(&address),
-                    &size) != 0) {
+    if (getsockname(listener_.get(), address->ai_addr, &size) != 0 ||
+        std::cmp_less_equal(size, 0) ||
+        std::cmp_greater(size, address->ai_addrlen)) {
       throw std::runtime_error("Cannot inspect metadata test listener");
     }
-    port_ = ntohs(address.sin_port);
+    constexpr unsigned int kPortTextBytes = 6;
+    std::array<char, kPortTextBytes> port_text{};
+    if (getnameinfo(address->ai_addr, size, nullptr, 0, port_text.data(),
+                    kPortTextBytes, NI_NUMERICSERV) != 0) {
+      throw std::runtime_error("Cannot inspect metadata test listener port");
+    }
+    const std::string_view port_string(port_text.data());
+    unsigned int port = 0;
+    const auto [end, parse_error] =
+        std::from_chars(std::to_address(port_string.begin()),
+                        std::to_address(port_string.end()), port);
+    if (parse_error != std::errc{} ||
+        end != std::to_address(port_string.end()) || port == 0 ||
+        port > std::numeric_limits<std::uint16_t>::max()) {
+      throw std::runtime_error("Invalid metadata test listener port");
+    }
+    port_ = static_cast<std::uint16_t>(port);
     thread_ = std::thread([this] { serve(); });
   }
 

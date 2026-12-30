@@ -741,12 +741,13 @@ void partition_alignment_stream_records(
     block_buffers.shrink_to_fit();
   }
 
-  SPRING_LOG_DEBUG(
-      "partition_alignment_stream_records complete: output_blocks=" +
-      std::to_string(output_blocks) +
-      ", spilled=" + std::string(spilled_any ? "true" : "false") +
-      ", flushes=" + std::to_string(progress.flush_count) +
-      ", scatter_cap_bytes=" + std::to_string(budget.cap_bytes));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("partition_alignment_stream_records complete: output_blocks=" +
+            std::to_string(output_blocks) +
+            ", spilled=" + std::string(spilled_any ? "true" : "false") +
+            ", flushes=" + std::to_string(progress.flush_count) +
+            ", scatter_cap_bytes=" + std::to_string(budget.cap_bytes));
+  });
 }
 
 void fill_single_end_scratch_block(std::string &block_bytes,
@@ -1257,12 +1258,14 @@ auto reorder_compress_streams(const compression_params &cp,
                               const std::vector<uint32_t> *read_order_override)
     -> std::unordered_map<std::string, std::string> {
   const reordered_stream_paths paths = build_reordered_stream_paths();
-  SPRING_LOG_DEBUG("reorder_compress_streams start: num_reads=" +
-                   std::to_string(cp.read_info.num_reads) + ", paired_end=" +
-                   std::string(cp.encoding.paired_end ? "true" : "false") +
-                   ", preserve_order=" +
-                   std::string(cp.encoding.preserve_order ? "true" : "false") +
-                   ", threads=" + std::to_string(cp.encoding.num_thr));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("reorder_compress_streams start: num_reads=" +
+            std::to_string(cp.read_info.num_reads) + ", paired_end=" +
+            std::string(cp.encoding.paired_end ? "true" : "false") +
+            ", preserve_order=" +
+            std::string(cp.encoding.preserve_order ? "true" : "false") +
+            ", threads=" + std::to_string(cp.encoding.num_thr));
+  });
 
   const uint32_t num_reads = cp.read_info.num_reads;
   uint32_t aligned_read_count = 0;
@@ -1320,11 +1323,12 @@ auto reorder_compress_streams(const compression_params &cp,
       read_lengths_by_read, aligned_flags, position_by_read,
       noise_count_by_read, noise_offset_by_read, noise_codes);
   unaligned_read_count = num_reads - aligned_read_count;
-  SPRING_LOG_DEBUG(
-      "reorder_compress_streams parsed input streams: aligned_reads=" +
-      std::to_string(aligned_read_count) +
-      ", unaligned_reads=" + std::to_string(unaligned_read_count) +
-      ", noise_entries=" + std::to_string(noise_positions.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("reorder_compress_streams parsed input streams: aligned_reads=" +
+            std::to_string(aligned_read_count) +
+            ", unaligned_reads=" + std::to_string(unaligned_read_count) +
+            ", noise_entries=" + std::to_string(noise_positions.size()));
+  });
 
   std::vector<char> unaligned_chars;
   std::vector<uint16_t> unaligned_lengths;
@@ -1347,10 +1351,12 @@ auto reorder_compress_streams(const compression_params &cp,
           ? 0
           : (read_limit + static_cast<uint64_t>(num_reads_per_block) - 1) /
                 static_cast<uint64_t>(num_reads_per_block);
-  SPRING_LOG_DEBUG("reorder_compress_streams output planning: read_limit=" +
-                   std::to_string(read_limit) + ", num_reads_per_block=" +
-                   std::to_string(num_reads_per_block) +
-                   ", output_blocks=" + std::to_string(output_blocks));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("reorder_compress_streams output planning: read_limit=" +
+            std::to_string(read_limit) +
+            ", num_reads_per_block=" + std::to_string(num_reads_per_block) +
+            ", output_blocks=" + std::to_string(output_blocks));
+  });
 
   std::vector<std::unordered_map<std::string, std::string>> block_members(
       static_cast<size_t>(output_blocks));
@@ -1403,8 +1409,10 @@ auto reorder_compress_streams(const compression_params &cp,
     }
   }
 
-  SPRING_LOG_DEBUG("reorder_compress_streams complete: blocks_written=" +
-                   std::to_string(output_blocks));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("reorder_compress_streams complete: blocks_written=" +
+            std::to_string(output_blocks));
+  });
   std::unordered_map<std::string, std::string> archive_members;
   std::ranges::for_each(block_members, [&](auto &block_output) {
     archive_members.insert(std::make_move_iterator(block_output.begin()),

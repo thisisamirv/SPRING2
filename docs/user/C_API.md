@@ -73,11 +73,13 @@ To stream records instead:
 int main(int argc, char **argv) {
   spring2_reader *reader = NULL;
   spring2_record mate1, mate2;
+  const spring2_reader_options options = {
+      .lane = SPRING2_LANE_READS, .num_threads = 0};
   if (argc != 2) {
     fprintf(stderr, "usage: %s <archive.sp>\n", argv[0]);
     return 2;
   }
-  int status = spring2_reader_open(argv[1], SPRING2_LANE_READS, 0, &reader);
+  int status = spring2_reader_open(argv[1], &options, &reader);
   if (status != SPRING2_OK) {
     fprintf(stderr, "%s: %s\n", spring2_status_string(status), spring2_last_error());
     return 1;
@@ -109,6 +111,13 @@ SPRING2_ERROR_IO = -2
 SPRING2_LANE_READS = 0
 
 
+class ReaderOptions(ctypes.Structure):
+    _fields_ = [
+        ("lane", ctypes.c_int),
+        ("num_threads", ctypes.c_int),
+    ]
+
+
 class Record(ctypes.Structure):
     _fields_ = [
         ("id", ctypes.c_void_p),
@@ -133,8 +142,7 @@ def load(path: str) -> ctypes.CDLL:
     ]
     lib.spring2_reader_open.argtypes = [
         ctypes.c_char_p,
-        ctypes.c_int,
-        ctypes.c_int,
+        ctypes.POINTER(ReaderOptions),
         ctypes.POINTER(reader_p),
     ]
     lib.spring2_reader_close.argtypes = [reader_p]
@@ -171,7 +179,8 @@ def main() -> int:
     check(info["archive"]["layout"] == "standard", "layout")
 
     reader = ctypes.c_void_p()
-    status = lib.spring2_reader_open(archive, SPRING2_LANE_READS, 1, ctypes.byref(reader))
+    options = ReaderOptions(lane=SPRING2_LANE_READS, num_threads=1)
+    status = lib.spring2_reader_open(archive, ctypes.byref(options), ctypes.byref(reader))
     check(status == SPRING2_OK, "open")
     check(lib.spring2_reader_is_paired(reader) == 0, "single-end")
 
@@ -191,7 +200,7 @@ def main() -> int:
     lib.spring2_reader_close(reader)
 
     reader = ctypes.c_void_p(1)
-    status = lib.spring2_reader_open(b"no/such/file.sp", 0, 0, ctypes.byref(reader))
+    status = lib.spring2_reader_open(b"no/such/file.sp", ctypes.byref(options), ctypes.byref(reader))
     check(status == SPRING2_ERROR_IO, "missing file status")
     check(not reader.value, "reader reset on failure")
     check(lib.spring2_last_error(), "error message")

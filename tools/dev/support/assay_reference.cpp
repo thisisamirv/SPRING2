@@ -12,8 +12,8 @@
 #include <filesystem>
 #include <future>
 #include <iostream>
-#include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -104,16 +104,16 @@ private:
 };
 
 auto number(std::string_view text) -> std::size_t {
-  std::size_t value = 0;
-  const auto *const end =
-      std::next(text.data(), static_cast<std::ptrdiff_t>(text.size()));
-  // from_chars consumes the explicit bounded range, not a C string.
-  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-  const auto result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end) {
-    throw std::runtime_error("Invalid coordinate: " + std::string(text));
+  if (!text.empty()) {
+    std::size_t value = 0;
+    const auto *const begin = std::to_address(text.begin());
+    const auto *const end = std::to_address(text.end());
+    const auto result = std::from_chars(begin, end, value);
+    if (result.ec == std::errc{} && result.ptr == end) {
+      return value;
+    }
   }
-  return value;
+  throw std::runtime_error("Invalid coordinate: " + std::string(text));
 }
 
 auto reverse_complement(std::string sequence) -> std::string {
@@ -451,15 +451,12 @@ auto screen(const std::filesystem::path &genome,
 }
 } // namespace
 
-// The paths are distinct inputs in the existing reference-building API.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto build(const std::filesystem::path &genome,
-           const std::filesystem::path &annotation, const Config &config,
-           unsigned int threads) -> std::string {
+auto build(const Inputs &inputs, const Config &config, unsigned int threads)
+    -> std::string {
   if (threads == 0) {
     throw std::runtime_error("--threads must be at least 1");
   }
-  const auto exons = read_exons(annotation, config.transcripts);
+  const auto exons = read_exons(inputs.annotation, config.transcripts);
   std::map<std::string, Interval> intervals;
   std::ranges::for_each(config.regions, [&](const auto &name) {
     intervals.emplace(name, region_interval(name));
@@ -470,7 +467,7 @@ auto build(const std::filesystem::path &genome,
     }
   }
   std::cerr << "Extracting reference regions from the genome...\n";
-  const auto extracted = extract(genome, intervals);
+  const auto extracted = extract(inputs.genome, intervals);
   std::map<std::string, std::string> transcripts;
   for (const auto &name : config.transcripts) {
     const auto &entries = exons.at(name);
@@ -484,7 +481,7 @@ auto build(const std::filesystem::path &genome,
   const auto candidate_map = candidates(config, exons, transcripts);
   std::cerr << "Screening " << candidate_map.size()
             << " junction candidates against the genome...\n";
-  const auto genomic = screen(genome, candidate_map, threads);
+  const auto genomic = screen(inputs.genome, candidate_map, threads);
   std::string output;
   const auto record = [&](const std::string &name,
                           const std::string &sequence) {

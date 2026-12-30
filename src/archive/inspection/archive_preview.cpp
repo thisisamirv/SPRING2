@@ -247,12 +247,12 @@ void preview_single(const std::string &archive_path,
   const uint32_t input_2_total_reads =
       cp.encoding.paired_end ? cp.read_info.num_reads / 2 : 0;
   const uint32_t input_1_non_clean_reads =
-      input_1_total_reads >= cp.read_info.num_reads_clean[0]
-          ? input_1_total_reads - cp.read_info.num_reads_clean[0]
+      input_1_total_reads >= cp.read_info.num_reads_clean.at(0)
+          ? input_1_total_reads - cp.read_info.num_reads_clean.at(0)
           : 0;
   const uint32_t input_2_non_clean_reads =
-      input_2_total_reads >= cp.read_info.num_reads_clean[1]
-          ? input_2_total_reads - cp.read_info.num_reads_clean[1]
+      input_2_total_reads >= cp.read_info.num_reads_clean.at(1)
+          ? input_2_total_reads - cp.read_info.num_reads_clean.at(1)
           : 0;
   std::cout << "Mode:              "
             << (cp.encoding.paired_end ? "Paired-end" : "Single-end") << "\n";
@@ -260,22 +260,22 @@ void preview_single(const std::string &archive_path,
             << cp.read_info.num_reads << "\n";
   if (cp.encoding.paired_end) {
     std::cout << "Clean Reads:       Input 1: "
-              << cp.read_info.num_reads_clean[0];
+              << cp.read_info.num_reads_clean.at(0);
     if (input_1_non_clean_reads > 0) {
       std::cout << " (+ " << input_1_non_clean_reads << " non-clean)";
     }
     std::cout << "\n";
     std::cout << "                   Input 2: "
-              << cp.read_info.num_reads_clean[1];
+              << cp.read_info.num_reads_clean.at(1);
     if (input_2_non_clean_reads > 0) {
       std::cout << " (+ " << input_2_non_clean_reads << " non-clean)";
     }
     std::cout << "\n";
   }
 
-  uint64_t total_orig_compressed_size = cp.gzip.streams[0].compressed_size;
+  uint64_t total_orig_compressed_size = cp.gzip.streams.at(0).compressed_size;
   if (cp.encoding.paired_end) {
-    total_orig_compressed_size += cp.gzip.streams[1].compressed_size;
+    total_orig_compressed_size += cp.gzip.streams.at(1).compressed_size;
   }
   if (total_orig_compressed_size > 0) {
     const double overall_ratio =
@@ -312,11 +312,11 @@ void preview_single(const std::string &archive_path,
             << "\n";
 
   print_gzip_compression_info(cp.read_info.input_filename_1,
-                              cp.gzip.streams[0]);
+                              cp.gzip.streams.at(0));
 
   if (cp.encoding.paired_end) {
     print_gzip_compression_info(cp.read_info.input_filename_2,
-                                cp.gzip.streams[1]);
+                                cp.gzip.streams.at(1));
   }
 }
 
@@ -381,12 +381,12 @@ void print_grouped_input_summary(const std::string &archive_path,
   const uint32_t input_2_total_reads =
       cp_reads.encoding.paired_end ? cp_reads.read_info.num_reads / 2 : 0;
   const uint32_t input_1_non_clean_reads =
-      input_1_total_reads >= cp_reads.read_info.num_reads_clean[0]
-          ? input_1_total_reads - cp_reads.read_info.num_reads_clean[0]
+      input_1_total_reads >= cp_reads.read_info.num_reads_clean.at(0)
+          ? input_1_total_reads - cp_reads.read_info.num_reads_clean.at(0)
           : 0;
   const uint32_t input_2_non_clean_reads =
-      input_2_total_reads >= cp_reads.read_info.num_reads_clean[1]
-          ? input_2_total_reads - cp_reads.read_info.num_reads_clean[1]
+      input_2_total_reads >= cp_reads.read_info.num_reads_clean.at(1)
+          ? input_2_total_reads - cp_reads.read_info.num_reads_clean.at(1)
           : 0;
   std::cout << "Mode:              Grouped (R + I lanes), "
             << (cp_reads.encoding.paired_end ? "Paired-end" : "Single-end")
@@ -395,13 +395,13 @@ void print_grouped_input_summary(const std::string &archive_path,
             << cp_reads.read_info.num_reads << "\n";
   if (cp_reads.encoding.paired_end) {
     std::cout << "Clean Reads:       Input 1: "
-              << cp_reads.read_info.num_reads_clean[0];
+              << cp_reads.read_info.num_reads_clean.at(0);
     if (input_1_non_clean_reads > 0) {
       std::cout << " (+ " << input_1_non_clean_reads << " non-clean)";
     }
     std::cout << "\n";
     std::cout << "                   Input 2: "
-              << cp_reads.read_info.num_reads_clean[1];
+              << cp_reads.read_info.num_reads_clean.at(1);
     if (input_2_non_clean_reads > 0) {
       std::cout << " (+ " << input_2_non_clean_reads << " non-clean)";
     }
@@ -409,17 +409,17 @@ void print_grouped_input_summary(const std::string &archive_path,
   }
 
   uint64_t total_orig_compressed_size =
-      cp_reads.gzip.streams[0].compressed_size;
+      cp_reads.gzip.streams.at(0).compressed_size;
   if (cp_reads.encoding.paired_end) {
-    total_orig_compressed_size += cp_reads.gzip.streams[1].compressed_size;
+    total_orig_compressed_size += cp_reads.gzip.streams.at(1).compressed_size;
   }
   if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
-    total_orig_compressed_size += cp_r3.gzip.streams[0].compressed_size;
+    total_orig_compressed_size += cp_r3.gzip.streams.at(0).compressed_size;
   }
   if (manifest.has_index) {
-    total_orig_compressed_size += cp_index.gzip.streams[0].compressed_size;
+    total_orig_compressed_size += cp_index.gzip.streams.at(0).compressed_size;
     if (manifest.has_i2 && cp_index.encoding.paired_end) {
-      total_orig_compressed_size += cp_index.gzip.streams[1].compressed_size;
+      total_orig_compressed_size += cp_index.gzip.streams.at(1).compressed_size;
     }
   }
   if (total_orig_compressed_size > 0) {
@@ -465,10 +465,10 @@ void print_grouped_encoding_summary(const bundle_manifest &manifest,
   std::cout << "Use CRLF:          "
             << (cp_reads.encoding.use_crlf ? "Yes" : "No") << "\n";
 
-  print_gzip_compression_info(manifest.r1_name, cp_reads.gzip.streams[0]);
+  print_gzip_compression_info(manifest.r1_name, cp_reads.gzip.streams.at(0));
 
   if (cp_reads.encoding.paired_end) {
-    print_gzip_compression_info(manifest.r2_name, cp_reads.gzip.streams[1]);
+    print_gzip_compression_info(manifest.r2_name, cp_reads.gzip.streams.at(1));
   }
 
   if (manifest.has_r3) {
@@ -477,15 +477,16 @@ void print_grouped_encoding_summary(const bundle_manifest &manifest,
       std::cout << manifest.r3_name << " (aliased to "
                 << manifest.read3_alias_source << ", no extra payload)\n";
     } else {
-      print_gzip_compression_info(manifest.r3_name, cp_r3.gzip.streams[0]);
+      print_gzip_compression_info(manifest.r3_name, cp_r3.gzip.streams.at(0));
     }
   }
 
   if (manifest.has_index) {
-    print_gzip_compression_info(manifest.i1_name, cp_index.gzip.streams[0]);
+    print_gzip_compression_info(manifest.i1_name, cp_index.gzip.streams.at(0));
 
     if (manifest.has_i2 && cp_index.encoding.paired_end) {
-      print_gzip_compression_info(manifest.i2_name, cp_index.gzip.streams[1]);
+      print_gzip_compression_info(manifest.i2_name,
+                                  cp_index.gzip.streams.at(1));
     }
   }
 }

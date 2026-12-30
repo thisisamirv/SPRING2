@@ -101,12 +101,12 @@ namespace {
 constexpr std::string_view kRc1ArchiveVersion = "1.0.0-rc.1";
 
 void apply_legacy_stream_metadata(compression_params &cp) {
-  cp.encoding.use_crlf_by_stream[0] = cp.encoding.use_crlf;
-  cp.encoding.use_crlf_by_stream[1] =
+  cp.encoding.use_crlf_by_stream.at(0) = cp.encoding.use_crlf;
+  cp.encoding.use_crlf_by_stream.at(1) =
       cp.encoding.paired_end ? cp.encoding.use_crlf : false;
-  cp.read_info.quality_header_has_id_by_stream[0] =
+  cp.read_info.quality_header_has_id_by_stream.at(0) =
       cp.read_info.quality_header_has_id;
-  cp.read_info.quality_header_has_id_by_stream[1] =
+  cp.read_info.quality_header_has_id_by_stream.at(1) =
       cp.encoding.paired_end ? cp.read_info.quality_header_has_id : false;
 }
 
@@ -118,8 +118,8 @@ void initialize_optional_archive_metadata_defaults(compression_params &cp) {
   cp.encoding.barcode_sort = false;
   cp.encoding.cb_len = DEFAULT_CELL_BARCODE_LENGTH;
   cp.encoding.bisulfite_ternary = false;
-  cp.encoding.depleted_base_by_stream[0] = 'N';
-  cp.encoding.depleted_base_by_stream[1] = 'N';
+  cp.encoding.depleted_base_by_stream.at(0) = 'N';
+  cp.encoding.depleted_base_by_stream.at(1) = 'N';
   cp.encoding.bisulfite_ternary_escape_base = 'C';
   cp.encoding.poly_at_stripped = false;
   cp.encoding.cb_prefix_stripped = false;
@@ -166,6 +166,8 @@ auto read_archive_metadata_header(std::istream &input) -> uint32_t {
 }
 
 constexpr size_t kDigestBlockBytes = 6 * sizeof(uint32_t);
+constexpr std::streamsize kFileLengthTableBytes = static_cast<std::streamsize>(
+    compression_params::ReadMetadata::kFileLenThrSize * sizeof(uint64_t));
 constexpr uint32_t kMaxMetadataExtensionBytes = 16U * 1024U * 1024U;
 
 void write_compression_params_core(std::ostream &out,
@@ -188,8 +190,8 @@ void write_compression_params_core(std::ostream &out,
   out.write(byte_ptr(&cp.quality.bin_thr_high), sizeof(unsigned int));
   out.write(byte_ptr(&cp.quality.bin_thr_low), sizeof(unsigned int));
   out.write(byte_ptr(&cp.read_info.num_reads), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.num_reads_clean[0]), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.num_reads_clean[1]), sizeof(uint32_t));
+  out.write(byte_ptr(cp.read_info.num_reads_clean.data()), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.num_reads_clean.at(1)), sizeof(uint32_t));
   out.write(byte_ptr(&cp.read_info.max_readlen), sizeof(uint32_t));
   out.write(byte_ptr(&cp.read_info.paired_id_code), sizeof(uint8_t));
   write_bool(out, cp.read_info.paired_id_match);
@@ -197,10 +199,10 @@ void write_compression_params_core(std::ostream &out,
   out.write(byte_ptr(&cp.encoding.num_reads_per_block_long), sizeof(int));
   out.write(byte_ptr(&cp.encoding.num_thr), sizeof(int));
   out.write(byte_ptr(&cp.encoding.compression_level), sizeof(int));
-  out.write(byte_ptr(&cp.read_info.file_len_seq_thr[0]),
-            sizeof(cp.read_info.file_len_seq_thr));
-  out.write(byte_ptr(&cp.read_info.file_len_id_thr[0]),
-            sizeof(cp.read_info.file_len_id_thr));
+  out.write(byte_ptr(cp.read_info.file_len_seq_thr.data()),
+            kFileLengthTableBytes);
+  out.write(byte_ptr(cp.read_info.file_len_id_thr.data()),
+            kFileLengthTableBytes);
   write_bool(out, cp.encoding.use_crlf);
   write_string(out, cp.read_info.input_filename_1);
   write_string(out, cp.read_info.input_filename_2);
@@ -243,12 +245,12 @@ void write_compression_params_core(std::ostream &out,
 }
 
 void write_digest_block(std::ostream &out, const compression_params &cp) {
-  out.write(byte_ptr(&cp.read_info.sequence_crc[0]), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.quality_crc[0]), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.id_crc[0]), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.sequence_crc[1]), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.quality_crc[1]), sizeof(uint32_t));
-  out.write(byte_ptr(&cp.read_info.id_crc[1]), sizeof(uint32_t));
+  out.write(byte_ptr(cp.read_info.sequence_crc.data()), sizeof(uint32_t));
+  out.write(byte_ptr(cp.read_info.quality_crc.data()), sizeof(uint32_t));
+  out.write(byte_ptr(cp.read_info.id_crc.data()), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.sequence_crc.at(1)), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.quality_crc.at(1)), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.id_crc.at(1)), sizeof(uint32_t));
 }
 
 void write_extension_fields_after_digests(std::ostream &out,
@@ -259,7 +261,7 @@ void write_extension_fields_after_digests(std::ostream &out,
   write_bool(out, cp.encoding.barcode_sort);
   out.write(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
   write_bool(out, cp.encoding.bisulfite_ternary);
-  out.write(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
+  out.write(byte_ptr(cp.encoding.depleted_base_by_stream.data()), sizeof(char));
   write_bool(out, cp.encoding.poly_at_stripped);
   write_bool(out, cp.encoding.cb_prefix_stripped);
   out.write(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
@@ -275,7 +277,7 @@ void write_extension_fields_after_digests(std::ostream &out,
   write_bool(out, cp.read_info.digest_length_framed);
   // Appended after the v2 fixed fields so older readers that stop at
   // digest_length_framed still parse; mate defaults to stream 0 when absent.
-  out.write(byte_ptr(&cp.encoding.depleted_base_by_stream[1]), sizeof(char));
+  out.write(byte_ptr(&cp.encoding.depleted_base_by_stream.at(1)), sizeof(char));
   // Ternary pack alphabet escape base; absent in older archives => 'C'.
   out.write(byte_ptr(&cp.encoding.bisulfite_ternary_escape_base), sizeof(char));
 }
@@ -322,12 +324,12 @@ void read_digest_block(std::istream &input, compression_params &cp) {
                 sizeof(uint32_t));
     offset += sizeof(uint32_t);
   };
-  take_u32(cp.read_info.sequence_crc[0]);
-  take_u32(cp.read_info.quality_crc[0]);
-  take_u32(cp.read_info.id_crc[0]);
-  take_u32(cp.read_info.sequence_crc[1]);
-  take_u32(cp.read_info.quality_crc[1]);
-  take_u32(cp.read_info.id_crc[1]);
+  take_u32(cp.read_info.sequence_crc.at(0));
+  take_u32(cp.read_info.quality_crc.at(0));
+  take_u32(cp.read_info.id_crc.at(0));
+  take_u32(cp.read_info.sequence_crc.at(1));
+  take_u32(cp.read_info.quality_crc.at(1));
+  take_u32(cp.read_info.id_crc.at(1));
 }
 
 void read_extension_fields_after_digests(
@@ -339,7 +341,8 @@ void read_extension_fields_after_digests(
   cp.encoding.barcode_sort = read_bool(input);
   input.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
   cp.encoding.bisulfite_ternary = read_bool(input);
-  input.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
+  input.read(byte_ptr(cp.encoding.depleted_base_by_stream.data()),
+             sizeof(char));
   cp.encoding.poly_at_stripped = read_bool(input);
   cp.encoding.cb_prefix_stripped = read_bool(input);
   input.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
@@ -361,14 +364,15 @@ void read_extension_fields_after_digests(
   // Optional mate depleted base (absent in archives written before per-stream
   // bisulfite support).
   if (input.peek() != std::char_traits<char>::eof()) {
-    input.read(byte_ptr(&cp.encoding.depleted_base_by_stream[1]), sizeof(char));
+    input.read(byte_ptr(&cp.encoding.depleted_base_by_stream.at(1)),
+               sizeof(char));
     if (!input) {
       throw std::runtime_error(
           "Corrupt archive: truncated mate depleted_base in metadata.");
     }
   } else {
-    cp.encoding.depleted_base_by_stream[1] =
-        cp.encoding.depleted_base_by_stream[0];
+    cp.encoding.depleted_base_by_stream.at(1) =
+        cp.encoding.depleted_base_by_stream.at(0);
   }
   // Optional ternary escape base (absent => legacy AGT / escape-on-C).
   cp.encoding.bisulfite_ternary_escape_base = 'C';
@@ -452,9 +456,10 @@ void read_extension_trailer_legacy_peek(
   if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  input.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
-  cp.encoding.depleted_base_by_stream[1] =
-      cp.encoding.depleted_base_by_stream[0];
+  input.read(byte_ptr(cp.encoding.depleted_base_by_stream.data()),
+             sizeof(char));
+  cp.encoding.depleted_base_by_stream.at(1) =
+      cp.encoding.depleted_base_by_stream.at(0);
   if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
@@ -521,8 +526,8 @@ void read_compression_params_core(std::istream &input, compression_params &cp,
   input.read(byte_ptr(&cp.quality.bin_thr_high), sizeof(unsigned int));
   input.read(byte_ptr(&cp.quality.bin_thr_low), sizeof(unsigned int));
   input.read(byte_ptr(&cp.read_info.num_reads), sizeof(uint32_t));
-  input.read(byte_ptr(&cp.read_info.num_reads_clean[0]), sizeof(uint32_t));
-  input.read(byte_ptr(&cp.read_info.num_reads_clean[1]), sizeof(uint32_t));
+  input.read(byte_ptr(cp.read_info.num_reads_clean.data()), sizeof(uint32_t));
+  input.read(byte_ptr(&cp.read_info.num_reads_clean.at(1)), sizeof(uint32_t));
   input.read(byte_ptr(&cp.read_info.max_readlen), sizeof(uint32_t));
   input.read(byte_ptr(&cp.read_info.paired_id_code), sizeof(uint8_t));
   cp.read_info.paired_id_match = read_bool(input);
@@ -530,10 +535,10 @@ void read_compression_params_core(std::istream &input, compression_params &cp,
   input.read(byte_ptr(&cp.encoding.num_reads_per_block_long), sizeof(int));
   input.read(byte_ptr(&cp.encoding.num_thr), sizeof(int));
   input.read(byte_ptr(&cp.encoding.compression_level), sizeof(int));
-  input.read(byte_ptr(&cp.read_info.file_len_seq_thr[0]),
-             sizeof(cp.read_info.file_len_seq_thr));
-  input.read(byte_ptr(&cp.read_info.file_len_id_thr[0]),
-             sizeof(cp.read_info.file_len_id_thr));
+  input.read(byte_ptr(cp.read_info.file_len_seq_thr.data()),
+             kFileLengthTableBytes);
+  input.read(byte_ptr(cp.read_info.file_len_id_thr.data()),
+             kFileLengthTableBytes);
   cp.encoding.use_crlf = read_bool(input);
   cp.read_info.input_filename_1 = read_string(input);
   cp.read_info.input_filename_2 = read_string(input);
@@ -590,12 +595,12 @@ void read_compression_params_body(std::istream &input, compression_params &cp,
   cp.read_info.archive_format_version = archive_format_version;
   read_compression_params_core(input, cp);
 
-  cp.read_info.sequence_crc[0] = 0;
-  cp.read_info.quality_crc[0] = 0;
-  cp.read_info.id_crc[0] = 0;
-  cp.read_info.sequence_crc[1] = 0;
-  cp.read_info.quality_crc[1] = 0;
-  cp.read_info.id_crc[1] = 0;
+  cp.read_info.sequence_crc.at(0) = 0;
+  cp.read_info.quality_crc.at(0) = 0;
+  cp.read_info.id_crc.at(0) = 0;
+  cp.read_info.sequence_crc.at(1) = 0;
+  cp.read_info.quality_crc.at(1) = 0;
+  cp.read_info.id_crc.at(1) = 0;
   cp.read_info.digests_present = false;
   initialize_optional_archive_metadata_defaults(cp);
 
@@ -651,10 +656,10 @@ void read_compression_params_body(std::istream &input, compression_params &cp,
   }
 
   cp.encoding.use_crlf =
-      cp.encoding.use_crlf_by_stream[0] ||
-      (cp.encoding.paired_end && cp.encoding.use_crlf_by_stream[1]);
+      cp.encoding.use_crlf_by_stream.at(0) ||
+      (cp.encoding.paired_end && cp.encoding.use_crlf_by_stream.at(1));
   cp.read_info.quality_header_has_id =
-      cp.read_info.quality_header_has_id_by_stream[0];
+      cp.read_info.quality_header_has_id_by_stream.at(0);
 
   if (cp.read_info.archive_format_version == LEGACY_ARCHIVE_FORMAT_VERSION &&
       cp.read_info.compressor_version.empty()) {

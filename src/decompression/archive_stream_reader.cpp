@@ -73,7 +73,7 @@ auto first_block_member_needed(std::string_view name) -> bool {
       "fasta_layout_1.",
       "fasta_layout_2.",
   };
-  const decltype(prefixes)::const_iterator prefix =
+  const auto prefix =
       std::ranges::find_if(prefixes, [name](std::string_view item) {
         return name.starts_with(item);
       });
@@ -132,8 +132,10 @@ auto load_first_block_members(tar::Reader &reader, const std::string &label)
   }
   require_archive_integrity_digests(digests, manifest ? &*manifest : nullptr,
                                     label);
-  SPRING_LOG_DEBUG("First-block archive members retained: " +
-                   std::to_string(retained_bytes) + " bytes");
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("First-block archive members retained: " +
+            std::to_string(retained_bytes) + " bytes");
+  });
   return members;
 }
 
@@ -278,24 +280,28 @@ public:
     }
 
     if ((steps_pushed_ > 0) && (steps_pushed_ % kProgressLogInterval == 0)) {
-      SPRING_LOG_DEBUG("block_id=spring-reader:sink, SpringReader sink "
-                       "progress: pushed_steps=" +
-                       std::to_string(steps_pushed_) +
-                       ", pushed_records=" + std::to_string(records_pushed_) +
-                       ", backpressure_events=" + std::to_string(wait_events_) +
-                       ", max_queue_depth=" + std::to_string(max_queue_depth_));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=spring-reader:sink, SpringReader sink "
+                "progress: pushed_steps=" +
+                std::to_string(steps_pushed_) +
+                ", pushed_records=" + std::to_string(records_pushed_) +
+                ", backpressure_events=" + std::to_string(wait_events_) +
+                ", max_queue_depth=" + std::to_string(max_queue_depth_));
+      });
     }
   }
 
   void log_summary() const {
     const uint64_t wait_ms = wait_ns_total_ / kNanosecondsPerMillisecond;
-    SPRING_LOG_DEBUG("block_id=spring-reader:sink, SpringReader sink summary: "
-                     "pushed_steps=" +
-                     std::to_string(steps_pushed_) +
-                     ", pushed_records=" + std::to_string(records_pushed_) +
-                     ", backpressure_events=" + std::to_string(wait_events_) +
-                     ", backpressure_wait_ms=" + std::to_string(wait_ms) +
-                     ", max_queue_depth=" + std::to_string(max_queue_depth_));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=spring-reader:sink, SpringReader sink summary: "
+              "pushed_steps=" +
+              std::to_string(steps_pushed_) +
+              ", pushed_records=" + std::to_string(records_pushed_) +
+              ", backpressure_events=" + std::to_string(wait_events_) +
+              ", backpressure_wait_ms=" + std::to_string(wait_ms) +
+              ", max_queue_depth=" + std::to_string(max_queue_depth_));
+    });
   }
 
   void copy_digests(const decompression_digest_buffers &out) const {
@@ -376,9 +382,11 @@ public:
     }
 
     if (!artifact_.contains("cp.bin")) {
-      SPRING_LOG_DEBUG("block_id=spring-reader:metadata, SpringReader metadata "
-                       "open failure: path=cp.bin, expected_bytes=1, "
-                       "actual_bytes=0, index=0");
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return "block_id=spring-reader:metadata, SpringReader metadata "
+               "open failure: path=cp.bin, expected_bytes=1, "
+               "actual_bytes=0, index=0";
+      });
       throw std::runtime_error("Failed to read archive metadata.");
     }
     try {
@@ -396,20 +404,22 @@ public:
     decode_num_thr_ =
         (user_num_thr_ > 0) ? user_num_thr_ : params_.encoding.num_thr;
 
-    SPRING_LOG_DEBUG(
-        "block_id=spring-reader:init, SpringReader init: archive=" +
-        archive_path_ + ", lane=" + lane_name(lane_) + ", paired_end=" +
-        std::string(params_.encoding.paired_end ? "true" : "false") +
-        ", expose_single_end=" +
-        std::string(expose_as_single_end_ ? "true" : "false") + ", long_mode=" +
-        std::string(params_.encoding.long_flag ? "true" : "false") +
-        ", archive_format_version=" +
-        std::to_string(decompression_plan_.archive_format_version) +
-        ", compressor_version=" + decompression_plan_.compressor_version +
-        ", decompression_route=" +
-        archive_decompression_route_name(decompression_plan_) +
-        ", encoding_threads=" + std::to_string(params_.encoding.num_thr) +
-        ", decoding_threads=" + std::to_string(decode_num_thr_));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=spring-reader:init, SpringReader init: archive=" +
+              archive_path_ + ", lane=" + lane_name(lane_) + ", paired_end=" +
+              std::string(params_.encoding.paired_end ? "true" : "false") +
+              ", expose_single_end=" +
+              std::string(expose_as_single_end_ ? "true" : "false") +
+              ", long_mode=" +
+              std::string(params_.encoding.long_flag ? "true" : "false") +
+              ", archive_format_version=" +
+              std::to_string(decompression_plan_.archive_format_version) +
+              ", compressor_version=" + decompression_plan_.compressor_version +
+              ", decompression_route=" +
+              archive_decompression_route_name(decompression_plan_) +
+              ", encoding_threads=" + std::to_string(params_.encoding.num_thr) +
+              ", decoding_threads=" + std::to_string(decode_num_thr_));
+    });
 
     // Start worker thread
     if (!worker_stack_.try_reserve(1)) {
@@ -472,13 +482,15 @@ public:
       }
 
       if (worker_exception_) {
-        SPRING_LOG_DEBUG(
-            "block_id=spring-reader:consumer, SpringReader consumer rethrow: "
-            "archive=" +
-            archive_path_ +
-            ", popped_batches=" + std::to_string(queue_batches_popped_) +
-            ", popped_records=" + std::to_string(queue_records_popped_) +
-            ", queued_batches=" + std::to_string(queue_.size()));
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return (
+              "block_id=spring-reader:consumer, SpringReader consumer rethrow: "
+              "archive=" +
+              archive_path_ +
+              ", popped_batches=" + std::to_string(queue_batches_popped_) +
+              ", popped_records=" + std::to_string(queue_records_popped_) +
+              ", queued_batches=" + std::to_string(queue_.size()));
+        });
         std::rethrow_exception(worker_exception_);
       }
 
@@ -503,15 +515,17 @@ public:
 
       if ((queue_batches_popped_ > 0) &&
           (queue_batches_popped_ % kProgressLogInterval == 0)) {
-        SPRING_LOG_DEBUG(
-            "block_id=spring-reader:consumer, SpringReader consumer progress: "
-            "popped_batches=" +
-            std::to_string(queue_batches_popped_) +
-            ", popped_records=" + std::to_string(queue_records_popped_) +
-            ", wait_events=" + std::to_string(consumer_wait_events_) +
-            ", wait_ms=" +
-            std::to_string(consumer_wait_ns_total_ /
-                           kNanosecondsPerMillisecond));
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return ("block_id=spring-reader:consumer, SpringReader consumer "
+                  "progress: "
+                  "popped_batches=" +
+                  std::to_string(queue_batches_popped_) +
+                  ", popped_records=" + std::to_string(queue_records_popped_) +
+                  ", wait_events=" + std::to_string(consumer_wait_events_) +
+                  ", wait_ms=" +
+                  std::to_string(consumer_wait_ns_total_ /
+                                 kNanosecondsPerMillisecond));
+        });
       }
 
       cache_pos_ = 0;
@@ -627,9 +641,11 @@ private:
           std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now() - worker_start)
               .count();
-      SPRING_LOG_DEBUG("block_id=spring-reader:worker, SpringReader worker "
-                       "finished: elapsed_ms=" +
-                       std::to_string(elapsed_ms));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=spring-reader:worker, SpringReader worker "
+                "finished: elapsed_ms=" +
+                std::to_string(elapsed_ms));
+      });
       mark_worker_done(nullptr, scope_ == SpringReaderScope::All);
     } catch (const SpringReaderShutdown &) {
       mark_worker_done(nullptr, false);
@@ -637,12 +653,13 @@ private:
       const std::exception_ptr error = std::current_exception();
       try {
         std::scoped_lock<std::mutex> const lock(mutex_);
-        SPRING_LOG_DEBUG(
-            "block_id=spring-reader:worker, SpringReader worker error "
-            "branch: archive=" +
-            archive_path_ +
-            ", queued_batches=" + std::to_string(queue_.size()) +
-            ", popped_batches=" + std::to_string(queue_batches_popped_));
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return ("block_id=spring-reader:worker, SpringReader worker error "
+                  "branch: archive=" +
+                  archive_path_ +
+                  ", queued_batches=" + std::to_string(queue_.size()) +
+                  ", popped_batches=" + std::to_string(queue_batches_popped_));
+        });
       } catch (const std::exception &failure) {
         static_cast<void>(failure.what());
       }
@@ -818,8 +835,10 @@ auto SpringReader::params() const -> const compression_params & {
 
 auto SpringReader::next(ReadRecord &record) -> bool {
   if (impl_->api_paired_end()) {
-    SPRING_LOG_DEBUG("block_id=spring-reader:api, SpringReader API mode "
-                     "mismatch: next(record) called for paired-end archive");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return "block_id=spring-reader:api, SpringReader API mode "
+             "mismatch: next(record) called for paired-end archive";
+    });
     throw std::runtime_error("Archive is paired-end, use next(mate1, mate2)");
   }
   return impl_->next(record, nullptr);
@@ -827,9 +846,10 @@ auto SpringReader::next(ReadRecord &record) -> bool {
 
 auto SpringReader::next(ReadRecord &mate1, ReadRecord &mate2) -> bool {
   if (!impl_->api_paired_end()) {
-    SPRING_LOG_DEBUG(
-        "block_id=spring-reader:api, SpringReader API mode mismatch: "
-        "next(mate1,mate2) called for single-end archive");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return "block_id=spring-reader:api, SpringReader API mode mismatch: "
+             "next(mate1,mate2) called for single-end archive";
+    });
     throw std::runtime_error("Archive is single-end, use next(record)");
   }
   return impl_->next(mate1, &mate2);

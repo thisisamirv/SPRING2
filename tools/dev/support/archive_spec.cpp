@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -79,11 +80,9 @@ auto integer(std::string_view text, int base) -> std::uint64_t {
     fail("Invalid integer in archive metadata");
   }
   std::uint64_t result = 0;
-  const auto *const end =
-      std::next(text.data(), static_cast<std::ptrdiff_t>(text.size()));
-  // from_chars consumes the explicit [begin, end) range, not a C string.
-  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-  const auto parsed = std::from_chars(text.data(), end, result, base);
+  const auto *const begin = std::to_address(text.begin());
+  const auto *const end = std::to_address(text.end());
+  const auto parsed = std::from_chars(begin, end, result, base);
   if (parsed.ec != std::errc{} || parsed.ptr != end) {
     fail("Invalid integer in archive metadata");
   }
@@ -525,44 +524,59 @@ auto parse_cp(std::string_view data) -> Params {
   return params;
 }
 
-// Nested bundles are traversed recursively with a depth limit.
-// NOLINTNEXTLINE(misc-no-recursion)
 void check_members(std::string_view data, const std::string &label,
-                   std::vector<Result> &results, std::size_t depth) {
-  if (depth > kMaxArchiveDepth) {
-    fail("archive nesting is too deep");
-  }
-  const auto members = read_tar(data);
-  if (members.contains("bundle.meta")) {
-    const auto bundle = check_bundle(members);
+                   std::vector<Result> &results) {
+  struct PendingMember {
+    std::string_view data;
+    std::string label;
+    std::size_t depth{};
+  };
+  std::vector<PendingMember> pending{
+      {.data = data, .label = label, .depth = 0},
+  };
+  while (!pending.empty()) {
+    const auto current = std::move(pending.back());
+    pending.pop_back();
+    if (current.depth > kMaxArchiveDepth) {
+      fail("archive nesting is too deep");
+    }
+    const auto members = read_tar(current.data);
+    if (members.contains("bundle.meta")) {
+      const auto bundle = check_bundle(members);
+      if (members.contains("integrity.meta")) {
+        check_integrity(members);
+      }
+      // The stack visits reads, read3, and index in that order.
+      for (const auto *key :
+           {"index_archive", "read3_archive", "read_archive"}) {
+        const auto entry = bundle.find(key);
+        if (entry != bundle.end()) {
+          const auto member = members.find(entry->second);
+          if (member != members.end()) {
+            pending.push_back({
+                .data = member->second,
+                .label = current.label + "/" + entry->second,
+                .depth = current.depth + 1,
+            });
+          }
+        }
+      }
+      continue;
+    }
+    const auto cp = members.find("cp.bin");
+    if (cp == members.end()) {
+      fail(current.label + ": no cp.bin member");
+    }
     if (members.contains("integrity.meta")) {
       check_integrity(members);
     }
-    for (const auto *key : {"read_archive", "read3_archive", "index_archive"}) {
-      const auto entry = bundle.find(key);
-      if (entry != bundle.end()) {
-        const auto member = members.find(entry->second);
-        if (member != members.end()) {
-          check_members(member->second, label + "/" + entry->second, results,
-                        depth + 1);
-        }
-      }
-    }
-    return;
+    results.push_back({
+        .label = current.label,
+        .params = cp->second.size() == kLegacyEmptyCpBytes
+                      ? std::nullopt
+                      : std::optional<Params>(parse_cp(cp->second)),
+    });
   }
-  const auto cp = members.find("cp.bin");
-  if (cp == members.end()) {
-    fail(label + ": no cp.bin member");
-  }
-  if (members.contains("integrity.meta")) {
-    check_integrity(members);
-  }
-  results.push_back({
-      .label = label,
-      .params = cp->second.size() == kLegacyEmptyCpBytes
-                    ? std::nullopt
-                    : std::optional<Params>(parse_cp(cp->second)),
-  });
 }
 } // namespace
 
@@ -577,7 +591,7 @@ auto check_archive(const std::filesystem::path &path) -> std::vector<Result> {
     fail("Cannot read archive: " + path.string());
   }
   std::vector<Result> results;
-  check_members(data, path.filename().string(), results, 0);
+  check_members(data, path.filename().string(), results);
   return results;
 }
 } // namespace archive_spec

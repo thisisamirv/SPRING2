@@ -35,11 +35,10 @@ using spring::report_archive_audit;
 using spring::SpringReader;
 using test_support::asset_path;
 using test_support::check_bytes_equal;
-using test_support::q;
 using test_support::read_file_binary;
 using test_support::read_gzip_file_binary;
 using test_support::ScopedDirectoryCleanup;
-using test_support::spring_exe;
+using test_support::spring_binary;
 using test_support::system_status;
 
 namespace {
@@ -464,16 +463,13 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
 
     if (fixture.expected_version == "1.5.0" &&
         !fixture.expected_assay.empty() && fixture.expected_assay != "dna") {
-      const auto archive = q(test_support::mint_asset_path(fixture.archive));
-      const auto output = q((work_root / (fixture.id + ".out")).string());
-      std::string command = spring_exe();
-      command += " -d -i ";
-      command += archive;
-      command += " -o ";
-      command += output;
-      command += " -t 1";
+      const auto archive = test_support::mint_asset_path(fixture.archive);
+      const auto output = (work_root / (fixture.id + ".out")).string();
+      const std::vector<std::string> command{
+          spring_binary(), "-d", "-i", archive, "-o", output, "-t", "1",};
       CHECK(system_status(command) != 0);
-      CHECK(system_status(spring_exe() + " -p --audit -i " + archive) != 0);
+      CHECK(system_status({spring_binary(), "-p", "--audit", "-i", archive}) !=
+            0);
       continue;
     }
 

@@ -500,8 +500,8 @@ TEST_CASE("getDataParams rejects underflowing read-count metadata") {
   constexpr uint32_t kCleanReadCount = 10;
   constexpr uint32_t kTotalReadCount = 12;
   compression_params cp;
-  cp.read_info.num_reads_clean[0] = kCleanReadCount;
-  cp.read_info.num_reads_clean[1] = 0;
+  cp.read_info.num_reads_clean.at(0) = kCleanReadCount;
+  cp.read_info.num_reads_clean.at(1) = 0;
   cp.read_info.num_reads = kTotalReadCount;
 
   reorder_encoder_artifact artifact;

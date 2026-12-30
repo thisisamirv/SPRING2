@@ -20,6 +20,8 @@
 #include <vector>
 
 #ifdef _WIN32
+#include "cleanup_error.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -67,6 +69,7 @@ auto build_command(const fs::path &cppcheck,
       "-D__ORDER_LITTLE_ENDIAN__=1234",
       "-D__ORDER_BIG_ENDIAN__=4321",
       "-DLIBBSC_NO_UNALIGNED_ACCESS",
+      "-DZLIB_CONST",
       "-DOPENSSL_VERSION_NUMBER=0x30000000L",
 #ifdef _WIN32
       "-D_WIN32",
@@ -244,11 +247,9 @@ public:
     fs::remove(path_, file_error);
     fs::remove(directory_, directory_error);
     if (file_error || directory_error) {
-      // Destructors must not throw while reporting cleanup failures.
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-      static_cast<void>(std::fprintf(
-          stderr, "Cannot remove temporary cppcheck batch files: %d\n",
-          (file_error ? file_error : directory_error).value()));
+      spring::dev::report_cleanup_error(
+          "Cannot remove temporary cppcheck batch files: ",
+          (file_error ? file_error : directory_error).value());
     }
   }
   [[nodiscard]] auto path() const -> const fs::path & { return path_; }
@@ -306,9 +307,7 @@ auto run_cppcheck(const std::vector<std::string> &command)
 }
 } // namespace
 
-// The standard main signature requires mutable argv.
-// NOLINTNEXTLINE(misc-const-correctness)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     const fs::path root(SPRING_DEV_ROOT_DIR);
     const fs::path cppcheck = cppcheck_path();

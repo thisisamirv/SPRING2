@@ -291,10 +291,12 @@ void initialize_compression_disk_space_estimates(
     plan.estimated_grouped_disk_bytes = input_bytes;
   }
   plan.disk_space_estimates_initialized = true;
-  SPRING_LOG_INFO("Disk-space estimates: archive_bytes=" +
-                  std::to_string(plan.estimated_archive_size_bytes) +
-                  ", planned_workspace_bytes=" +
-                  std::to_string(estimate_workspace_bytes(plan, nullptr)));
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Disk-space estimates: archive_bytes=" +
+            std::to_string(plan.estimated_archive_size_bytes) +
+            ", planned_workspace_bytes=" +
+            std::to_string(estimate_workspace_bytes(plan, nullptr)));
+  });
 }
 
 void evaluate_compression_disk_space(

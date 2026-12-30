@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
 
 namespace spring {
 
@@ -24,6 +25,20 @@ public:
   static void log_debug(const std::string &msg);
   static void log_warning(const std::string &msg);
   static void log_error(const std::string &msg);
+
+  template <typename MessageFactory>
+  static void log_info_lazy(MessageFactory &&make_message) {
+    if (is_info_enabled()) {
+      log_info(std::forward<MessageFactory>(make_message)());
+    }
+  }
+
+  template <typename MessageFactory>
+  static void log_debug_lazy(MessageFactory &&make_message) {
+    if (is_debug_enabled()) {
+      log_debug(std::forward<MessageFactory>(make_message)());
+    }
+  }
 };
 
 struct stage_range {
@@ -60,16 +75,5 @@ private:
 };
 
 } // namespace spring
-
-// Keep logging arguments unevaluated when the configured level suppresses them.
-#define SPRING_LOG_INFO(msg) /* NOLINT(cppcoreguidelines-macro-usage) */       \
-  ((void)(spring::Logger::is_info_enabled()                                    \
-              ? (spring::Logger::log_info((msg)), 0)                           \
-              : 0))
-
-#define SPRING_LOG_DEBUG(msg) /* NOLINT(cppcoreguidelines-macro-usage) */      \
-  ((void)(spring::Logger::is_debug_enabled()                                   \
-              ? (spring::Logger::log_debug((msg)), 0)                          \
-              : 0))
 
 #endif // SPRING_PROGRESS_H

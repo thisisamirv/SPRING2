@@ -8,7 +8,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <map>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -321,8 +320,7 @@ auto sanitize_compile_database(Json entries) -> CompileDatabase {
       }
     }
   }
-  std::map<std::string, std::string> fingerprints;
-  std::map<std::string, std::size_t> command_counts;
+  CompileDatabase result;
   for (const auto &entry : entries.items()) {
     const auto file = text_field(entry, "file");
     if (file.empty()) {
@@ -334,20 +332,15 @@ auto sanitize_compile_database(Json entries) -> CompileDatabase {
       path = fs::path(directory) / path;
     }
     const auto normalized = normalize_path(path);
-    ++command_counts[normalized];
-    auto &fingerprint = fingerprints[normalized];
+    ++result.command_counts[normalized];
+    auto &fingerprint = result.fingerprints[normalized];
     if (!fingerprint.empty()) {
       fingerprint += '\n';
     }
     fingerprint += entry.dump();
   }
-  return {
-      // cppcheck-suppress accessMoved
-      .entries = std::move(entries),
-      // cppcheck-suppress accessMoved
-      .fingerprints = std::move(fingerprints),
-      .command_counts = std::move(command_counts),
-  };
+  result.entries = std::move(entries);
+  return result;
 }
 
 } // namespace spring::dev::tidy

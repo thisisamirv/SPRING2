@@ -1352,11 +1352,17 @@ void log_options_for_debugging(const command_line_options &options) {
     return;
   }
 
-  SPRING_LOG_DEBUG("CLI mode: " +
-                   std::string(options.compress_flag     ? "compress"
-                               : options.decompress_flag ? "decompress"
-                               : options.upgrade_flag    ? "update"
-                                                         : "preview/test"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    const char *mode = "preview/test";
+    if (options.compress_flag) {
+      mode = "compress";
+    } else if (options.decompress_flag) {
+      mode = "decompress";
+    } else if (options.upgrade_flag) {
+      mode = "update";
+    }
+    return ("CLI mode: " + std::string(mode));
+  });
   const char *compression_route_name = "auto";
   if (options.compression_route == spring::CompressionStorageRoute::memory) {
     compression_route_name = "memory";
@@ -1364,27 +1370,34 @@ void log_options_for_debugging(const command_line_options &options) {
              spring::CompressionStorageRoute::disk) {
     compression_route_name = "disk";
   }
-  SPRING_LOG_DEBUG(
-      "CLI settings: threads=" + std::to_string(options.num_threads) +
-      ", memory_cap_gb=" + std::to_string(options.memory_cap_gb) +
-      ", compression_route=" + std::string(compression_route_name) +
-      ", temp_dir=" +
-      (options.temp_dir.empty() ? std::string("<default>") : options.temp_dir) +
-      ", level=" + std::to_string(options.compression_level) + ", log_level=" +
-      std::string(options.log_level == spring::log_level::debug ? "debug"
-                                                                : "info") +
-      ", audit=" + std::string(options.audit_flag ? "true" : "false") +
-      ", unzip=" + std::string(options.unzip_flag ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("CLI settings: threads=" + std::to_string(options.num_threads) +
+            ", memory_cap_gb=" + std::to_string(options.memory_cap_gb) +
+            ", compression_route=" + std::string(compression_route_name) +
+            ", temp_dir=" +
+            (options.temp_dir.empty() ? std::string("<default>")
+                                      : options.temp_dir) +
+            ", level=" + std::to_string(options.compression_level) +
+            ", log_level=" +
+            std::string(options.log_level == spring::log_level::debug
+                            ? "debug"
+                            : "info") +
+            ", audit=" + std::string(options.audit_flag ? "true" : "false") +
+            ", unzip=" + std::string(options.unzip_flag ? "true" : "false"));
+  });
 
-  SPRING_LOG_DEBUG(
-      "CLI strip flags: order=" +
-      std::string(options.pairing_only_flag ? "true" : "false") +
-      ", quality=" + std::string(options.no_quality_flag ? "true" : "false") +
-      ", ids=" + std::string(options.no_ids_flag ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "CLI strip flags: order=" +
+        std::string(options.pairing_only_flag ? "true" : "false") +
+        ", quality=" + std::string(options.no_quality_flag ? "true" : "false") +
+        ", ids=" + std::string(options.no_ids_flag ? "true" : "false"));
+  });
 
-  SPRING_LOG_DEBUG(
-      "CLI paths: inputs=" + std::to_string(options.input_paths.size()) +
-      ", outputs=" + std::to_string(options.output_paths.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("CLI paths: inputs=" + std::to_string(options.input_paths.size()) +
+            ", outputs=" + std::to_string(options.output_paths.size()));
+  });
 }
 
 auto print_interrupt_and_exit() -> int {

@@ -160,8 +160,10 @@ namespace {
   }
   const std::span<uint64_t> sequence_lengths(
       thread_sequence_lengths, static_cast<size_t>(encoder_state.num_thr));
-  SPRING_LOG_DEBUG("block_id=enc-pack-main, pack_compress_seq start: threads=" +
-                   std::to_string(encoder_state.num_thr));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=enc-pack-main, pack_compress_seq start: threads=" +
+            std::to_string(encoder_state.num_thr));
+  });
   std::vector<std::vector<char>> packed_chunks(
       static_cast<size_t>(encoder_state.num_thr));
   std::exception_ptr pack_exception;
@@ -170,11 +172,13 @@ namespace {
       0, encoder_state.num_thr, encoder_state.num_thr,
       [&](int64_t tid) -> void {
         try {
-          SPRING_LOG_DEBUG("block_id=enc-pack-chunk-" + std::to_string(tid) +
-                           ", pack_sequence_chunk start: bytes=" +
-                           std::to_string(thread_metadata_outputs
-                                              .at(static_cast<size_t>(tid))
-                                              .sequence_bytes.size()));
+          spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+            return ("block_id=enc-pack-chunk-" + std::to_string(tid) +
+                    ", pack_sequence_chunk start: bytes=" +
+                    std::to_string(
+                        thread_metadata_outputs.at(static_cast<size_t>(tid))
+                            .sequence_bytes.size()));
+          });
           const uint64_t sequence_length = write_packed_sequence(
               thread_metadata_outputs.at(static_cast<size_t>(tid))
                   .sequence_bytes,
@@ -187,9 +191,11 @@ namespace {
             throw std::runtime_error(
                 "Sequence base count mismatch while packing encoder output.");
           }
-          SPRING_LOG_DEBUG("block_id=enc-pack-chunk-" + std::to_string(tid) +
-                           ", pack_sequence_chunk done: seq_bases=" +
-                           std::to_string(sequence_length));
+          spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+            return ("block_id=enc-pack-chunk-" + std::to_string(tid) +
+                    ", pack_sequence_chunk done: seq_bases=" +
+                    std::to_string(sequence_length));
+          });
         } catch (...) {
           std::scoped_lock const lock(error_mutex);
           if (!pack_exception) {
@@ -200,7 +206,9 @@ namespace {
   if (pack_exception) {
     std::rethrow_exception(pack_exception);
   }
-  SPRING_LOG_DEBUG("block_id=enc-pack-main, per-thread packing complete.");
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return "block_id=enc-pack-main, per-thread packing complete.";
+  });
 
   size_t packed_size = 0;
   for (int tid = 0; tid < encoder_state.num_thr; tid++) {
@@ -222,10 +230,11 @@ namespace {
                   chunk.data(), chunk.size());
     }
   }
-  SPRING_LOG_DEBUG(
-      "block_id=enc-pack-main, monolithic packed buffer assembled: "
-      "bytes=" +
-      std::to_string(monolithic_packed_bytes.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=enc-pack-main, monolithic packed buffer assembled: "
+            "bytes=" +
+            std::to_string(monolithic_packed_bytes.size()));
+  });
 
   if (monolithic_packed_bytes.empty()) {
     return {};
@@ -233,9 +242,11 @@ namespace {
 
   const std::vector<char> compressed_bytes =
       bsc_compress_bytes(monolithic_packed_bytes);
-  SPRING_LOG_DEBUG("block_id=enc-pack-main, in-memory BSC_compress complete: "
-                   "bytes=" +
-                   std::to_string(compressed_bytes.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=enc-pack-main, in-memory BSC_compress complete: "
+            "bytes=" +
+            std::to_string(compressed_bytes.size()));
+  });
   return {compressed_bytes.begin(), compressed_bytes.end()};
 }
 

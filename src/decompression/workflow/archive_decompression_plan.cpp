@@ -179,9 +179,9 @@ auto try_read_legacy_spring_compression_params(const std::string &cp_bytes,
       cp_bytes, kLegacyBinLowOffset, "bin_thr_low");
   parsed.read_info.num_reads = read_legacy_trivial<uint32_t>(
       cp_bytes, kLegacyNumReadsOffset, "num_reads");
-  parsed.read_info.num_reads_clean[0] = read_legacy_trivial<uint32_t>(
+  parsed.read_info.num_reads_clean.at(0) = read_legacy_trivial<uint32_t>(
       cp_bytes, kLegacyNumReadsCleanFirstOffset, "num_reads_clean[0]");
-  parsed.read_info.num_reads_clean[1] = read_legacy_trivial<uint32_t>(
+  parsed.read_info.num_reads_clean.at(1) = read_legacy_trivial<uint32_t>(
       cp_bytes, kLegacyNumReadsCleanSecondOffset, "num_reads_clean[1]");
   parsed.read_info.max_readlen = read_legacy_trivial<uint32_t>(
       cp_bytes, kLegacyMaxReadLengthOffset, "max_readlen");

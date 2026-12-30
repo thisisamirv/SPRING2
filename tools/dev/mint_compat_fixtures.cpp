@@ -398,10 +398,7 @@ void mint(const fs::path &root, const std::optional<fs::path> &wsl,
 }
 } // namespace
 
-// The standard main signature requires mutable argv; exceptions are caught
-// below.
-// NOLINTNEXTLINE(bugprone-exception-escape,misc-const-correctness)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     fs::path spring;
     std::string version;
@@ -469,7 +466,11 @@ auto main(int argc, char **argv) -> int {
          expected);
     return 0;
   } catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("Unknown minting error\n", stderr));
     return 1;
   }
 }

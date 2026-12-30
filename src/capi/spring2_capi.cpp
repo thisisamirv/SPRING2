@@ -171,12 +171,10 @@ template <typename Body>
 }
 
 void duplicate_string(const std::string &text, char **out) {
-  // Allocated with new[] and released by spring2_string_free() inside this
-  // library, so caller and library never mix allocators.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
-  auto copy = std::make_unique<char[]>(text.size() + 1);
-  std::memcpy(copy.get(), text.c_str(), text.size() + 1);
-  *out = copy.release();
+  // Both allocation and release happen in the library.
+  auto *copy = static_cast<char *>(::operator new(text.size() + 1));
+  std::memcpy(copy, text.c_str(), text.size() + 1);
+  *out = copy;
 }
 
 [[nodiscard]] auto to_reader_lane(int lane, spring::SpringReaderLane &out)
@@ -275,10 +273,7 @@ auto spring2_status_string(int status) -> const char * {
 
 auto spring2_last_error() -> const char * { return last_error().c_str(); }
 
-void spring2_string_free(char *text) {
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
-  const std::unique_ptr<char[]> owner(text);
-}
+void spring2_string_free(char *text) { ::operator delete(text); }
 
 auto spring2_archive_info_json(const char *path, char **out_json) -> int {
   return guarded([&]() -> int {
@@ -323,28 +318,30 @@ auto spring2_archive_verify_json(const char *path, char **out_json) -> int {
   });
 }
 
-// The two integers are an API-defined (lane, thread count) pair.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto spring2_reader_open(const char *path, int lane, int num_threads,
+auto spring2_reader_open(const char *path,
+                         const spring2_reader_options *options,
                          spring2_reader **out_reader) -> int {
   return guarded([&]() -> int {
     if (out_reader == nullptr) {
       return fail(SPRING2_ERROR_INVALID_ARGUMENT, "out_reader is NULL");
     }
     *out_reader = nullptr;
+    if (options == nullptr) {
+      return fail(SPRING2_ERROR_INVALID_ARGUMENT, "options is NULL");
+    }
     spring::SpringReaderLane reader_lane = spring::SpringReaderLane::Reads;
-    if (!to_reader_lane(lane, reader_lane)) {
+    if (!to_reader_lane(options->lane, reader_lane)) {
       return fail(SPRING2_ERROR_INVALID_ARGUMENT, "unknown lane");
     }
-    if (num_threads < 0) {
+    if (options->num_threads < 0) {
       return fail(SPRING2_ERROR_INVALID_ARGUMENT,
                   "num_threads must not be negative");
     }
     if (const int status = check_readable_file(path); status != SPRING2_OK) {
       return status;
     }
-    auto handle =
-        std::make_unique<spring2_reader>(path, reader_lane, num_threads);
+    auto handle = std::make_unique<spring2_reader>(path, reader_lane,
+                                                   options->num_threads);
     *out_reader = handle.release();
     return SPRING2_OK;
   });

@@ -40,12 +40,11 @@ using test_support::create_dummy_fastq;
 using test_support::create_grouped_sc_rna_like_fastqs;
 using test_support::kIntegrityRecords;
 using test_support::memory_tar_sources;
-using test_support::q;
 using test_support::read_file_binary;
 using test_support::read_gzip_file_binary;
 using test_support::run_spring;
 using test_support::ScopedEnvVar;
-using test_support::spring_exe;
+using test_support::spring_binary;
 using test_support::system_status;
 
 namespace {
@@ -81,14 +80,19 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
   manifest.r2_name = "r2.fastq";
   manifest.i1_name = "i1.fastq";
   for (const bool unordered : {false, true}) {
-    const std::string strip = unordered ? " --strip o" : "";
-    run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-               q(reads) + " -t 1" + strip);
-    run_spring(spring_exe() + " -c --R1 " + q(i1) + " -o " + q(index) +
-               " -t 1" + strip);
+    std::vector<std::string> reads_command{
+        spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", reads, "-t", "1",};
+    std::vector<std::string> index_command{
+        spring_binary(), "-c", "--R1", i1, "-o", index, "-t", "1",};
+    if (unordered) {
+      reads_command.insert(reads_command.end(), {"--strip", "o"});
+      index_command.insert(index_command.end(), {"--strip", "o"});
+    }
+    run_spring(reads_command);
+    run_spring(index_command);
     const std::string index_original = dir + "/index-original.fastq";
-    run_spring(spring_exe() + " -d -i " + q(index) + " -o " +
-               q(index_original) + " -t 1");
+    run_spring(
+        {spring_binary(), "-d", "-i", index, "-o", index_original, "-t", "1"});
     for (const auto &[version, legacy] : std::array{
              std::pair{"1.3.0", true},
              std::pair{"1.4.0-rc.1", true},
@@ -122,11 +126,10 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
                 {"index.sp", with_version(index)},
                 {"bundle.meta", spring::serialize_bundle_manifest(manifest)},
             }));
-        REQUIRE(system_status(spring_exe() + " -d -i " + q(grouped) + " -o " +
-                              q(dir + "/out1.fastq") + " " +
-                              q(dir + "/out2.fastq") + " " +
-                              q(dir + "/out3.fastq") + " -t 1 > " + q(log) +
-                              " 2>&1") == 0);
+        REQUIRE(system_status({spring_binary(), "-d", "-i", grouped, "-o",
+                               dir + "/out1.fastq", dir + "/out2.fastq",
+                               dir + "/out3.fastq", "-t", "1"},
+                              log) == 0);
         const bool warned =
             read_file_binary(log).find(
                 "restored records may not align across") != std::string::npos;
@@ -202,12 +205,11 @@ void check_recovered_lanes(
           dir + "/out" + std::to_string(i) + (gzip ? ".fastq.gz" : ".fastq");
     }
     const std::string log = dir + "/recovery.log";
-    std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
-    for (const auto &output : outputs) {
-      cmd.push_back(' ');
-      cmd += q(output);
-    }
-    REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
+    std::vector<std::string> command{spring_binary(), "-d", "-i", grouped,
+                                     "-o",};
+    command.insert(command.end(), outputs.begin(), outputs.end());
+    command.insert(command.end(), {"-t", "1"});
+    REQUIRE(system_status(command, log) == 0);
     CHECK(read_file_binary(log).find("Grouped lane alignment restored") !=
           std::string::npos);
     std::vector<std::string> ordered_keys;
@@ -237,12 +239,12 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   const std::string read3 = dir + "/read3.sp";
   const std::string index = dir + "/index.sp";
   const std::string grouped = dir + "/grouped.sp";
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-             q(reads) + " -t 1 --strip o");
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
-             " -t 1 --strip o");
-  run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
-             q(index) + " -t 1 --strip o");
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", reads, "-t",
+              "1", "--strip", "o",});
+  run_spring({spring_binary(), "-c", "--R1", r1, "-o", read3, "-t", "1",
+              "--strip", "o",});
+  run_spring({spring_binary(), "-c", "--R1", i1, "--R2", i2, "-o", index, "-t",
+              "1", "--strip", "o",});
   const auto legacy_bytes = [&](const std::string &path) {
     auto members = spring::read_all_files_from_tar_memory(path);
     std::istringstream input(members.at("cp.bin"), std::ios::binary);
@@ -284,7 +286,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
       r1, r2, r1, i1, i2,
   };
   check_recovered_lanes({dir, grouped}, originals);
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) + " -t 1");
+  run_spring({spring_binary(), "-c", "--R1", r1, "-o", read3, "-t", "1"});
   create_bundle();
   spring::UpgradeOptions mixed_order;
   mixed_order.input_path = grouped;
@@ -296,8 +298,8 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
       "preserved secondary lane order.",
       std::runtime_error);
   CHECK_FALSE(fs::exists(mixed_order.output_path));
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
-             " -t 1 --strip o");
+  run_spring({spring_binary(), "-c", "--R1", r1, "-o", read3, "-t", "1",
+              "--strip", "o",});
   const auto check_fallback = [&](const std::string &reason) {
     create_bundle();
     const std::string log = dir + "/fallback.log";
@@ -306,12 +308,11 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
         dir + "/fallback3.fastq",  dir + "/fallbacki1.fastq",
         dir + "/fallbacki2.fastq",
     };
-    std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
-    for (const auto &output : outputs) {
-      cmd.push_back(' ');
-      cmd += q(output);
-    }
-    REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
+    std::vector<std::string> command{spring_binary(), "-d", "-i", grouped,
+                                     "-o",};
+    command.insert(command.end(), outputs.begin(), outputs.end());
+    command.insert(command.end(), {"-t", "1"});
+    REQUIRE(system_status(command, log) == 0);
     CHECK(read_file_binary(log).find(reason) != std::string::npos);
     CHECK(read_file_binary(log).find("Grouped lane alignment restored") ==
           std::string::npos);
@@ -354,8 +355,8 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     }
     REQUIRE(static_cast<bool>(out));
   }
-  run_spring(spring_exe() + " -c --R1 " + q(dir + "/duplicate.fastq") + " -o " +
-             q(read3) + " -t 1 --strip o");
+  run_spring({spring_binary(), "-c", "--R1", dir + "/duplicate.fastq", "-o",
+              read3, "-t", "1", "--strip", "o",});
   check_fallback("duplicate read IDs");
   {
     auto mismatch = fastq_records(read_file_binary(i1));
@@ -369,13 +370,13 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     }
     REQUIRE(static_cast<bool>(out));
   }
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
-             " -t 1 --strip o");
-  run_spring(spring_exe() + " -c --R1 " + q(dir + "/mismatch.fastq") +
-             " --R2 " + q(i2) + " -o " + q(index) + " -t 1 --strip o");
+  run_spring({spring_binary(), "-c", "--R1", r1, "-o", read3, "-t", "1",
+              "--strip", "o",});
+  run_spring({spring_binary(), "-c", "--R1", dir + "/mismatch.fastq", "--R2",
+              i2, "-o", index, "-t", "1", "--strip", "o",});
   check_fallback("read IDs differ");
-  run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
-             q(index) + " -t 1 --strip io");
+  run_spring({spring_binary(), "-c", "--R1", i1, "--R2", i2, "-o", index, "-t",
+              "1", "--strip", "io",});
   check_fallback("read IDs were stripped");
   fs::remove_all(dir);
 }
@@ -560,13 +561,12 @@ void check_ordered_grouped_output(
       dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
       dir + "/orderedi2.fastq",
   };
-  std::string decompress_cmd =
-      spring_exe() + " -d -i " + q(dir + "/shared.sp") + " -o";
-  for (const auto &path : ordered_outputs) {
-    decompress_cmd += ' ';
-    decompress_cmd += q(path);
-  }
-  run_spring(decompress_cmd + " -t 2");
+  std::vector<std::string> decompress_command{spring_binary(), "-d", "-i",
+                                              dir + "/shared.sp", "-o",};
+  decompress_command.insert(decompress_command.end(), ordered_outputs.begin(),
+                            ordered_outputs.end());
+  decompress_command.insert(decompress_command.end(), {"-t", "2"});
+  run_spring(decompress_command);
   for (size_t i = 0; i < paths.size(); ++i) {
     check_bytes_equal(read_file_binary(ordered_outputs.at(i)),
                       read_file_binary(paths.at(i)), "ordered grouped memory");
@@ -608,21 +608,37 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
         .value = chunked ? "500" : "50000000",
     });
     const std::string log = dir + "/compress.log";
-    const std::string memory_options =
-        chunked ? " --tmp-dir " + q(disk_workspace) +
-                      (std::string(route) == "auto" ? " -m 0.2" : " -m 2")
-                : " --tmp-dir " + q(blocked_workspace) + " -m 8";
-    const std::string strip_option =
-        strip_value.empty() ? "" : " --strip " + strip_value;
-    std::string compress_command =
-        spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
-        q(paths.at(1)) + " --R3 " + q(paths.at(2)) + " --I1 " + q(paths.at(3)) +
-        " --I2 " + q(paths.at(4)) + " -o " + q(archive) + " -t 2" +
-        strip_option + " --compression-route ";
-    compress_command += route;
-    compress_command += memory_options;
-    compress_command += " -v info > " + q(log) + " 2>&1";
-    REQUIRE(system_status(compress_command) == 0);
+    std::vector<std::string> compress_command{spring_binary(),
+                                              "-c",
+                                              "--R1",
+                                              paths.at(0),
+                                              "--R2",
+                                              paths.at(1),
+                                              "--R3",
+                                              paths.at(2),
+                                              "--I1",
+                                              paths.at(3),
+                                              "--I2",
+                                              paths.at(4),
+                                              "-o",
+                                              archive,
+                                              "-t",
+                                              "2",};
+    if (!strip_value.empty()) {
+      compress_command.insert(compress_command.end(), {"--strip", strip_value});
+    }
+    compress_command.insert(compress_command.end(),
+                            {"--compression-route", route});
+    if (chunked) {
+      compress_command.insert(compress_command.end(),
+                              {"--tmp-dir", disk_workspace, "-m",
+                               std::string(route) == "auto" ? "0.2" : "2",});
+    } else {
+      compress_command.insert(compress_command.end(),
+                              {"--tmp-dir", blocked_workspace, "-m", "8"});
+    }
+    compress_command.insert(compress_command.end(), {"-v", "info"});
+    REQUIRE(system_status(compress_command, log) == 0);
     check_grouped_route_log(dir, route, chunked);
     check_grouped_order_archive(archive, expected, strip_value);
     if (std::string(route) == "memory") {
@@ -630,18 +646,17 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
     }
   }
   CHECK(read_file_binary(blocked_workspace) == "unchanged");
-  run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
-             q(paths.at(1)) + " --R3 " + q(paths.at(1)) + " --I1 " +
-             q(paths.at(3)) + " -o " + q(archive) + " -t 2 --strip io --audit");
+  run_spring({spring_binary(), "-c", "--R1", paths.at(0), "--R2", paths.at(1),
+              "--R3", paths.at(1), "--I1", paths.at(3), "-o", archive, "-t",
+              "2", "--strip", "io", "--audit",});
   check_grouped_order_audit(archive, kGroupedOrderReadCount);
-  run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
-             q(paths.at(1)) + " --R3 " + q(paths.at(0)) + " -o " + q(archive) +
-             " -t 2 --strip o");
+  run_spring({spring_binary(), "-c", "--R1", paths.at(0), "--R2", paths.at(1),
+              "--R3", paths.at(0), "-o", archive, "-t", "2", "--strip", "o",});
   const std::string alias1 = dir + "/alias1.fastq";
   const std::string alias2 = dir + "/alias2.fastq";
   const std::string alias3 = dir + "/alias3.fastq";
-  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(alias1) + " " +
-             q(alias2) + " " + q(alias3) + " -t 1");
+  run_spring({spring_binary(), "-d", "-i", archive, "-o", alias1, alias2,
+              alias3, "-t", "1",});
   check_bytes_equal(read_file_binary(alias1), read_file_binary(alias3),
                     "unordered R1 alias");
   const std::string short_index = dir + "/short.fastq";
@@ -656,10 +671,10 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
     out << "existing archive";
   }
   const std::string log = dir + "/failure.log";
-  CHECK(system_status(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
-                      q(paths.at(1)) + " --I1 " + q(short_index) +
-                      " --strip o -o " + q(existing) + " -t 1 > " + q(log) +
-                      " 2>&1") != 0);
+  CHECK(system_status({spring_binary(), "-c", "--R1", paths.at(0), "--R2",
+                       paths.at(1), "--I1", short_index, "--strip", "o", "-o",
+                       existing, "-t", "1"},
+                      log) != 0);
   CHECK(read_file_binary(log).find("different read counts") !=
         std::string::npos);
   CHECK(read_file_binary(existing) == "existing archive");
@@ -750,9 +765,9 @@ void check_grouped_fasta_archive(const std::string &archive) {
   SpringReader read3(archive, spring::SpringReaderLane::Read3, 1);
   SpringReader index(archive, spring::SpringReaderLane::Index, 1);
   CHECK(reads.params().encoding.long_flag);
-  CHECK(read3.params().gzip.streams[0].was_gzipped);
+  CHECK(read3.params().gzip.streams.at(0).was_gzipped);
   CHECK(read3.params().read_info.input_filename_1 == "r3.fa.gz");
-  CHECK(index.params().gzip.streams[0].is_bgzf);
+  CHECK(index.params().gzip.streams.at(0).is_bgzf);
   check_grouped_fasta_records(reads, read3, index);
 }
 
@@ -794,16 +809,16 @@ TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
     REQUIRE(static_cast<bool>(out3));
     REQUIRE(static_cast<bool>(outi));
   }
-  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
-             q(r3) + " --I1 " + q(i1) + " -o " + q(archive) +
-             " -t 1 --strip io --compression-route memory");
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--R3", r3, "--I1",
+              i1, "-o", archive, "-t", "1", "--strip", "io",
+              "--compression-route", "memory",});
   check_grouped_fasta_archive(archive);
   const std::string out1 = dir + "/out1.fa";
   const std::string out2 = dir + "/out2.fa";
   const std::string out3 = dir + "/out3.fa.gz";
   const std::string outi = dir + "/outi.fa.gz";
-  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) + " " +
-             q(out2) + " " + q(out3) + " " + q(outi) + " -t 1");
+  run_spring({spring_binary(), "-d", "-i", archive, "-o", out1, out2, out3,
+              outi, "-t", "1",});
   CHECK_FALSE(read_gzip_file_binary(out3).empty());
   CHECK_FALSE(read_gzip_file_binary(outi).empty());
   const std::string bgzf = read_file_binary(outi);

@@ -20,7 +20,7 @@ void corrupt_sequence_digest(
   std::istringstream cp_input(members.at("cp.bin"), std::ios::binary);
   spring::read_compression_params(cp_input, cp);
   REQUIRE(cp.read_info.digests_present);
-  cp.read_info.sequence_crc[0] ^= 1U;
+  cp.read_info.sequence_crc.at(0) ^= 1U;
   std::ostringstream cp_output(std::ios::binary);
   spring::write_compression_params(cp_output, cp);
   members.at("cp.bin") = cp_output.str();

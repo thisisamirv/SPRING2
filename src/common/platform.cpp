@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -201,7 +202,8 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
     }
   }
   if (options.stderr_path != nullptr ||
-      (options.stdout_path != nullptr && !options.capture_stderr)) {
+      (options.stdout_path != nullptr && !options.capture_stderr &&
+       !options.inherit_stderr)) {
     const wchar_t *path =
         options.stderr_path != nullptr ? options.stderr_path->c_str() : L"NUL";
     stderr_handle = CreateFileW(
@@ -241,7 +243,11 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
   const bool redirected = capture_handle != INVALID_HANDLE_VALUE ||
                           stderr_handle != INVALID_HANDLE_VALUE ||
                           stdin_handle != INVALID_HANDLE_VALUE;
-  std::vector<unsigned char> attribute_storage;
+  const auto release_attribute_storage = [](void *storage) noexcept {
+    ::operator delete(storage);
+  };
+  std::unique_ptr<void, decltype(release_attribute_storage)> attribute_storage(
+      nullptr, release_attribute_storage);
   std::vector<HANDLE> inherited_handles;
   if (redirected) {
     try {
@@ -258,7 +264,8 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
               : redirects.duplicate_standard_handle(STD_OUTPUT_HANDLE);
       if (stderr_handle != INVALID_HANDLE_VALUE) {
         info.hStdError = stderr_handle;
-      } else if (capture_handle != INVALID_HANDLE_VALUE) {
+      } else if (capture_handle != INVALID_HANDLE_VALUE &&
+                 options.capture_stderr && !options.inherit_stderr) {
         info.hStdError = capture_handle;
       } else {
         info.hStdError = redirects.duplicate_standard_handle(STD_ERROR_HANDLE);
@@ -273,12 +280,11 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
       }
       SIZE_T bytes = 0;
       InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
-      attribute_storage.resize(bytes);
+      if (bytes != 0) {
+        attribute_storage.reset(::operator new(bytes));
+      }
       startup_info.lpAttributeList =
-          // Win32 treats this allocated buffer as an opaque attribute list.
-          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-          reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
-              attribute_storage.data());
+          static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_storage.get());
       if (InitializeProcThreadAttributeList(startup_info.lpAttributeList, 1, 0,
                                             &bytes) == 0) {
         throw std::system_error(static_cast<int>(GetLastError()),
@@ -422,7 +428,8 @@ auto run_process_impl(const std::vector<std::string> &command_args,
       action_error = posix_spawn_file_actions_addopen(
           &file_actions, STDERR_FILENO, options.stderr_path->c_str(),
           O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
-    } else if (action_error == 0 && options.stdout_path != nullptr) {
+    } else if (action_error == 0 && options.stdout_path != nullptr &&
+               !options.inherit_stderr) {
       if (options.capture_stderr) {
         action_error = posix_spawn_file_actions_adddup2(
             &file_actions, STDOUT_FILENO, STDERR_FILENO);

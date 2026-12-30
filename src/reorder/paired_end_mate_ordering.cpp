@@ -22,21 +22,23 @@ void validate_reordered_positions(
        read_index++) {
     const uint32_t current_order = reordered_positions.at(read_index);
     if (current_order >= reordered_positions.size()) {
-      SPRING_LOG_DEBUG(
-          "block_id=" + block_id +
-          ", pe_encode read-order out-of-range value: expected_bytes=" +
-          std::to_string(reordered_positions.size()) +
-          ", actual_bytes=" + std::to_string(current_order) +
-          ", index=" + std::to_string(read_index));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=" + block_id +
+                ", pe_encode read-order out-of-range value: expected_bytes=" +
+                std::to_string(reordered_positions.size()) +
+                ", actual_bytes=" + std::to_string(current_order) +
+                ", index=" + std::to_string(read_index));
+      });
       throw std::runtime_error("Paired-end order value out of range.");
     }
     if (read_index_by_order.at(current_order) != UINT32_MAX) {
-      SPRING_LOG_DEBUG(
-          "block_id=" + block_id +
-          ", pe_encode read-order duplicate value: expected_bytes=" +
-          std::to_string(reordered_positions.size()) +
-          ", actual_bytes=" + std::to_string(current_order) +
-          ", index=" + std::to_string(read_index));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=" + block_id +
+                ", pe_encode read-order duplicate value: expected_bytes=" +
+                std::to_string(reordered_positions.size()) +
+                ", actual_bytes=" + std::to_string(current_order) +
+                ", index=" + std::to_string(read_index));
+      });
       throw std::runtime_error("Paired-end order contains duplicates.");
     }
     read_index_by_order.at(current_order) = read_index;
@@ -79,18 +81,21 @@ void pe_encode(std::vector<uint32_t> &read_order_entries,
   const std::string block_id = "pe-order-main";
   const uint32_t num_reads = cp.read_info.num_reads;
   if (num_reads % 2 != 0) {
-    SPRING_LOG_DEBUG(
-        "block_id=" + block_id + ", pe_encode invalid read count:" +
-        ", expected_bytes=0, actual_bytes=" + std::to_string(num_reads) +
-        ", index=0");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=" + block_id + ", pe_encode invalid read count:" +
+              ", expected_bytes=0, actual_bytes=" + std::to_string(num_reads) +
+              ", index=0");
+    });
     throw std::runtime_error(
         "Paired-end mode requires an even number of reads.");
   }
   if (read_order_entries.size() != num_reads) {
-    SPRING_LOG_DEBUG("block_id=" + block_id +
-                     ", pe_encode invalid order entry count: expected_bytes=" +
-                     std::to_string(num_reads) + ", actual_bytes=" +
-                     std::to_string(read_order_entries.size()) + ", index=0");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=" + block_id +
+              ", pe_encode invalid order entry count: expected_bytes=" +
+              std::to_string(num_reads) + ", actual_bytes=" +
+              std::to_string(read_order_entries.size()) + ", index=0");
+    });
     throw std::runtime_error("Paired-end order is not a full permutation.");
   }
   const uint32_t mate_count = num_reads / 2;
@@ -100,11 +105,12 @@ void pe_encode(std::vector<uint32_t> &read_order_entries,
 
   for (uint32_t order = 0; order < num_reads; order++) {
     if (read_index_by_order.at(order) == UINT32_MAX) {
-      SPRING_LOG_DEBUG("block_id=" + block_id +
-                       ", pe_encode missing order entry: expected_bytes=" +
-                       std::to_string(num_reads) +
-                       ", actual_bytes=" + std::to_string(order) +
-                       ", index=" + std::to_string(order));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=" + block_id +
+                ", pe_encode missing order entry: expected_bytes=" +
+                std::to_string(num_reads) + ", actual_bytes=" +
+                std::to_string(order) + ", index=" + std::to_string(order));
+      });
       throw std::runtime_error("Paired-end order is not a full permutation.");
     }
   }

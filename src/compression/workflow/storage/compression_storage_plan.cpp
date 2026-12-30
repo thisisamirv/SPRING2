@@ -37,14 +37,15 @@ auto resolve_compression_memory_budget_bytes(const double memory_cap_gb,
   const memory_detection_report detection = detect_memory_report();
   if (!strict_budget_active) {
     for (const auto &source : detection.sources) {
-      SPRING_LOG_INFO(
-          "Memory detection: " + source.name + " (scope=" + source.scope +
-          ", confidence=" + source.confidence +
-          ", available_bytes=" + std::to_string(source.available_bytes) +
-          (source.limit_bytes
-               ? ", limit_bytes=" + std::to_string(*source.limit_bytes)
-               : "") +
-          ")");
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return ("Memory detection: " + source.name + " (scope=" + source.scope +
+                ", confidence=" + source.confidence +
+                ", available_bytes=" + std::to_string(source.available_bytes) +
+                (source.limit_bytes
+                     ? ", limit_bytes=" + std::to_string(*source.limit_bytes)
+                     : "") +
+                ")");
+      });
     }
     for (const auto &warning : detection.warnings) {
       Logger::log_warning(warning);

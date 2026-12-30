@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -11,6 +10,8 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <bit>
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -20,6 +21,8 @@
 #include <bcrypt.h>
 #include <minwindef.h>
 #elif defined(__APPLE__)
+#include <limits>
+
 #include <CommonCrypto/CommonDigest.h>
 #else
 #include <openssl/evp.h>
@@ -41,17 +44,15 @@ auto sha256(std::string_view input) -> std::string {
   };
   std::unique_ptr<void, decltype(close_algorithm)> algorithm_guard(
       algorithm, close_algorithm);
-  ULONG object_size = 0;
+  alignas(ULONG) std::array<unsigned char, sizeof(ULONG)> object_size_bytes{};
   ULONG returned = 0;
-  // BCrypt writes the native property value through a byte pointer.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  auto *object_size_bytes = reinterpret_cast<PUCHAR>(&object_size);
-  if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, object_size_bytes,
-                        static_cast<ULONG>(sizeof(object_size)), &returned,
-                        0) < 0 ||
-      returned != sizeof(object_size)) {
+  if (BCryptGetProperty(
+          algorithm, BCRYPT_OBJECT_LENGTH, object_size_bytes.data(),
+          static_cast<ULONG>(object_size_bytes.size()), &returned, 0) < 0 ||
+      returned != object_size_bytes.size()) {
     throw std::runtime_error("Cannot initialize SHA-256.");
   }
+  const auto object_size = std::bit_cast<ULONG>(object_size_bytes);
   std::vector<unsigned char> object(object_size);
   BCRYPT_HASH_HANDLE hash = nullptr;
   if (BCryptCreateHash(algorithm, &hash, object.data(), object_size, nullptr, 0,
@@ -60,15 +61,12 @@ auto sha256(std::string_view input) -> std::string {
   }
   const auto destroy_hash = [](void *handle) { BCryptDestroyHash(handle); };
   std::unique_ptr<void, decltype(destroy_hash)> hash_guard(hash, destroy_hash);
+  constexpr std::size_t kInputChunkBytes = 65536;
+  std::array<unsigned char, kInputChunkBytes> bytes{};
   while (!input.empty()) {
-    const auto length = static_cast<ULONG>(
-        std::min<std::size_t>(input.size(), std::numeric_limits<ULONG>::max()));
-    // BCryptHashData reads the input despite its non-const byte pointer API.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-    auto *mutable_data = const_cast<char *>(input.data());
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    auto *bytes = reinterpret_cast<PUCHAR>(mutable_data);
-    if (BCryptHashData(hash, bytes, length, 0) < 0) {
+    const auto length = std::min(input.size(), bytes.size());
+    std::copy_n(input.begin(), length, bytes.begin());
+    if (BCryptHashData(hash, bytes.data(), static_cast<ULONG>(length), 0) < 0) {
       throw std::runtime_error("Cannot compute SHA-256.");
     }
     input.remove_prefix(length);

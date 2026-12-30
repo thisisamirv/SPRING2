@@ -108,10 +108,12 @@ void cleanup_legacy_temp_files(const std::filesystem::path &input_path,
 auto decode_legacy_packed_sequence_chunk_bytes(
     const std::vector<char> &packed_bytes, const int encoding_thread_id,
     const uint64_t num_bases) -> std::string {
-  SPRING_LOG_DEBUG("decode_legacy_packed_sequence_chunk start: chunk=" +
-                   std::to_string(encoding_thread_id) +
-                   ", packed_bytes=" + std::to_string(packed_bytes.size()) +
-                   ", num_bases=" + std::to_string(num_bases));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decode_legacy_packed_sequence_chunk start: chunk=" +
+            std::to_string(encoding_thread_id) +
+            ", packed_bytes=" + std::to_string(packed_bytes.size()) +
+            ", num_bases=" + std::to_string(num_bases));
+  });
   static const std::array<char, 4> base_lookup{'A', 'C', 'G', 'T'};
 
   // When metadata provides a base count, stop there so padding bits in the last
@@ -157,9 +159,11 @@ auto decode_legacy_packed_sequence_chunk_bytes(
         "Corrupt archive: trailing bytes in legacy packed sequence chunk.");
   }
 
-  SPRING_LOG_DEBUG("decode_legacy_packed_sequence_chunk done: chunk=" +
-                   std::to_string(encoding_thread_id) +
-                   ", bases=" + std::to_string(decoded.size()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decode_legacy_packed_sequence_chunk done: chunk=" +
+            std::to_string(encoding_thread_id) +
+            ", bases=" + std::to_string(decoded.size()));
+  });
   return decoded;
 }
 
@@ -514,11 +518,13 @@ auto decode_packed_sequence_chunk_bytes(
     const std::vector<char> &packed_bytes, const int encoding_thread_id,
     const uint64_t num_bases, const bool bisulfite_ternary,
     const char bisulfite_ternary_escape_base) -> std::string {
-  SPRING_LOG_DEBUG("decode_packed_sequence_chunk start: chunk=" +
-                   std::to_string(encoding_thread_id) +
-                   ", num_bases=" + std::to_string(num_bases) + ", ternary=" +
-                   (bisulfite_ternary ? "yes" : "no") + ", escape_base=" +
-                   std::string(1, bisulfite_ternary_escape_base));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decode_packed_sequence_chunk start: chunk=" +
+            std::to_string(encoding_thread_id) +
+            ", num_bases=" + std::to_string(num_bases) +
+            ", ternary=" + (bisulfite_ternary ? "yes" : "no") +
+            ", escape_base=" + std::string(1, bisulfite_ternary_escape_base));
+  });
   static const std::array<char, 4> base_lookup{'A', 'G', 'C', 'T'};
   // escape 'C' => {A,G,T}; escape 'G' => {A,C,T}. Legacy default is 'C'.
   // 3^5: bytes below this hold five ternary bases; at/above it, a uint16
@@ -588,9 +594,11 @@ auto decode_packed_sequence_chunk_bytes(
       }
     }
   }
-  SPRING_LOG_DEBUG("decode_packed_sequence_chunk done: chunk=" +
-                   std::to_string(encoding_thread_id) +
-                   ", bases=" + std::to_string(bases_decoded));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decode_packed_sequence_chunk done: chunk=" +
+            std::to_string(encoding_thread_id) +
+            ", bases=" + std::to_string(bases_decoded));
+  });
   if (bases_decoded != num_bases) {
     throw std::runtime_error(
         "Corrupt archive: sequence chunk decoded base count mismatch.");
@@ -669,10 +677,11 @@ auto resolve_archive_encoding_thread_count(const compression_params &cp)
 
   const int resolved = std::max(declared, inferred);
   if (resolved != declared) {
-    SPRING_LOG_DEBUG("Archive metadata thread count mismatch: declared=" +
-                     std::to_string(declared) +
-                     ", inferred_from_lengths=" + std::to_string(inferred) +
-                     ", using=" + std::to_string(resolved));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Archive metadata thread count mismatch: declared=" +
+              std::to_string(declared) + ", inferred_from_lengths=" +
+              std::to_string(inferred) + ", using=" + std::to_string(resolved));
+    });
   }
   return resolved;
 }
@@ -682,15 +691,18 @@ auto decompress_unpack_seq_chunks(
     const std::string &packed_seq_base_path, const int encoding_thread_count,
     const int decoding_thread_count, const compression_params &cp)
     -> std::vector<std::string> {
-  SPRING_LOG_DEBUG(
-      "decompress_unpack_seq start: base_path=" + packed_seq_base_path +
-      ", encoding_threads=" + std::to_string(encoding_thread_count) +
-      ", decoding_threads=" + std::to_string(decoding_thread_count));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decompress_unpack_seq start: base_path=" + packed_seq_base_path +
+            ", encoding_threads=" + std::to_string(encoding_thread_count) +
+            ", decoding_threads=" + std::to_string(decoding_thread_count));
+  });
   const std::string monolithic_compressed_path = packed_seq_base_path + ".bsc";
 
   if (artifact.contains(monolithic_compressed_path) &&
       artifact.require(monolithic_compressed_path).empty()) {
-    SPRING_LOG_DEBUG("Skipping sequence unpack: monolithic archive is empty.");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return "Skipping sequence unpack: monolithic archive is empty.";
+    });
     return std::vector<std::string>(static_cast<size_t>(encoding_thread_count));
   }
 
@@ -722,8 +734,10 @@ auto decompress_unpack_seq_chunks(
                                 .subspan(monolithic_cursor, sizeof(uint64_t));
     std::memcpy(&chunk_bytes, size_bytes.data(), size_bytes.size());
     monolithic_cursor += sizeof(uint64_t);
-    SPRING_LOG_DEBUG("Slicing chunk tid=" + std::to_string(tid) +
-                     ", packed_size=" + std::to_string(chunk_bytes));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Slicing chunk tid=" + std::to_string(tid) +
+              ", packed_size=" + std::to_string(chunk_bytes));
+    });
     if (chunk_bytes > monolithic_packed_bytes.size() - monolithic_cursor) {
       throw std::runtime_error(
           "Corrupt archive: truncated packed sequence stream while slicing "
@@ -740,8 +754,9 @@ auto decompress_unpack_seq_chunks(
     throw std::runtime_error(
         "Corrupt archive: trailing bytes after packed sequence chunks.");
   }
-  SPRING_LOG_DEBUG(
-      "decompress_unpack_seq slicing complete; starting per-chunk decode.");
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return "decompress_unpack_seq slicing complete; starting per-chunk decode.";
+  });
 
   std::exception_ptr decode_exception;
   std::vector<std::string> decoded_chunks(
@@ -766,7 +781,8 @@ auto decompress_unpack_seq_chunks(
   if (decode_exception) {
     std::rethrow_exception(decode_exception);
   }
-  SPRING_LOG_DEBUG("decompress_unpack_seq complete.");
+  spring::Logger::log_debug_lazy(
+      [&]() -> decltype(auto) { return "decompress_unpack_seq complete."; });
   return decoded_chunks;
 }
 

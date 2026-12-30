@@ -304,10 +304,11 @@ prepare_encoder_sequence_packing(compression_params &cp,
   for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
     total_seq_bases += spring::at(file_len_seq_thr, tid);
   }
-  SPRING_LOG_DEBUG(
-      "block_id=enc-main, Encoder sequence packing summary: threads=" +
-      std::to_string(cp.encoding.num_thr) +
-      ", total_seq_bases=" + std::to_string(total_seq_bases));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=enc-main, Encoder sequence packing summary: threads=" +
+            std::to_string(cp.encoding.num_thr) +
+            ", total_seq_bases=" + std::to_string(total_seq_bases));
+  });
   return total_seq_bases;
 }
 
@@ -711,8 +712,10 @@ template <size_t bitset_size> struct encoder_shard_worker {
             ": Failed to open shard files for streaming.";
         done = true;
       } else {
-        SPRING_LOG_INFO("Streaming aligned shard " + std::to_string(thread_id) +
-                        " from disk.");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return ("Streaming aligned shard " + std::to_string(thread_id) +
+                  " from disk.");
+        });
       }
     }
   }
@@ -1223,12 +1226,14 @@ template <size_t bitset_size> struct encoder_shard_worker {
     }
     thread_metadata_outputs_data.get().at(static_cast<size_t>(thread_id)) =
         std::move(thread_metadata);
-    SPRING_LOG_DEBUG(
-        "block_id=" + block_id + ", Encoder thread " +
-        std::to_string(thread_id) + " summary: contig_flushes=" +
-        std::to_string(thread_contig_flush_count) +
-        ", forced_breaks=" + std::to_string(thread_forced_break_count) +
-        ", absorbed_singletons=" + std::to_string(thread_singleton_absorbed));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return (
+          "block_id=" + block_id + ", Encoder thread " +
+          std::to_string(thread_id) + " summary: contig_flushes=" +
+          std::to_string(thread_contig_flush_count) +
+          ", forced_breaks=" + std::to_string(thread_forced_break_count) +
+          ", absorbed_singletons=" + std::to_string(thread_singleton_absorbed));
+    });
   }
 
   void run() {
@@ -1287,13 +1292,16 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
   generatemasks<bitset_size>(length_masks_ptrs.data(),
                              encoder_state.max_readlen, 3);
 
-  SPRING_LOG_INFO("Encoding reads");
-  SPRING_LOG_DEBUG(
-      "block_id=enc-main, Encoder start: numreads=" +
-      std::to_string(encoder_state.numreads) + ", singleton_pool=" +
-      std::to_string(encoder_state.numreads_s + encoder_state.numreads_N) +
-      ", threads=" + std::to_string(encoder_state.num_thr) +
-      ", num_dict=" + std::to_string(encoder_state.numdict_s));
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Encoding reads"; });
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "block_id=enc-main, Encoder start: numreads=" +
+        std::to_string(encoder_state.numreads) + ", singleton_pool=" +
+        std::to_string(encoder_state.numreads_s + encoder_state.numreads_N) +
+        ", threads=" + std::to_string(encoder_state.num_thr) +
+        ", num_dict=" + std::to_string(encoder_state.numdict_s));
+  });
   std::vector<std::string> open_stream_errors(
       static_cast<size_t>(encoder_state.num_thr));
   // Declared outside the parallel block so the shared data-sharing rule
@@ -1433,9 +1441,10 @@ void read_clean_singletons(const reorder_encoder_artifact &reorder_artifact,
 
   if (!reorder_artifact.singleton_read_file.empty()) {
     // Disk-streaming path: read directly from the spilled file.
-    SPRING_LOG_INFO("Streaming singleton reads from disk (" +
-                    format_uint_with_commas(encoder_state.numreads_s) +
-                    " reads)...");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Streaming singleton reads from disk (" +
+              format_uint_with_commas(encoder_state.numreads_s) + " reads)...");
+    });
     std::ifstream sin(reorder_artifact.singleton_read_file, std::ios::binary);
     if (!sin) {
       throw std::runtime_error("Failed to open singleton read file: " +
@@ -1686,9 +1695,11 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
       (singleton_pool_size < DICT_SINGLE_STAGE_READ_THRESHOLD)
           ? 1
           : NUM_DICT_ENCODER;
-  SPRING_LOG_DEBUG("Encoder dictionary configuration: active_dicts=" +
-                   std::to_string(encoder_state.numdict_s) +
-                   ", singleton_pool=" + std::to_string(singleton_pool_size));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Encoder dictionary configuration: active_dicts=" +
+            std::to_string(encoder_state.numdict_s) +
+            ", singleton_pool=" + std::to_string(singleton_pool_size));
+  });
 
   std::vector<std::bitset<bitset_size>> read;
   std::vector<uint32_t> order_s;
@@ -1698,25 +1709,30 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
   read.resize(static_cast<size_t>(singleton_pool_size));
   order_s.resize(static_cast<size_t>(singleton_pool_size));
   read_lengths_s.resize(static_cast<size_t>(singleton_pool_size));
-  SPRING_LOG_INFO("Reading singletons...");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Reading singletons..."; });
   readsingletons<bitset_size>(read.data(), order_s.data(),
                               read_lengths_s.data(), reorder_artifact,
                               encoder_state, egb);
-  SPRING_LOG_DEBUG(
-      "block_id=enc-main, Singleton read pools loaded: clean_singletons=" +
-      format_uint_with_commas(encoder_state.numreads_s) +
-      ", N_reads=" + format_uint_with_commas(encoder_state.numreads_N));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "block_id=enc-main, Singleton read pools loaded: clean_singletons=" +
+        format_uint_with_commas(encoder_state.numreads_s) +
+        ", N_reads=" + format_uint_with_commas(encoder_state.numreads_N));
+  });
 
-  SPRING_LOG_INFO("Correcting order...");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Correcting order..."; });
   reorder_encoder_artifact corrected_reorder_artifact = reorder_artifact;
   correct_order(order_s.data(), encoder_state, corrected_reorder_artifact);
 
   std::array<bbhashdict, NUM_DICT_ENCODER> dict;
   initialize_encoder_dict_ranges(dict, encoder_state.max_readlen);
   if (singleton_pool_size > 0) {
-    SPRING_LOG_INFO("Building encoder dictionary for " +
-                    format_uint_with_commas(singleton_pool_size) +
-                    " singletons...");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Building encoder dictionary for " +
+              format_uint_with_commas(singleton_pool_size) + " singletons...");
+    });
     constructdictionary<bitset_size>(
         read.data(), dict.data(), read_lengths_s.data(),
         {
@@ -1728,7 +1744,8 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
             .available_memory_bytes = cp.encoding.available_memory_bytes,
         });
   }
-  SPRING_LOG_INFO("Starting main encoding loop...");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Starting main encoding loop..."; });
 
   // Shared mutable singleton dict needs locks for every -t (see encode()).
   const uint32_t num_locks = NUM_LOCKS_REORDER;
@@ -1778,7 +1795,9 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
     // applying the per-thread position base offset during the merge.
     // Per-thread temp dirs are removed as each is consumed.
     // ------------------------------------------------------------------
-    SPRING_LOG_INFO("Merging encoder metadata to disk...");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "Merging encoder metadata to disk...";
+    });
     const std::string &spill = encoder_state.metadata_spill_dir;
 
     const std::filesystem::path spill_path(spill);
@@ -1856,11 +1875,13 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
     readorder_out.close();
     uout.close();
     artifact.unaligned_char_count = len_unaligned;
-    SPRING_LOG_DEBUG("block_id=enc-main, Encoder residual unaligned writes: "
-                     "singleton_reads=" +
-                     std::to_string(remaining_singleton_reads) +
-                     ", N_reads=" + std::to_string(remaining_n_reads) +
-                     ", unaligned_bases=" + std::to_string(len_unaligned));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=enc-main, Encoder residual unaligned writes: "
+              "singleton_reads=" +
+              std::to_string(remaining_singleton_reads) +
+              ", N_reads=" + std::to_string(remaining_n_reads) +
+              ", unaligned_bases=" + std::to_string(len_unaligned));
+    });
 
     write_archive_member_file(spill, "meta/unaligned_char_count.txt",
                               std::to_string(len_unaligned));
@@ -1869,8 +1890,10 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
         detail::prepare_encoder_sequence_packing(cp, file_len_seq_thr);
 
     if (total_seq_bases_disk == 0) {
-      SPRING_LOG_DEBUG("block_id=enc-main, Skipping sequence packing: no "
-                       "sequence bases to compress.");
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return "block_id=enc-main, Skipping sequence packing: no "
+               "sequence bases to compress.";
+      });
       write_archive_member_file(spill, "archive_members/read_seq.bin.bsc",
                                 std::string());
     } else {
@@ -1931,17 +1954,21 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
       },
       len_unaligned);
   artifact.unaligned_char_count = len_unaligned;
-  SPRING_LOG_DEBUG("block_id=enc-main, Encoder residual unaligned writes: "
-                   "singleton_reads=" +
-                   std::to_string(remaining_singleton_reads) +
-                   ", N_reads=" + std::to_string(remaining_n_reads) +
-                   ", unaligned_bases=" + std::to_string(len_unaligned));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("block_id=enc-main, Encoder residual unaligned writes: "
+            "singleton_reads=" +
+            std::to_string(remaining_singleton_reads) +
+            ", N_reads=" + std::to_string(remaining_n_reads) +
+            ", unaligned_bases=" + std::to_string(len_unaligned));
+  });
   const uint64_t total_seq_bases =
       detail::prepare_encoder_sequence_packing(cp, file_len_seq_thr);
 
   if (total_seq_bases == 0) {
-    SPRING_LOG_DEBUG("block_id=enc-main, Skipping sequence packing: no "
-                     "sequence bases to compress.");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return "block_id=enc-main, Skipping sequence packing: no "
+             "sequence bases to compress.";
+    });
     artifact.archive_members["read_seq.bin.bsc"] = std::string();
     return artifact;
   }

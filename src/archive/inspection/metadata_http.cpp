@@ -29,15 +29,13 @@ void write_error(char *error, std::size_t capacity,
 
 } // namespace
 
-extern "C" auto spring2_metadata_openssl_get_v1(
-    // The path and host order is part of the stable plugin ABI.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    const char *path, const char *host, unsigned short port, bool secure,
+extern "C" auto spring2_metadata_openssl_get_v2(
+    const spring::metadata_openssl_request_v2 *request,
     bool (*sink)(const char *, std::size_t, void *), void *context, int *status,
     char *error, std::size_t error_capacity) noexcept -> int {
   try {
-    const auto origin = std::string(secure ? "https://" : "http://") + host +
-                        ":" + std::to_string(port);
+    const auto origin = std::string(request->secure ? "https://" : "http://") +
+                        request->host + ":" + std::to_string(request->port);
     httplib::Client client(origin);
     constexpr int kConnectTimeoutSeconds = 10;
     constexpr int kReadTimeoutSeconds = 30;
@@ -49,10 +47,11 @@ extern "C" auto spring2_metadata_openssl_get_v1(
     client.enable_server_certificate_verification(true);
     client.enable_server_hostname_verification(true);
     const httplib::Headers headers{{"Accept-Encoding", "identity"}};
-    const auto response = client.Get(
-        path, headers, [sink, context](const char *data, std::size_t length) {
-          return sink(data, length, context);
-        });
+    const auto response =
+        client.Get(request->path, headers,
+                   [sink, context](const char *data, std::size_t length) {
+                     return sink(data, length, context);
+                   });
     if (!response) {
       throw std::runtime_error("OpenSSL HTTPS request failed: " +
                                httplib::to_string(response.error()));
@@ -419,8 +418,10 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -494,16 +495,14 @@ struct curl_api {
     initialized = true;
     const auto *version = version_info(CURLVERSION_FIRST);
     if (version != nullptr && version->protocols != nullptr) {
-      // libcurl exposes protocols as a null-terminated pointer array.
-      // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-      for (const auto *protocol = version->protocols; *protocol != nullptr;
-           ++protocol) {
-        if (std::string_view(*protocol) == "https") {
-          supports_https = true;
-          break;
-        }
-        // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-      }
+      // libcurl guarantees a null-terminated protocol list.
+      const auto protocols =
+          std::ranges::subrange(version->protocols, std::unreachable_sentinel) |
+          std::views::take_while(
+              [](const char *protocol) { return protocol != nullptr; });
+      supports_https = std::ranges::any_of(protocols, [](const char *protocol) {
+        return std::string_view(protocol) == "https";
+      });
     }
   }
 
@@ -528,9 +527,7 @@ template <typename T> auto symbol(void *library, const char *name) -> T {
 }
 
 using response_sink = bool (*)(const char *, std::size_t, void *);
-// The module's C ABI specifies an unsigned short port.
-// NOLINTNEXTLINE(google-runtime-int)
-using openssl_get_fn = int (*)(const char *, const char *, unsigned short, bool,
+using openssl_get_fn = int (*)(const metadata_openssl_request_v2 *,
                                response_sink, void *, int *, char *,
                                std::size_t);
 
@@ -556,13 +553,13 @@ struct openssl_module {
     for (const auto &candidate : candidates) {
       library.reset(dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL));
       if (!library) {
-        // dlerror is thread-local on POSIX.
+        // glibc's dlerror is thread-safe; POSIX does not require this.
         // NOLINTNEXTLINE(concurrency-mt-unsafe)
         error = dlerror();
         continue;
       }
       get = symbol<openssl_get_fn>(library.get(),
-                                   "spring2_metadata_openssl_get_v1");
+                                   "spring2_metadata_openssl_get_v2");
       return;
     }
   }
@@ -659,9 +656,14 @@ auto openssl_fallback(const std::string &path, const char *host,
   int status = 0;
   constexpr std::size_t kErrorMessageBytes = 1024;
   std::array<char, kErrorMessageBytes> message{};
-  const auto result =
-      module.get(path.c_str(), host, port, secure, &append_chunk, &buffer,
-                 &status, message.data(), message.size());
+  const metadata_openssl_request_v2 request{
+      .path = path.c_str(),
+      .host = host,
+      .port = port,
+      .secure = secure,
+  };
+  const auto result = module.get(&request, &append_chunk, &buffer, &status,
+                                 message.data(), message.size());
   if (buffer.error) {
     std::rethrow_exception(buffer.error);
   }
@@ -729,8 +731,7 @@ auto perform_request(const std::string &path, const char *host,
                              api.strerror(result));
   }
   // CURLINFO_RESPONSE_CODE requires a pointer to long.
-  // NOLINTNEXTLINE(google-runtime-int)
-  long status = 0;
+  auto status = 0L;
   const auto info_result =
       api.getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
   if (info_result != CURLE_OK) {

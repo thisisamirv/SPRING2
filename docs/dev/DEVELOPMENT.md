@@ -55,7 +55,7 @@ These use separate `out/build/release`, `out/build/make-dev`, `out/build/make-fu
 
 Clang-tidy does not cache files with multiple compile commands: its dependency file may cover only one configuration.
 
-`make cppcheck` enables style checks, up to 12 host preprocessor configurations per file, and a separate ARM64 configuration for the current host OS. It excludes `CMakeFiles` directories. The additional configurations can be slow and may produce false positives; ARM64 analysis is not a substitute for an ARM64 build. The analysis uses the project's default zlib window size (`MAX_WBITS=15`), models the minimum supported OpenSSL version (3.0), and keeps doctest assertions and exception checks enabled.
+`make cppcheck` enables style checks, up to 12 host preprocessor configurations per file, and a separate ARM64 configuration for the current host OS. It excludes `CMakeFiles` directories. The additional configurations can be slow and may produce false positives; ARM64 analysis is not a substitute for an ARM64 build. The analysis uses the project's default zlib window size (`MAX_WBITS=15`) and `ZLIB_CONST` setting, models the minimum supported OpenSSL version (3.0), and keeps doctest assertions and exception checks enabled.
 
 The `make-dev` configuration includes benchmark targets in its compilation database for editor and lint support; `make dev` and `make test` do not build or run them.
 

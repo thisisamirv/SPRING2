@@ -5468,14 +5468,12 @@ libsais_main_32s_entry(sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
                        sa_sint_t length, sa_sint_t alphabet_size,
                        LIBSAIS_PARALLEL_WORKSPACE workspace,
                        LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  // Scratch buckets are initialized by the selected counting routine.
-  // cppcheck-suppress unassignedVariable
   sa_sint_t local_buffer[2 * LIBSAIS_LOCAL_BUFFER_SIZE];
 
   const LIBSAIS_SORT_CONTEXT context = {
       .threads = workspace.threads,
       .thread_state = thread_state,
-      .local_buffer = local_buffer + LIBSAIS_LOCAL_BUFFER_SIZE,
+      .local_buffer = &local_buffer[LIBSAIS_LOCAL_BUFFER_SIZE],
   };
   return libsais_main_32s_iterative(
       (LIBSAIS_SORT_FRAME){

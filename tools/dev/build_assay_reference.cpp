@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -103,29 +104,28 @@ void verify(const fs::path &path, std::string_view expected) {
 }
 
 void write_new(const fs::path &path, const std::string &contents) {
-  std::FILE *output = nullptr;
+  using output_file = std::unique_ptr<std::FILE, int (*)(std::FILE *)>;
 #ifdef _MSC_VER
-  if (_wfopen_s(&output, path.c_str(), L"wbx") != 0) {
-    // The CRT out-parameter transfers ownership of the opened stream.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    if (output != nullptr && std::fclose(output) != 0) {
+  std::FILE *opened = nullptr;
+  const auto open_error = _wfopen_s(&opened, path.c_str(), L"wbx");
+  output_file output(opened, &std::fclose);
+  if (open_error != 0) {
+    if (output != nullptr && std::fclose(output.release()) != 0) {
       throw std::runtime_error("Cannot close output: " + path.string());
     }
     throw std::runtime_error("Cannot create output: " + path.string());
   }
 #elif defined(_WIN32)
-  output = _wfopen(path.c_str(), L"wbx");
+  output_file output(_wfopen(path.c_str(), L"wbx"), &std::fclose);
 #else
-  output = std::fopen(path.c_str(), "wbx");
+  output_file output(std::fopen(path.c_str(), "wbx"), &std::fclose);
 #endif
   if (output == nullptr) {
     throw std::runtime_error("Cannot create output: " + path.string());
   }
   const bool written = std::fwrite(contents.data(), 1, contents.size(),
-                                   output) == contents.size();
-  // The stream was opened exclusively above and is owned by this function.
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  const bool closed = std::fclose(output) == 0;
+                                   output.get()) == contents.size();
+  const bool closed = std::fclose(output.release()) == 0;
   if (!written || !closed) {
     throw std::runtime_error("Cannot write output: " + path.string());
   }
@@ -147,8 +147,8 @@ auto main(int argc, char **argv) -> int {
     verify(options.genome, kGenomeSha256);
     verify(options.annotation, kAnnotationSha256);
     const auto result = assay_reference::build(
-        options.genome, options.annotation, assay_reference::default_config(),
-        options.threads);
+        {.genome = options.genome, .annotation = options.annotation},
+        assay_reference::default_config(), options.threads);
     const auto digest = spring::sha256_to_hex(spring::sha256_bytes(result));
     if (digest != kReferenceSha256) {
       throw std::runtime_error("Generated reference SHA-256 mismatch: " +

@@ -311,8 +311,10 @@ auto enforce_integrity_result(const archive_integrity_result &result,
                               bool warn_if_absent) -> archive_integrity_result {
   switch (result.status) {
   case archive_integrity_status::verified:
-    SPRING_LOG_DEBUG("Container integrity verified for " + archive_label +
-                     " (" + result.detail + ")");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Container integrity verified for " + archive_label + " (" +
+              result.detail + ")");
+    });
     return result;
   case archive_integrity_status::skipped_absent:
     if (warn_if_absent) {

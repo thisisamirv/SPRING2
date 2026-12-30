@@ -1,6 +1,7 @@
 #ifndef SPRING_TESTS_SUPPORT_COMMAND_LINE_H_
 #define SPRING_TESTS_SUPPORT_COMMAND_LINE_H_
 
+#include <filesystem>
 #include <iosfwd>
 #include <string>
 #include <vector>
@@ -20,15 +21,16 @@ private:
   std::streambuf *previous_;
 };
 
-auto shell_quote(const std::string &value) -> std::string;
-auto spring_exe() -> std::string;
-inline auto q(const std::string &value) -> std::string {
-  return shell_quote(value);
-}
-auto spring_command(const std::vector<std::string> &args) -> std::string;
-auto system_status(const std::string &cmd) -> int;
-void run_spring(const std::string &cmd);
-
+auto spring_binary() -> std::string;
+auto system_status(const std::vector<std::string> &args,
+                   const std::filesystem::path &capture = {},
+                   bool capture_stderr = true) -> int;
+struct TarCreateOptions {
+  std::filesystem::path directory;
+  std::filesystem::path archive;
+};
+auto tar_create(const TarCreateOptions &options) -> int;
+void run_spring(const std::vector<std::string> &args);
 } // namespace test_support
 
 #endif // SPRING_TESTS_SUPPORT_COMMAND_LINE_H_

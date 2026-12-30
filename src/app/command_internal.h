@@ -109,7 +109,8 @@ template <typename Func>
 void run_timed_step(std::string_view start_message, const char *step_name,
                     Func &&step) {
   throw_if_interrupted();
-  SPRING_LOG_INFO(std::string(start_message));
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return (std::string(start_message)); });
   const auto step_start = clock_type::now();
   std::forward<Func>(step)();
   throw_if_interrupted();

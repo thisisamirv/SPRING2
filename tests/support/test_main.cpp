@@ -42,9 +42,7 @@ TEST_CASE("doctest custom translators handle active and missing exceptions") {
   }
 }
 
-// The standard main signature requires mutable argv.
-// NOLINTNEXTLINE(misc-const-correctness)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     std::filesystem::create_directories(SPRING_TEST_OUTPUT_DIR);
     std::filesystem::current_path(SPRING_TEST_OUTPUT_DIR);

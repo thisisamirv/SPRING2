@@ -46,6 +46,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include <fcntl.h>
 // POSIX kill is declared by <signal.h>, not the C++ signal interface.
@@ -58,6 +59,10 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+// glibc obtains this structure from the Linux UAPI; musl defines it itself.
+#include <linux/sysinfo.h>
+#endif
 #include <unordered_map>
 #include <unordered_set>
 #else
@@ -381,17 +386,20 @@ auto parse_memory_amount_bytes(const std::string_view text,
                                const char default_unit)
     -> std::optional<uint64_t> {
   const std::string value(text);
-  // strtold requires a mutable pointer for its end-position output.
-  // NOLINTNEXTLINE(misc-const-correctness)
-  char *suffix_start = nullptr;
-  errno = 0;
-  const long double amount = std::strtold(value.c_str(), &suffix_start);
-  if (suffix_start == value.c_str() || errno == ERANGE ||
-      !std::isfinite(amount) || amount < 0) {
+  std::size_t suffix_offset = 0;
+  long double amount = 0;
+  try {
+    amount = std::stold(value, &suffix_offset);
+  } catch (const std::invalid_argument &) {
+    return std::nullopt;
+  } catch (const std::out_of_range &) {
+    return std::nullopt;
+  }
+  if (!std::isfinite(amount) || amount < 0) {
     return std::nullopt;
   }
 
-  std::string unit(suffix_start);
+  std::string unit(std::string_view(value.c_str()).substr(suffix_offset));
   std::ranges::transform(unit, unit.begin(), [](const unsigned char character) {
     return static_cast<char>(std::toupper(character));
   });
@@ -1360,8 +1368,6 @@ auto detect_memory_report() -> memory_detection_report {
   }
 
   if (available_memory_bytes == 0) {
-    // Glibc exposes this structure through the public sys/sysinfo.h header.
-    // NOLINTNEXTLINE(misc-include-cleaner)
     struct sysinfo info{};
     if (sysinfo(&info) == 0) {
       available_memory_bytes = static_cast<uint64_t>(info.freeram) *

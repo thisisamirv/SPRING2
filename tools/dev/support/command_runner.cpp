@@ -1,8 +1,8 @@
 #include "command_runner.h"
+#include "cleanup_error.h"
 #include "platform.h"
 
 #include <array>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -41,18 +41,14 @@ public:
   auto operator=(CaptureFiles &&) -> CaptureFiles & = delete;
   ~CaptureFiles() {
     const std::array paths{
-        std::pair{&stdout_path_, "stdout"},
-        std::pair{&stderr_path_, "stderr"},
+        std::pair{&stdout_path_, "Cannot remove stdout command capture: "},
+        std::pair{&stderr_path_, "Cannot remove stderr command capture: "},
     };
-    for (const auto &[path, name] : paths) {
+    for (const auto &[path, message] : paths) {
       std::error_code error;
       fs::remove(*path, error);
       if (error) {
-        // Destructors must not throw while reporting cleanup failures.
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-        static_cast<void>(std::fprintf(stderr,
-                                       "Cannot remove %s command capture: %d\n",
-                                       name, error.value()));
+        spring::dev::report_cleanup_error(message, error.value());
       }
     }
   }
@@ -85,10 +81,8 @@ CommandRunner::~CommandRunner() {
     std::error_code error;
     fs::remove(directory_, error);
     if (error) {
-      static_cast<void>(
-          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-          std::fprintf(stderr, "Cannot remove command capture directory: %d\n",
-                       error.value()));
+      spring::dev::report_cleanup_error(
+          "Cannot remove command capture directory: ", error.value());
     }
   }
 }

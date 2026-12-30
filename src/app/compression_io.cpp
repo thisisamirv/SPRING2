@@ -44,7 +44,9 @@ auto strip_gzip_suffix(const std::string &input_path) -> std::string {
 auto prepare_compression_inputs(const compression_io_config &io_config,
                                 const int /*num_thr*/)
     -> prepared_compression_inputs {
-  SPRING_LOG_DEBUG("Preparing compression inputs for direct streaming.");
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return "Preparing compression inputs for direct streaming.";
+  });
   return {
       .input_path_1 = io_config.input_path_1,
       .input_path_2 = io_config.input_path_2,
@@ -196,13 +198,14 @@ auto resolve_compression_io(const string_list &input_paths,
     throw std::runtime_error("Number of output files not equal to 1");
   }
 
-  SPRING_LOG_DEBUG("Resolved compression I/O: paired_end=" +
-                   std::string(io_config.paired_end ? "true" : "false") +
-                   ", input1=" + io_config.input_path_1 +
-                   (io_config.paired_end
-                        ? (", input2=" + io_config.input_path_2)
-                        : std::string()) +
-                   ", archive=" + io_config.archive_path);
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Resolved compression I/O: paired_end=" +
+            std::string(io_config.paired_end ? "true" : "false") +
+            ", input1=" + io_config.input_path_1 +
+            (io_config.paired_end ? (", input2=" + io_config.input_path_2)
+                                  : std::string()) +
+            ", archive=" + io_config.archive_path);
+  });
   return io_config;
 }
 
@@ -215,7 +218,8 @@ void configure_quality_options(compression_params &compression_params,
     }
     compression_params.quality.ill_bin_flag = false;
     compression_params.quality.bin_thr_flag = false;
-    SPRING_LOG_DEBUG("Quality mode set to lossless.");
+    spring::Logger::log_debug_lazy(
+        [&]() -> decltype(auto) { return "Quality mode set to lossless."; });
     return;
   }
 
@@ -232,7 +236,8 @@ void configure_quality_options(compression_params &compression_params,
     }
     compression_params.quality.ill_bin_flag = true;
     compression_params.quality.bin_thr_flag = false;
-    SPRING_LOG_DEBUG("Quality mode set to ill_bin.");
+    spring::Logger::log_debug_lazy(
+        [&]() -> decltype(auto) { return "Quality mode set to ill_bin."; });
     return;
   }
 
@@ -265,12 +270,14 @@ void configure_quality_options(compression_params &compression_params,
 
     compression_params.quality.ill_bin_flag = false;
     compression_params.quality.bin_thr_flag = true;
-    SPRING_LOG_DEBUG(
-        "Quality mode set to binary (thr=" +
-        std::to_string(compression_params.quality.bin_thr_thr) +
-        ", high=" + std::to_string(compression_params.quality.bin_thr_high) +
-        ", low=" + std::to_string(compression_params.quality.bin_thr_low) +
-        ").");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return (
+          "Quality mode set to binary (thr=" +
+          std::to_string(compression_params.quality.bin_thr_thr) +
+          ", high=" + std::to_string(compression_params.quality.bin_thr_high) +
+          ", low=" + std::to_string(compression_params.quality.bin_thr_low) +
+          ").");
+    });
     return;
   }
 

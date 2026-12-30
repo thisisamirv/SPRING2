@@ -651,9 +651,11 @@ auto AssayDetector::load_reference() -> void {
   const int zlib_rc = uncompress(inflated.data(), &dest_len, compressed.data(),
                                  static_cast<uLong>(compressed.size()));
   if (zlib_rc != Z_OK) {
-    SPRING_LOG_INFO(
-        "Assay reference inflate failed (zlib rc=" + std::to_string(zlib_rc) +
-        "); continuing with composition/adapter signals only");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return (
+          "Assay reference inflate failed (zlib rc=" + std::to_string(zlib_rc) +
+          "); continuing with composition/adapter signals only");
+    });
     return;
   }
   std::string raw(static_cast<std::size_t>(dest_len), '\0');

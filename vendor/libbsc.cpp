@@ -5248,20 +5248,17 @@ void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
 }
 
 auto static_model() -> const QlfcStatisticalModel1 & {
-  struct StaticModel {
-    QlfcStatisticalModel1 value{};
-
-    StaticModel() {
-      fill_short_pattern(std::as_writable_bytes(std::span(&value.Rank, 1)),
-                         kUniformProbability);
-      fill_short_pattern(std::as_writable_bytes(std::span(&value.Run, 1)),
-                         kUniformProbability);
-    }
-  };
-  static const StaticModel model;
-  // The returned member belongs to the static object.
-  // cppcheck-suppress returnReference
-  return model.value;
+  static QlfcStatisticalModel1 model{};
+  // Initialize in place under the function-local static's thread-safe guard.
+  static const bool initialized = [] {
+    fill_short_pattern(std::as_writable_bytes(std::span(&model.Rank, 1)),
+                       kUniformProbability);
+    fill_short_pattern(std::as_writable_bytes(std::span(&model.Run, 1)),
+                       kUniformProbability);
+    return true;
+  }();
+  static_cast<void>(initialized);
+  return model;
 }
 
 auto bsc_qlfc_init_static_model() -> int {

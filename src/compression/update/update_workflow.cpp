@@ -434,7 +434,7 @@ void inspect_upgrade_layout(const std::string &path, UpgradeLayout &layout,
     } else {
       layout.read3 = layout.reads;
       const std::size_t stream = manifest.read3_alias_source == "R2" ? 1U : 0U;
-      layout.read3->gzip.streams[0] =
+      layout.read3->gzip.streams.at(0) =
           spring::at(layout.reads.gzip.streams, stream);
       layout.read3->encoding.paired_end = false;
       layout.read3->read_info.input_filename_1 = manifest.r3_name;

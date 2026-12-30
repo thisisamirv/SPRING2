@@ -373,12 +373,13 @@ inline auto compute_hash_values(const bbhashdict &dictionary,
 
   for (uint32_t key_index = 0; key_index < key_count; key_index++) {
     if (spring::at(hash_values, key_index) >= dictionary.numkeys) {
-      SPRING_LOG_DEBUG(
-          "block_id=dict-hash-compute:" + std::to_string(dict_index) +
-          ", hash out-of-range: expected_bytes=" +
-          std::to_string(dictionary.numkeys) + ", actual_bytes=" +
-          std::to_string(spring::at(hash_values, key_index)) +
-          ", index=" + std::to_string(key_index));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=dict-hash-compute:" + std::to_string(dict_index) +
+                ", hash out-of-range: expected_bytes=" +
+                std::to_string(dictionary.numkeys) + ", actual_bytes=" +
+                std::to_string(spring::at(hash_values, key_index)) +
+                ", index=" + std::to_string(key_index));
+      });
     }
   }
   return hash_values;
@@ -398,12 +399,13 @@ inline void count_bucket_sizes(bbhashdict &dictionary,
         const uint64_t current_hash = spring::at(
             *local_hash_values, static_cast<std::size_t>(hash_index));
         if (current_hash >= local_dictionary->numkeys) {
-          SPRING_LOG_DEBUG(
-              "block_id=dict-bucket-count:" + std::to_string(dict_index) +
-              ", hash out-of-range: expected_bytes=" +
-              std::to_string(local_dictionary->numkeys) +
-              ", actual_bytes=" + std::to_string(current_hash) +
-              ", index=" + std::to_string(hash_index));
+          spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+            return ("block_id=dict-bucket-count:" + std::to_string(dict_index) +
+                    ", hash out-of-range: expected_bytes=" +
+                    std::to_string(local_dictionary->numkeys) +
+                    ", actual_bytes=" + std::to_string(current_hash) +
+                    ", index=" + std::to_string(hash_index));
+          });
         } else {
           std::atomic_ref<uint32_t>(
               spring::at(startpos, static_cast<std::size_t>(current_hash + 1)))
@@ -487,12 +489,13 @@ populate_bucket_read_ids(bbhashdict &dictionary, const uint16_t *read_lengths,
     const auto hash_position = static_cast<std::size_t>(hash_index);
     const uint64_t current_hash = spring::at(hash_value_span, hash_position);
     if (current_hash >= local_dictionary->numkeys) {
-      SPRING_LOG_DEBUG(
-          "block_id=dict-bucket-populate:" + std::to_string(dict_index) +
-          ", hash out-of-range: expected_bytes=" +
-          std::to_string(local_dictionary->numkeys) +
-          ", actual_bytes=" + std::to_string(current_hash) +
-          ", index=" + std::to_string(hash_index));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("block_id=dict-bucket-populate:" + std::to_string(dict_index) +
+                ", hash out-of-range: expected_bytes=" +
+                std::to_string(local_dictionary->numkeys) +
+                ", actual_bytes=" + std::to_string(current_hash) +
+                ", index=" + std::to_string(hash_index));
+      });
       return;
     }
 
@@ -506,11 +509,12 @@ populate_bucket_read_ids(bbhashdict &dictionary, const uint16_t *read_lengths,
   });
 
   if (usable_count < static_cast<uint32_t>(hash_values.size())) {
-    SPRING_LOG_DEBUG(
-        "block_id=dict-bucket-populate:" + std::to_string(dict_index) +
-        ", exhausted source reads: expected_bytes=" +
-        std::to_string(hash_values.size()) +
-        ", actual_bytes=" + std::to_string(usable_count));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("block_id=dict-bucket-populate:" + std::to_string(dict_index) +
+              ", exhausted source reads: expected_bytes=" +
+              std::to_string(hash_values.size()) +
+              ", actual_bytes=" + std::to_string(usable_count));
+    });
   }
 
   const std::span<const uint32_t> bucket_start_values(bucket_starts);
@@ -659,13 +663,15 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
       return;
     }
 
-    SPRING_LOG_INFO(std::string("Dictionary ") +
-                    std::to_string(dict_index + 1) + " of " +
-                    std::to_string(numdict) + ": Building MPHF for " +
-                    format_uint_with_commas(current_dict.numkeys) + " keys...");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return (std::string("Dictionary ") + std::to_string(dict_index + 1) +
+              " of " + std::to_string(numdict) + ": Building MPHF for " +
+              format_uint_with_commas(current_dict.numkeys) + " keys...");
+    });
     current_dict.bphf = std::make_unique<boophf_t>();
     const uint32_t unique_key_count = current_dict.numkeys;
-    SPRING_LOG_INFO("  Building MPHF...");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "  Building MPHF..."; });
     // The pthash external-memory builder is designed for large key sets.
     // For small sets, the internal builder is both faster and more reliable.
     constexpr uint64_t kExternalMphfMinKeys = 1'000'000;
@@ -705,18 +711,26 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     // table_size() is MPHF bucket slots (often slightly above key count), not
     // a wall-clock — older "Done. (T=…)" wording looked like a multi-million
     // second timer.
-    SPRING_LOG_INFO("  MPHF ready (table_size=" +
-                    format_uint_with_commas(current_dict.numkeys) + ")");
-    SPRING_LOG_INFO("  MPHF build time: " +
-                    format_seconds(mphf_build_end - mphf_build_start) + " s");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("  MPHF ready (table_size=" +
+              format_uint_with_commas(current_dict.numkeys) + ")");
+    });
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("  MPHF build time: " +
+              format_seconds(mphf_build_end - mphf_build_start) + " s");
+    });
 
-    SPRING_LOG_INFO("  Computing hash values in memory...");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "  Computing hash values in memory...";
+    });
     const auto hash_pass_start = std::chrono::steady_clock::now();
     const std::vector<uint64_t> hash_values =
         detail::compute_hash_values(current_dict, compacted_keys, dict_index);
     const auto hash_pass_end = std::chrono::steady_clock::now();
-    SPRING_LOG_INFO("  Hash pass time: " +
-                    format_seconds(hash_pass_end - hash_pass_start) + " s");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("  Hash pass time: " +
+              format_seconds(hash_pass_end - hash_pass_start) + " s");
+    });
 
     // BBHash requires numkeys + 1 contiguous cumulative offsets.
     current_dict.startpos.assign(
@@ -781,7 +795,8 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     }
   }
 
-  SPRING_LOG_INFO("  Dictionary finalization done.");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "  Dictionary finalization done."; });
 }
 
 template <size_t bitset_size>

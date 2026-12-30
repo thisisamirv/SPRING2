@@ -37,17 +37,13 @@ auto read_depleted_base(std::string_view read) -> char {
       std::ranges::search(read, kAdapterPrefix, [](char base, char expected) {
         return dna_ascii_upper(base) == expected;
       });
-  const auto adapter_position = adapter.begin();
-  // The search result's iterator refers to the same read.
-  // cppcheck-suppress mismatchingContainerExpression
-  const auto prefix_length = adapter_position - read.begin();
-  read = read.substr(0, static_cast<std::size_t>(prefix_length));
+  const std::string_view prefix(read.begin(), adapter.begin());
 
   std::uint64_t cytosine = 0;
   std::uint64_t thymine = 0;
   std::uint64_t guanine = 0;
   std::uint64_t adenine = 0;
-  for (const char base : read) {
+  for (const char base : prefix) {
     switch (dna_ascii_upper(base)) {
     case 'C':
       ++cytosine;

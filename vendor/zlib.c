@@ -397,12 +397,11 @@ static unsigned long crc32_generic(unsigned long crc,
 
 #ifdef BYFOUR
   if (sizeof(void *) == sizeof(z_size_t)) {
-    z_crc_t endian = 0;
-
-    endian = 1;
-    // Both branches are required on targets with different byte order.
-    // cppcheck-suppress knownConditionTrueFalse
-    if (*((unsigned char *)(&endian))) {
+    const union {
+      z_crc_t word;
+      unsigned char bytes[sizeof(z_crc_t)];
+    } endian = {.word = 1};
+    if (endian.bytes[0] != 0) {
       return crc32_little(crc, buf, len);
     }
     return crc32_big(crc, buf, len);
@@ -599,11 +598,7 @@ typedef struct {
 } sort_symbol_args;
 
 static void count_code_lengths(code_length_args args) {
-  unsigned len = 0;
   unsigned sym = 0;
-  for (len = 0; len <= MAXBITS; len++) {
-    args.count[len] = 0;
-  }
   for (sym = 0; sym < args.codes; sym++) {
     args.count[args.lens[sym]]++;
   }
@@ -661,9 +656,7 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
   const unsigned short FAR *base = 0;
   const unsigned short FAR *extra = 0;
   unsigned match = 0;
-  // count_code_lengths initializes every element before use.
-  // cppcheck-suppress unassignedVariable
-  unsigned short count[MAXBITS + 1];
+  unsigned short count[MAXBITS + 1] = {0};
   unsigned short offs[MAXBITS + 1];
   static const unsigned short lbase[31] = {
 
@@ -1180,13 +1173,9 @@ static void inflate_fast(z_streamp strm, unsigned start) {
     } else if (op & INFLATE_OP_MATCH) {
       len = (unsigned)here->val;
       op &= INFLATE_OP_EXTRA_MASK;
-      // The extra-bit count may be zero or nonzero.
-      // cppcheck-suppress knownConditionTrueFalse
-      if (op) {
-        len += (unsigned)hold & ((1U << op) - 1);
-        hold >>= op;
-        bits -= op;
-      }
+      len += (unsigned)hold & ((1U << op) - 1);
+      hold >>= op;
+      bits -= op;
       Tracevv((stderr, "inflate:         length %u\n", len));
       here = dcode + (hold & dmask);
     dodist:
@@ -2609,7 +2598,12 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       dest = buf;
     }
 
-    stream.next_in = (z_const Bytef *)source;
+#ifdef ZLIB_CONST
+    stream.next_in = source;
+#else
+  // The legacy stream API exposes mutable input, but inflate only reads it.
+  stream.next_in = (Bytef *)source;
+#endif
     stream.avail_in = 0;
     stream.zalloc = (alloc_func)0;
     stream.zfree = (free_func)0;

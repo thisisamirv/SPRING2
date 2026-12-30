@@ -207,11 +207,13 @@ auto resolve_decompression_io(
     }
   }
 
-  SPRING_LOG_DEBUG(
-      "Resolved decompression I/O: archive=" + io_config.archive_path +
-      ", output1=" + io_config.output_path_1 +
-      (paired_end ? (", output2=" + io_config.output_path_2) : std::string()) +
-      ", unzip=" + std::string(unzip_flag ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Resolved decompression I/O: archive=" + io_config.archive_path +
+            ", output1=" + io_config.output_path_1 +
+            (paired_end ? (", output2=" + io_config.output_path_2)
+                        : std::string()) +
+            ", unzip=" + std::string(unzip_flag ? "true" : "false"));
+  });
   return io_config;
 }
 

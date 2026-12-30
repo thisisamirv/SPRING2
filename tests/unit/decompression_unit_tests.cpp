@@ -170,7 +170,7 @@ TEST_CASE("reference reads validate bounds before allocating") {
   artifact.files["reference.bsc"] =
       std::string(compressed.begin(), compressed.end());
   compression_params cp{};
-  cp.read_info.file_len_seq_thr[0] = 4;
+  cp.read_info.file_len_seq_thr.at(0) = 4;
   const spring::reference_sequence_store reference(artifact, "reference", 1, 1,
                                                    cp);
 
@@ -195,7 +195,7 @@ TEST_CASE("legacy reference rejects excessive declared base counts") {
       std::string(compressed.begin(), compressed.end());
   compression_params cp{};
   cp.read_info.legacy_spring = true;
-  cp.read_info.file_len_seq_thr[0] = std::numeric_limits<uint64_t>::max();
+  cp.read_info.file_len_seq_thr.at(0) = std::numeric_limits<uint64_t>::max();
   CHECK_THROWS_WITH_AS(
       spring::reference_sequence_store(artifact, "reference", 1, 1, cp),
       "Corrupt archive: legacy sequence chunk decoded base count mismatch.",

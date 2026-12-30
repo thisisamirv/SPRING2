@@ -4,6 +4,7 @@
 #define SPRING_PARAMS_H_
 
 #include "sra_accessions.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -73,8 +74,6 @@ inline constexpr int DEFAULT_COMPRESSION_LEVEL = 6;
 // forcing a break to prevent memory exhaustion or pathological reordering.
 inline constexpr int64_t MAX_CONTIG_GROWTH = 64LL * 1024LL * 1024LL; // 64 MB
 
-// These fixed-size arrays retain the established serialized stream layout.
-// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 struct compression_params {
   struct EncodingConfig {
     bool paired_end = false;
@@ -88,7 +87,7 @@ struct compression_params {
     int num_reads_per_block_long = NUM_READS_PER_BLOCK_LONG;
     bool fasta_mode = false;
     bool use_crlf = false;
-    bool use_crlf_by_stream[2] = {false, false};
+    std::array<bool, 2> use_crlf_by_stream = {false, false};
     // Compression-time only: capture departures from the default text form so
     // that order-preserving archives restore the input byte for byte.
     bool record_text_format = false;
@@ -104,7 +103,7 @@ struct compression_params {
     // Per-stream depleted base for bisulfite reorder masking (and for gating
     // ternary packing). [0]=R1/SE, [1]=R2. Older archives stored only [0];
     // readers copy it to [1] when the mate field is absent.
-    char depleted_base_by_stream[2] = {'N', 'N'};
+    std::array<char, 2> depleted_base_by_stream = {'N', 'N'};
     // Rare base excluded from ternary packing alphabet when bisulfite_ternary
     // is set: 'C' => pack {A,G,T}; 'G' => pack {A,C,T}. Absent in older
     // archives (default 'C') so legacy AGT packs still decode.
@@ -164,21 +163,22 @@ struct compression_params {
       uint64_t uncompressed_size = 0;
       uint64_t compressed_size = 0;
       uint32_t member_count = 0;
-    } streams[2];
+    };
+    std::array<Stream, 2> streams{};
   } gzip;
 
   struct ReadMetadata {
     uint32_t num_reads = 0;
-    uint32_t num_reads_clean[2] = {0, 0};
+    std::array<uint32_t, 2> num_reads_clean = {0, 0};
     uint32_t max_readlen = 0;
     uint8_t paired_id_code = 0;
     bool paired_id_match = false;
     bool quality_header_has_id =
         false; // True if FASTQ uses "+ID" format instead of "+"
-    bool quality_header_has_id_by_stream[2] = {false, false};
+    std::array<bool, 2> quality_header_has_id_by_stream = {false, false};
     static constexpr size_t kFileLenThrSize = 1024;
-    uint64_t file_len_seq_thr[kFileLenThrSize] = {0};
-    uint64_t file_len_id_thr[kFileLenThrSize] = {0};
+    std::array<uint64_t, kFileLenThrSize> file_len_seq_thr{};
+    std::array<uint64_t, kFileLenThrSize> file_len_id_thr{};
     std::string input_filename_1;
     std::string input_filename_2;
     std::string note;
@@ -198,13 +198,11 @@ struct compression_params {
     // so boundary shifts between reads cannot collide. False for older archives
     // that hashed raw concatenation only.
     bool digest_length_framed = true;
-    uint32_t sequence_crc[2] = {0, 0};
-    uint32_t quality_crc[2] = {0, 0};
-    uint32_t id_crc[2] = {0, 0};
+    std::array<uint32_t, 2> sequence_crc = {0, 0};
+    std::array<uint32_t, 2> quality_crc = {0, 0};
+    std::array<uint32_t, 2> id_crc = {0, 0};
   } read_info;
 };
-// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-
 // Metadata serialization helpers.
 void write_bool(std::ostream &out, bool value);
 auto read_bool(std::istream &input) -> bool;

@@ -721,8 +721,9 @@ auto reorder_lane(const grouped_recovery_lane &lane, const staged_lane &staged,
     const auto candidate = scratch.next();
     const bool gzip =
         !unzip && path_has_gzip_suffix(lane.paths.at(stream_index));
-    const auto &gzip_stream = stream_index == 0U ? lane.params.gzip.streams[0]
-                                                 : lane.params.gzip.streams[1];
+    const auto &gzip_stream = stream_index == 0U
+                                  ? lane.params.gzip.streams.at(0)
+                                  : lane.params.gzip.streams.at(1);
     outputs.at(stream_index) = std::make_unique<raw_writer>(
         candidate, gzip, gzip_stream.is_bgzf,
         gzip_output_compression_level(gzip_stream,

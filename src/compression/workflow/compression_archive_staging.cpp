@@ -36,14 +36,19 @@ void print_compressed_stream_sizes(
     }
   }
 
-  SPRING_LOG_INFO("Compressed read bytes: " +
-                  format_uint_with_commas(size_read));
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Compressed read bytes: " + format_uint_with_commas(size_read));
+  });
   if (size_quality != 0) {
-    SPRING_LOG_INFO("Compressed quality bytes: " +
-                    format_uint_with_commas(size_quality));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Compressed quality bytes: " +
+              format_uint_with_commas(size_quality));
+    });
   }
   if (size_id != 0) {
-    SPRING_LOG_INFO("Compressed ID bytes: " + format_uint_with_commas(size_id));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Compressed ID bytes: " + format_uint_with_commas(size_id));
+    });
   }
 }
 
@@ -73,14 +78,19 @@ void print_compressed_stream_sizes_from_disk(
     }
   }
 
-  SPRING_LOG_INFO("Compressed read bytes: " +
-                  format_uint_with_commas(size_read));
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Compressed read bytes: " + format_uint_with_commas(size_read));
+  });
   if (size_quality != 0) {
-    SPRING_LOG_INFO("Compressed quality bytes: " +
-                    format_uint_with_commas(size_quality));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Compressed quality bytes: " +
+              format_uint_with_commas(size_quality));
+    });
   }
   if (size_id != 0) {
-    SPRING_LOG_INFO("Compressed ID bytes: " + format_uint_with_commas(size_id));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Compressed ID bytes: " + format_uint_with_commas(size_id));
+    });
   }
 }
 

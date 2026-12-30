@@ -10,6 +10,15 @@ struct metadata_http_response {
   std::string body;
 };
 
+#ifdef __linux__
+struct metadata_openssl_request_v2 {
+  const char *path = nullptr;
+  const char *host = nullptr;
+  unsigned short port = 0;
+  bool secure = false;
+};
+#endif
+
 auto metadata_http_get(const std::string &path) -> metadata_http_response;
 
 #ifdef SPRING_METADATA_TESTING

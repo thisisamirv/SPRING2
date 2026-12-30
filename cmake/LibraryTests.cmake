@@ -13,6 +13,9 @@ add_executable(capi-tests
 	${CMAKE_SOURCE_DIR}/tests/integration/capi_integration_tests.c
 )
 set_target_properties(capi-tests PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+if(NOT WIN32)
+	target_compile_definitions(capi-tests PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
 if(MSVC)
 	target_compile_options(capi-tests PRIVATE /W4 /WX)
 else()

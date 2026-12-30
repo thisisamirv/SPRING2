@@ -238,13 +238,15 @@ void verify_read3_alias_binding(const bundle_manifest &manifest,
 void print_step_summary(const char *step_name,
                         const clock_type::time_point &step_start,
                         const clock_type::time_point &step_end) {
-  SPRING_LOG_INFO(std::string(step_name) + " done!");
-  SPRING_LOG_INFO(
-      "Time for this step: " +
-      std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
-                         step_end - step_start)
-                         .count()) +
-      " s");
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return (std::string(step_name) + " done!"); });
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Time for this step: " +
+            std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                               step_end - step_start)
+                               .count()) +
+            " s");
+  });
 }
 
 } // namespace spring

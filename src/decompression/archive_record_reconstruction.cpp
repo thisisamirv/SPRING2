@@ -102,14 +102,14 @@ FileDecompressionSink::FileDecompressionSink(
     const std::array<bool, 2> &write_enabled)
     : should_gzip{gzip.at(0), gzip.at(1)}, should_bgzf{bgzf.at(0), bgzf.at(1)},
       use_crlf_{
-          cp.encoding.use_crlf_by_stream[0],
-          cp.encoding.use_crlf_by_stream[1],
+          cp.encoding.use_crlf_by_stream.at(0),
+          cp.encoding.use_crlf_by_stream.at(1),
       },
       write_enabled_{write_enabled.at(0), write_enabled.at(1)},
       fasta_mode(cp.encoding.fasta_mode),
       quality_header_has_id_{
-          cp.read_info.quality_header_has_id_by_stream[0],
-          cp.read_info.quality_header_has_id_by_stream[1],
+          cp.read_info.quality_header_has_id_by_stream.at(0),
+          cp.read_info.quality_header_has_id_by_stream.at(1),
       },
       compression_level_{compression_levels.at(0), compression_levels.at(1)},
       num_thr(decoding_thread_count), paired_end(cp.encoding.paired_end) {
@@ -1247,16 +1247,18 @@ void decompress_short(const decompression_archive_artifact &artifact,
                       const int decoding_thread_count,
                       const bool first_block_only) {
   reject_unsupported_assay_extensions(artifact, cp);
-  SPRING_LOG_DEBUG(
-      "decompress_short start: scratch_dir=" + artifact.scratch_dir +
-      ", num_reads=" + std::to_string(cp.read_info.num_reads) +
-      ", paired_end=" + std::string(cp.encoding.paired_end ? "true" : "false") +
-      ", preserve_order=" +
-      std::string(cp.encoding.preserve_order ? "true" : "false") +
-      ", preserve_id=" +
-      std::string(cp.encoding.preserve_id ? "true" : "false") +
-      ", preserve_quality=" +
-      std::string(cp.encoding.preserve_quality ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decompress_short start: scratch_dir=" + artifact.scratch_dir +
+            ", num_reads=" + std::to_string(cp.read_info.num_reads) +
+            ", paired_end=" +
+            std::string(cp.encoding.paired_end ? "true" : "false") +
+            ", preserve_order=" +
+            std::string(cp.encoding.preserve_order ? "true" : "false") +
+            ", preserve_id=" +
+            std::string(cp.encoding.preserve_id ? "true" : "false") +
+            ", preserve_quality=" +
+            std::string(cp.encoding.preserve_quality ? "true" : "false"));
+  });
 
   const std::string file_seq = "read_seq.bin";
   const std::string file_flag = "read_flag.txt";
@@ -1438,9 +1440,11 @@ void decompress_short(const decompression_archive_artifact &artifact,
     if (num_reads_cur_step == 0) {
       break;
     }
-    SPRING_LOG_DEBUG(make_decompress_step_log_message(
-        "decompress_short step: num_reads_done=", num_reads_done,
-        num_reads_cur_step, num_blocks_done));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return (make_decompress_step_log_message(
+          "decompress_short step: num_reads_done=", num_reads_done,
+          num_reads_cur_step, num_blocks_done));
+    });
 
     for (int stream_index = 0; stream_index < 2; ++stream_index) {
       if (stream_index == 1 && !paired_end) {
@@ -1500,8 +1504,10 @@ void decompress_short(const decompression_archive_artifact &artifact,
   }
 
   ensure_short_streams_consumed(step_state);
-  SPRING_LOG_DEBUG("decompress_short complete: total_reads_done=" +
-                   std::to_string(num_reads_done));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decompress_short complete: total_reads_done=" +
+            std::to_string(num_reads_done));
+  });
 }
 
 void decompress_long(const decompression_archive_artifact &artifact,
@@ -1509,14 +1515,16 @@ void decompress_long(const decompression_archive_artifact &artifact,
                      const int decoding_thread_count,
                      const bool first_block_only) {
   reject_unsupported_assay_extensions(artifact, cp);
-  SPRING_LOG_DEBUG(
-      "decompress_long start: scratch_dir=" + artifact.scratch_dir +
-      ", num_reads=" + std::to_string(cp.read_info.num_reads) +
-      ", paired_end=" + std::string(cp.encoding.paired_end ? "true" : "false") +
-      ", preserve_id=" +
-      std::string(cp.encoding.preserve_id ? "true" : "false") +
-      ", preserve_quality=" +
-      std::string(cp.encoding.preserve_quality ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decompress_long start: scratch_dir=" + artifact.scratch_dir +
+            ", num_reads=" + std::to_string(cp.read_info.num_reads) +
+            ", paired_end=" +
+            std::string(cp.encoding.paired_end ? "true" : "false") +
+            ", preserve_id=" +
+            std::string(cp.encoding.preserve_id ? "true" : "false") +
+            ", preserve_quality=" +
+            std::string(cp.encoding.preserve_quality ? "true" : "false"));
+  });
 
   const std::array<std::string, 2> input_read_paths = {"read_1", "read_2"};
   const std::array<std::string, 2> input_quality_paths = {
@@ -1592,9 +1600,11 @@ void decompress_long(const decompression_archive_artifact &artifact,
     if (num_reads_cur_step == 0) {
       break;
     }
-    SPRING_LOG_DEBUG(make_decompress_step_log_message(
-        "decompress_long step: num_reads_done=", num_reads_done,
-        num_reads_cur_step, num_blocks_done));
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return (make_decompress_step_log_message(
+          "decompress_long step: num_reads_done=", num_reads_done,
+          num_reads_cur_step, num_blocks_done));
+    });
 
     for (int stream_index = 0; stream_index < 2; ++stream_index) {
       if (stream_index == 1 && !paired_end) {
@@ -1664,8 +1674,10 @@ void decompress_long(const decompression_archive_artifact &artifact,
     }
   }
 
-  SPRING_LOG_DEBUG("decompress_long complete: total_reads_done=" +
-                   std::to_string(num_reads_done));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("decompress_long complete: total_reads_done=" +
+            std::to_string(num_reads_done));
+  });
 }
 
 } // namespace spring

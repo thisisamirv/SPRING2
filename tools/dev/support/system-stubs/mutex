@@ -1,4 +1,14 @@
 /* Minimal stub for cppcheck missingIncludeSystem. */
 #ifndef SPRING_CPPCHECK_STUB_MUTEX
 #define SPRING_CPPCHECK_STUB_MUTEX
+// Model the RAII lifetime so cppcheck recognizes scoped locks as used.
+namespace std {
+template <typename... Mutexes> class scoped_lock {
+public:
+  explicit scoped_lock(Mutexes &...mutexes);
+  ~scoped_lock();
+};
+template <typename... Mutexes>
+scoped_lock(Mutexes &...) -> scoped_lock<Mutexes...>;
+}
 #endif

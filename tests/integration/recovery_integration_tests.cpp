@@ -82,7 +82,7 @@ TEST_CASE("Grouped recovery preserves BGZF FASTA layout") {
   spring::grouped_recovery_lane lane{};
   lane.paths.at(0) = lane_path;
   lane.params.encoding.fasta_mode = true;
-  lane.params.gzip.streams[0].is_bgzf = true;
+  lane.params.gzip.streams.at(0).is_bgzf = true;
   CHECK(spring::recover_grouped_lane_order(reads, {lane},
                                            fs::path(dir) / "scratch", false)
             .empty());

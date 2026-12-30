@@ -247,8 +247,10 @@ void verify_decompression_digests(DecompressionSink &sink,
   // Only show the timed "Verifying integrity" step when a real CRC compare
   // will run. Lossy / no-digest archives skip without a no-op timed stage.
   if (!channels.any()) {
-    SPRING_LOG_DEBUG("Integrity digest check skipped: no verifiable "
-                     "channels (e.g. order stripped).");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return "Integrity digest check skipped: no verifiable "
+             "channels (e.g. order stripped).";
+    });
   } else if (!cp.read_info.digests_present) {
     // Legacy Spring / pre-digest SPRING2 archives cannot verify record digests.
     Logger::log_warning(
@@ -280,10 +282,11 @@ void verify_decompression_digests(DecompressionSink &sink,
 
       switch (result.status) {
       case digest_check_status::verified:
-        SPRING_LOG_DEBUG(
-            "Integrity digests verified (channels: sequence" +
-            std::string(result.channels.quality ? "+quality" : "") +
-            std::string(result.channels.id ? "+id" : "") + ").");
+        spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+          return ("Integrity digests verified (channels: sequence" +
+                  std::string(result.channels.quality ? "+quality" : "") +
+                  std::string(result.channels.id ? "+id" : "") + ").");
+        });
         break;
       case digest_check_status::skipped_lossy:
       case digest_check_status::skipped_no_digests:
@@ -335,27 +338,31 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
   ensure_archive_decompression_plan_supported(decompression_plan);
 
   const bool paired_end = cp.encoding.paired_end;
-  SPRING_LOG_DEBUG(
-      "Archive metadata: paired_end=" +
-      std::string(cp.encoding.paired_end ? "true" : "false") +
-      ", long_mode=" + std::string(cp.encoding.long_flag ? "true" : "false") +
-      ", preserve_order=" +
-      std::string(cp.encoding.preserve_order ? "true" : "false") +
-      ", preserve_quality=" +
-      std::string(cp.encoding.preserve_quality ? "true" : "false") +
-      ", preserve_id=" +
-      std::string(cp.encoding.preserve_id ? "true" : "false") +
-      ", fasta_mode=" + std::string(cp.encoding.fasta_mode ? "true" : "false") +
-      ", archive_format_version=" +
-      std::to_string(decompression_plan.archive_format_version) +
-      ", compressor_version=" + decompression_plan.compressor_version +
-      ", decompression_route=" +
-      archive_decompression_route_name(decompression_plan));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (
+        "Archive metadata: paired_end=" +
+        std::string(cp.encoding.paired_end ? "true" : "false") +
+        ", long_mode=" + std::string(cp.encoding.long_flag ? "true" : "false") +
+        ", preserve_order=" +
+        std::string(cp.encoding.preserve_order ? "true" : "false") +
+        ", preserve_quality=" +
+        std::string(cp.encoding.preserve_quality ? "true" : "false") +
+        ", preserve_id=" +
+        std::string(cp.encoding.preserve_id ? "true" : "false") +
+        ", fasta_mode=" +
+        std::string(cp.encoding.fasta_mode ? "true" : "false") +
+        ", archive_format_version=" +
+        std::to_string(decompression_plan.archive_format_version) +
+        ", compressor_version=" + decompression_plan.compressor_version +
+        ", decompression_route=" +
+        archive_decompression_route_name(decompression_plan));
+  });
 
   const decompression_io_config io_config = resolve_decompression_io(
-      input_paths, output_paths, paired_end, cp.gzip.streams[0].was_gzipped,
-      cp.gzip.streams[1].was_gzipped, unzip_flag, cp.read_info.input_filename_1,
-      cp.read_info.input_filename_2, cp.encoding.fasta_mode);
+      input_paths, output_paths, paired_end, cp.gzip.streams.at(0).was_gzipped,
+      cp.gzip.streams.at(1).was_gzipped, unzip_flag,
+      cp.read_info.input_filename_1, cp.read_info.input_filename_2,
+      cp.encoding.fasta_mode);
   validate_output_targets(
       io_config.archive_path,
       paired_end ? std::vector<std::string>{io_config.output_path_1,
@@ -846,8 +853,10 @@ void decompress_grouped_bundle(const std::string &archive_path,
                                const bool require_aligned_lanes) {
   const bundle_manifest manifest =
       read_bundle_manifest_from_string(manifest_text);
-  SPRING_LOG_INFO("Detected grouped bundle archive (reads + optional read3 + "
-                  "optional index reads).");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return "Detected grouped bundle archive (reads + optional read3 + "
+           "optional index reads).";
+  });
   const bool generated_grouped_names =
       output_paths.empty() || output_paths.size() == 1;
   std::vector<std::string> resolved_outputs =
@@ -903,9 +912,12 @@ void decompress(const std::vector<std::string> &input_paths,
   ProgressBar progress(verbosity_level == log_level::quiet);
   ProgressBar::SetGlobalInstance(&progress);
 
-  SPRING_LOG_INFO("Starting decompression...");
-  SPRING_LOG_DEBUG("Decompression request: threads=" + std::to_string(num_thr) +
-                   ", unzip=" + std::string(unzip_flag ? "true" : "false"));
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Starting decompression..."; });
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Decompression request: threads=" + std::to_string(num_thr) +
+            ", unzip=" + std::string(unzip_flag ? "true" : "false"));
+  });
 
   if (input_paths.size() != 1) {
     throw std::runtime_error("Number of input files not equal to 1");

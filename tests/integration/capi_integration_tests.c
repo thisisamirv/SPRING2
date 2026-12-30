@@ -7,10 +7,6 @@
  * file path>
  */
 
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "spring2.h"
 
 #include <stdint.h>
@@ -120,6 +116,8 @@ static FILE *open_binary_input_cloexec(const char *path) {
   int descriptor = -1;
   do {
     descriptor = open(path, O_RDONLY | O_CLOEXEC);
+    /* POSIX provides EINTR through <errno.h>, not a Linux-internal header. */
+    /* NOLINTNEXTLINE(misc-include-cleaner) */
   } while (descriptor == -1 && errno == EINTR);
   if (descriptor == -1) {
     return NULL;
@@ -279,6 +277,7 @@ static void test_versions_and_statuses(int *failures) {
 
 static void test_argument_and_file_errors(int *failures, const char *data_dir,
                                           const char *mint_dir) {
+  enum { INVALID_LANE = 99 };
   /* Sentinels: failures must reset the out parameters to NULL. */
   int sentinel = 0;
   spring2_reader *reader = (spring2_reader *)&sentinel;
@@ -287,16 +286,28 @@ static void test_argument_and_file_errors(int *failures, const char *data_dir,
   char *missing = join_path(mint_dir, "does_not_exist.sp");
   char *not_an_archive = join_path(data_dir, "fixture_4.fastq");
   char *archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
+  spring2_reader_options options = {
+      .lane = SPRING2_LANE_READS,
+      .num_threads = 0,
+  };
 
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
-               spring2_reader_open(NULL, SPRING2_LANE_READS, 0, &reader));
+               spring2_reader_open(NULL, &options, &reader));
   CHECK(reader == NULL);
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
-               spring2_reader_open(archive, SPRING2_LANE_READS, 0, NULL));
+               spring2_reader_open(archive, &options, NULL));
+  reader = (spring2_reader *)&sentinel;
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
-               spring2_reader_open(archive, 99, 0, &reader));
+               spring2_reader_open(archive, NULL, &reader));
+  CHECK(reader == NULL);
+  options.lane = INVALID_LANE;
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
-               spring2_reader_open(archive, SPRING2_LANE_READS, -1, &reader));
+               spring2_reader_open(archive, &options, &reader));
+  options.lane = SPRING2_LANE_READS;
+  options.num_threads = -1;
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open(archive, &options, &reader));
+  options.num_threads = 0;
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
                spring2_reader_next(NULL, &record, NULL));
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT, spring2_reader_verify(NULL));
@@ -304,7 +315,7 @@ static void test_argument_and_file_errors(int *failures, const char *data_dir,
                spring2_archive_info_json(archive, NULL));
 
   CHECK_STATUS(SPRING2_ERROR_IO,
-               spring2_reader_open(missing, SPRING2_LANE_READS, 0, &reader));
+               spring2_reader_open(missing, &options, &reader));
   CHECK(reader == NULL);
   CHECK(spring2_last_error()[0] != '\0');
   CHECK_STATUS(SPRING2_ERROR_IO, spring2_archive_info_json(missing, &json));
@@ -312,17 +323,19 @@ static void test_argument_and_file_errors(int *failures, const char *data_dir,
   CHECK_STATUS(SPRING2_ERROR_IO, spring2_archive_verify_json(missing, &json));
 
   /* A readable file that is not an archive. */
-  CHECK_STATUS(
-      SPRING2_ERROR_FORMAT,
-      spring2_reader_open(not_an_archive, SPRING2_LANE_READS, 0, &reader));
+  CHECK_STATUS(SPRING2_ERROR_FORMAT,
+               spring2_reader_open(not_an_archive, &options, &reader));
   CHECK(reader == NULL);
   CHECK(spring2_last_error()[0] != '\0');
 
   /* A standard archive has no R3 or index lane. */
+  options.lane = SPRING2_LANE_READ3;
+  options.num_threads = 1;
   CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
-               spring2_reader_open(archive, SPRING2_LANE_READ3, 1, &reader));
+               spring2_reader_open(archive, &options, &reader));
+  options.lane = SPRING2_LANE_INDEX;
   CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
-               spring2_reader_open(archive, SPRING2_LANE_INDEX, 1, &reader));
+               spring2_reader_open(archive, &options, &reader));
 
   free(missing);
   free(not_an_archive);
@@ -342,6 +355,10 @@ static void test_single_end_stream(int *failures, const char *data_dir,
   line_view lines[4];
   int count = 0;
   int status = SPRING2_OK;
+  const spring2_reader_options options = {
+      .lane = SPRING2_LANE_READS,
+      .num_threads = 1,
+  };
 
   CHECK(source != NULL);
   if (source == NULL) {
@@ -350,8 +367,7 @@ static void test_single_end_stream(int *failures, const char *data_dir,
   cursor.position = source;
   cursor.end = source + source_size;
 
-  CHECK_STATUS(SPRING2_OK,
-               spring2_reader_open(archive, SPRING2_LANE_READS, 1, &reader));
+  CHECK_STATUS(SPRING2_OK, spring2_reader_open(archive, &options, &reader));
   CHECK(reader != NULL);
   if (reader == NULL) {
     goto cleanup;
@@ -403,6 +419,10 @@ static void test_paired_stream(int *failures, const char *data_dir,
   line_view lines2[4];
   int count = 0;
   int status = SPRING2_OK;
+  const spring2_reader_options options = {
+      .lane = SPRING2_LANE_READS,
+      .num_threads = 2,
+  };
 
   CHECK(source1 != NULL && source2 != NULL);
   if (source1 == NULL || source2 == NULL) {
@@ -413,8 +433,7 @@ static void test_paired_stream(int *failures, const char *data_dir,
   cursor2.position = source2;
   cursor2.end = source2 + size2;
 
-  CHECK_STATUS(SPRING2_OK,
-               spring2_reader_open(archive, SPRING2_LANE_READS, 2, &reader));
+  CHECK_STATUS(SPRING2_OK, spring2_reader_open(archive, &options, &reader));
   if (reader == NULL) {
     goto cleanup;
   }
@@ -458,8 +477,12 @@ static int drain_lane(int *failures, const char *archive,
   spring2_record mate2;
   int count = 0;
   int status = SPRING2_OK;
+  const spring2_reader_options options = {
+      .lane = expected.lane,
+      .num_threads = 1,
+  };
 
-  if (spring2_reader_open(archive, expected.lane, 1, &reader) != SPRING2_OK) {
+  if (spring2_reader_open(archive, &options, &reader) != SPRING2_OK) {
     if (fputs("open lane ", stderr) == EOF || write_int(expected.lane) == EOF ||
         fputs(" failed: ", stderr) == EOF ||
         fputs(spring2_last_error(), stderr) == EOF ||
@@ -501,15 +524,16 @@ static void test_json_documents(int *failures, const char *mint_dir) {
   char *archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
   char *grouped = join_path(mint_dir, "1.4.0/sc_atac.sp");
   char *json = NULL;
+  char *grouped_json = NULL;
 
   CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(archive, &json));
   CHECK(contains(json, "\"command\": \"preview\""));
   CHECK(contains(json, "\"layout\": \"standard\""));
-  spring2_string_free(json);
-  json = NULL;
-
-  CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(grouped, &json));
-  CHECK(contains(json, "\"layout\": \"grouped\""));
+  CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(grouped, &grouped_json));
+  CHECK(contains(grouped_json, "\"layout\": \"grouped\""));
+  CHECK(contains(json, "\"layout\": \"standard\""));
+  spring2_string_free(grouped_json);
+  CHECK(contains(json, "\"command\": \"preview\""));
   spring2_string_free(json);
   json = NULL;
 
@@ -542,6 +566,10 @@ static void test_corrupt_archive(int *failures, test_paths paths) {
   FILE *out = NULL;
   char *json = NULL;
   spring2_reader *reader = NULL;
+  const spring2_reader_options options = {
+      .lane = SPRING2_LANE_READS,
+      .num_threads = 1,
+  };
 
   CHECK(bytes != NULL && size > MIN_ARCHIVE_BYTES);
   if (bytes == NULL || size <= MIN_ARCHIVE_BYTES) {
@@ -565,7 +593,7 @@ static void test_corrupt_archive(int *failures, test_paths paths) {
   spring2_string_free(json);
 
   /* Opening checks the container manifest and refuses the damaged archive. */
-  CHECK(spring2_reader_open(paths.scratch, SPRING2_LANE_READS, 1, &reader) < 0);
+  CHECK(spring2_reader_open(paths.scratch, &options, &reader) < 0);
   CHECK(reader == NULL);
   CHECK(spring2_last_error()[0] != '\0');
 

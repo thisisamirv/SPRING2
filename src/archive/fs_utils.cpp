@@ -132,11 +132,12 @@ auto create_tar_archive_from_sources_impl(
     }
   }
 
-  SPRING_LOG_DEBUG(
-      std::string(to_memory ? "create_tar_archive_from_sources_bytes"
-                            : "create_tar_archive_from_sources") +
-      " complete: files=" + std::to_string(archived_file_count) +
-      ", total_input_bytes=" + std::to_string(archived_total_bytes));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return (std::string(to_memory ? "create_tar_archive_from_sources_bytes"
+                                  : "create_tar_archive_from_sources") +
+            " complete: files=" + std::to_string(archived_file_count) +
+            ", total_input_bytes=" + std::to_string(archived_total_bytes));
+  });
 
   if (!to_memory) {
     return {};
@@ -392,8 +393,10 @@ auto create_tar_archive_from_sources_bytes(
 
 void extract_tar_archive(const std::string &archive_path,
                          const std::string &target_dir) {
-  SPRING_LOG_DEBUG("extract_tar_archive start: archive_path=" + archive_path +
-                   ", target_dir=" + target_dir);
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("extract_tar_archive start: archive_path=" + archive_path +
+            ", target_dir=" + target_dir);
+  });
 
   {
     std::ifstream probe_in(archive_path, std::ios::binary);
@@ -452,9 +455,11 @@ void extract_tar_archive(const std::string &archive_path,
     extracted_data_bytes += static_cast<uint64_t>(payload.size());
   }
 
-  SPRING_LOG_DEBUG("extract_tar_archive complete: entries=" +
-                   std::to_string(extracted_entry_count) +
-                   ", extracted_bytes=" + std::to_string(extracted_data_bytes));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("extract_tar_archive complete: entries=" +
+            std::to_string(extracted_entry_count) +
+            ", extracted_bytes=" + std::to_string(extracted_data_bytes));
+  });
 }
 
 auto read_files_from_tar_bytes(const std::string &archive_contents,

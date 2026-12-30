@@ -52,9 +52,7 @@ void set_environment(const char *name, const std::string &value) {
 }
 } // namespace
 
-// The standard main signature requires mutable argv.
-// NOLINTNEXTLINE(misc-const-correctness)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     const fs::path root(SPRING_DEV_ROOT_DIR);
     fs::path build = root / "out" / "build";

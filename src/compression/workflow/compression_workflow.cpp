@@ -779,9 +779,10 @@ void spill_reordered_stream_artifact(const reordered_stream_artifact &artifact,
 void configure_disk_backed_mphf(compression_params &cp,
                                 const std::filesystem::path &standard_work_dir,
                                 const uint64_t available_memory_bytes) {
+  constexpr unsigned kMebibyteShift = 20U;
   const uint64_t total_clean_reads =
-      static_cast<uint64_t>(cp.read_info.num_reads_clean[0]) +
-      static_cast<uint64_t>(cp.read_info.num_reads_clean[1]);
+      static_cast<uint64_t>(cp.read_info.num_reads_clean.at(0)) +
+      static_cast<uint64_t>(cp.read_info.num_reads_clean.at(1));
   // Conservative disk-space estimate for pthash external builder:
   // peak ≈ num_keys × (sizeof(bucket_payload_pair)=16 +
   // sizeof(uint64_t)=8) plus bucket-count overhead (~10 bytes/key).  Use
@@ -803,23 +804,27 @@ void configure_disk_backed_mphf(compression_params &cp,
   if (can_afford_in_memory_mphf) {
     cp.encoding.use_external_mphf = false;
     cp.encoding.mphf_tmp_dir.clear();
-    SPRING_LOG_INFO(
-        "disk_path: RAM budget sufficient for in-memory MPHF "
-        "(available_memory=" +
-        std::to_string(available_memory_bytes >> 20U) +
-        " MiB, estimated_needed=" +
-        std::to_string(in_memory_mphf_needed >> 20U) +
-        " MiB); using in-memory builder to avoid temp-disk latency.");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("disk_path: RAM budget sufficient for in-memory MPHF "
+              "(available_memory=" +
+              std::to_string(available_memory_bytes >> kMebibyteShift) +
+              " MiB, estimated_needed=" +
+              std::to_string(in_memory_mphf_needed >> kMebibyteShift) +
+              " MiB); using in-memory builder to avoid temp-disk latency.");
+    });
   } else if (disk_ok) {
     // External-memory MPHF: off-load MPHF key data to disk temp files
     // so the in-memory sort/search structures never materialise
     // simultaneously.
     cp.encoding.use_external_mphf = true;
     cp.encoding.mphf_tmp_dir = standard_work_dir.string();
-    SPRING_LOG_INFO(
-        "disk_path: using external-memory MPHF builder (available=" +
-        std::to_string(disk_info.available >> 20U) + " MiB, needed=" +
-        std::to_string(external_mphf_disk_needed >> 20U) + " MiB)");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("disk_path: using external-memory MPHF builder (available=" +
+              std::to_string(disk_info.available >> kMebibyteShift) +
+              " MiB, needed=" +
+              std::to_string(external_mphf_disk_needed >> kMebibyteShift) +
+              " MiB)");
+    });
   } else {
     // Thread capping: insufficient temp-disk for external MPHF — reduce
     // thread count to keep per-thread encoder buffers within budget.
@@ -835,14 +840,17 @@ void configure_disk_backed_mphf(compression_params &cp,
                                 uint64_t{1}, thread_budget / kBytesPerThread))
                           : 1;
     if (safe_threads < cp.encoding.num_thr) {
-      SPRING_LOG_INFO(
-          "disk_path: insufficient temp-disk for external MPHF "
-          "(available=" +
-          std::to_string(space_ec ? 0U : disk_info.available >> 20U) +
-          " MiB, needed=" + std::to_string(external_mphf_disk_needed >> 20U) +
-          " MiB); reducing encoding threads " +
-          std::to_string(cp.encoding.num_thr) + " -> " +
-          std::to_string(safe_threads));
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return ("disk_path: insufficient temp-disk for external MPHF "
+                "(available=" +
+                std::to_string(
+                    space_ec ? 0U : disk_info.available >> kMebibyteShift) +
+                " MiB, needed=" +
+                std::to_string(external_mphf_disk_needed >> kMebibyteShift) +
+                " MiB); reducing encoding threads " +
+                std::to_string(cp.encoding.num_thr) + " -> " +
+                std::to_string(safe_threads));
+      });
       cp.encoding.num_thr = safe_threads;
     }
   }
@@ -934,8 +942,10 @@ template <typename State> void prepare_short_read_encode(State &state) {
   state.quality_id_artifact_root = state.side_stream_artifact_dir;
 
   if (!state.needs_post_encode_side_streams) {
-    SPRING_LOG_DEBUG("Skipping post-encode quality/id reordering stage "
-                     "(preserve_order=true or streams stripped). ");
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return "Skipping post-encode quality/id reordering stage "
+             "(preserve_order=true or streams stripped). ";
+    });
   } else {
     state.post_encode_side_streams =
         std::move(preprocess_output.post_encode_side_streams);
@@ -1339,13 +1349,16 @@ void run_standard_preprocess_attempts(
 
       preprocess_seed_summary = retry.updated_summary();
       if (preprocess_seed_summary.requires_long_mode()) {
-        SPRING_LOG_INFO(
-            "Preprocessing found long-read properties outside the startup "
-            "sample; running full input pre-scan before retry.");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return "Preprocessing found long-read properties outside the startup "
+                 "sample; running full input pre-scan before retry.";
+        });
       } else {
-        SPRING_LOG_INFO("Preprocessing found startup metadata outside the "
-                        "startup sample; "
-                        "retrying with updated properties.");
+        spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+          return "Preprocessing found startup metadata outside the "
+                 "startup sample; "
+                 "retrying with updated properties.";
+        });
       }
 
       cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
@@ -1367,16 +1380,18 @@ void run_standard_preprocess_attempts(
 }
 
 void log_effective_encoding_options(const compression_params &cp) {
-  SPRING_LOG_DEBUG(
-      "Effective encoding options: paired_end=" +
-      std::string(cp.encoding.paired_end ? "true" : "false") +
-      ", preserve_order=" +
-      std::string(cp.encoding.preserve_order ? "true" : "false") +
-      ", preserve_id=" +
-      std::string(cp.encoding.preserve_id ? "true" : "false") +
-      ", preserve_quality=" +
-      std::string(cp.encoding.preserve_quality ? "true" : "false") +
-      ", fasta_mode=" + std::string(cp.encoding.fasta_mode ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Effective encoding options: paired_end=" +
+            std::string(cp.encoding.paired_end ? "true" : "false") +
+            ", preserve_order=" +
+            std::string(cp.encoding.preserve_order ? "true" : "false") +
+            ", preserve_id=" +
+            std::string(cp.encoding.preserve_id ? "true" : "false") +
+            ", preserve_quality=" +
+            std::string(cp.encoding.preserve_quality ? "true" : "false") +
+            ", fasta_mode=" +
+            std::string(cp.encoding.fasta_mode ? "true" : "false"));
+  });
 }
 
 auto detect_compression_input_format(
@@ -1443,7 +1458,9 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   const bool preserve_id = !no_ids_flag;
   const bool preserve_quality = !no_quality_flag && !fasta_input;
 
-  SPRING_LOG_INFO("Analyzing startup fragments for input properties...");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return "Analyzing startup fragments for input properties...";
+  });
   const input_detection_summary startup_sample = sample_startup_input(
       prepared_inputs.input_path_1,
       io_config.paired_end ? prepared_inputs.input_path_2 : "",
@@ -1451,8 +1468,10 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
 
   input_detection_summary detected_input = startup_sample;
   if (detected_input.requires_long_mode()) {
-    SPRING_LOG_INFO("Startup sample indicates long-read mode; running full "
-                    "input pre-scan.");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "Startup sample indicates long-read mode; running full "
+             "input pre-scan.";
+    });
     detected_input = detect_input_properties(prepared_inputs.input_path_1,
                                              prepared_inputs.input_path_2,
                                              io_config.paired_end, fasta_input);
@@ -1460,24 +1479,29 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
 
   const bool use_crlf = detected_input.use_crlf();
   const bool long_flag = detected_input.requires_long_mode();
-  SPRING_LOG_DEBUG(
-      "Detected maximum read length=" +
-      std::to_string(detected_input.max_read_length) + ", use_crlf=" +
-      std::string(use_crlf ? "true" : "false") + ", non_acgtn_symbols=" +
-      std::string(detected_input.contains_non_acgtn_symbols ? "true"
-                                                            : "false") +
-      ", long_mode=" + std::string(long_flag ? "true" : "false"));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Detected maximum read length=" +
+            std::to_string(detected_input.max_read_length) + ", use_crlf=" +
+            std::string(use_crlf ? "true" : "false") + ", non_acgtn_symbols=" +
+            std::string(detected_input.contains_non_acgtn_symbols ? "true"
+                                                                  : "false") +
+            ", long_mode=" + std::string(long_flag ? "true" : "false"));
+  });
 
   if (detected_input.contains_non_acgtn_symbols) {
-    SPRING_LOG_INFO("Detected non-ACGTN symbols in read sequences; "
-                    "switching to long-read mode to preserve sequence "
-                    "alphabet losslessly.");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "Detected non-ACGTN symbols in read sequences; "
+             "switching to long-read mode to preserve sequence "
+             "alphabet losslessly.";
+    });
   }
 
   if (long_flag) {
-    SPRING_LOG_INFO("Auto-detected long-read mode.");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Auto-detected long-read mode."; });
   } else {
-    SPRING_LOG_INFO("Auto-detected short-read mode.");
+    spring::Logger::log_info_lazy(
+        [&]() -> decltype(auto) { return "Auto-detected short-read mode."; });
   }
 
   compression_params cp{};
@@ -1516,43 +1540,55 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
         std::filesystem::path(io_config.input_path_2).filename().string();
   }
 
-  SPRING_LOG_DEBUG("Archive metadata inputs: name1='" +
-                   cp.read_info.input_filename_1 + "'" +
-                   (cp.encoding.paired_end
-                        ? (", name2='" + cp.read_info.input_filename_2 + "'")
-                        : std::string()));
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Archive metadata inputs: name1='" + cp.read_info.input_filename_1 +
+            "'" +
+            (cp.encoding.paired_end
+                 ? (", name2='" + cp.read_info.input_filename_2 + "'")
+                 : std::string()));
+  });
 
   extract_gzip_detailed_info(
-      io_config.input_path_1, cp.gzip.streams[0].was_gzipped,
-      cp.gzip.streams[0].flg, cp.gzip.streams[0].mtime, cp.gzip.streams[0].xfl,
-      cp.gzip.streams[0].os, cp.gzip.streams[0].name,
-      cp.gzip.streams[0].is_bgzf, cp.gzip.streams[0].bgzf_block_size,
-      cp.gzip.streams[0].uncompressed_size, cp.gzip.streams[0].compressed_size,
-      cp.gzip.streams[0].member_count);
+      io_config.input_path_1, cp.gzip.streams.at(0).was_gzipped,
+      cp.gzip.streams.at(0).flg, cp.gzip.streams.at(0).mtime,
+      cp.gzip.streams.at(0).xfl, cp.gzip.streams.at(0).os,
+      cp.gzip.streams.at(0).name, cp.gzip.streams.at(0).is_bgzf,
+      cp.gzip.streams.at(0).bgzf_block_size,
+      cp.gzip.streams.at(0).uncompressed_size,
+      cp.gzip.streams.at(0).compressed_size,
+      cp.gzip.streams.at(0).member_count);
   if (io_config.paired_end) {
     extract_gzip_detailed_info(
-        io_config.input_path_2, cp.gzip.streams[1].was_gzipped,
-        cp.gzip.streams[1].flg, cp.gzip.streams[1].mtime,
-        cp.gzip.streams[1].xfl, cp.gzip.streams[1].os, cp.gzip.streams[1].name,
-        cp.gzip.streams[1].is_bgzf, cp.gzip.streams[1].bgzf_block_size,
-        cp.gzip.streams[1].uncompressed_size,
-        cp.gzip.streams[1].compressed_size, cp.gzip.streams[1].member_count);
+        io_config.input_path_2, cp.gzip.streams.at(1).was_gzipped,
+        cp.gzip.streams.at(1).flg, cp.gzip.streams.at(1).mtime,
+        cp.gzip.streams.at(1).xfl, cp.gzip.streams.at(1).os,
+        cp.gzip.streams.at(1).name, cp.gzip.streams.at(1).is_bgzf,
+        cp.gzip.streams.at(1).bgzf_block_size,
+        cp.gzip.streams.at(1).uncompressed_size,
+        cp.gzip.streams.at(1).compressed_size,
+        cp.gzip.streams.at(1).member_count);
   }
 
   if (preserve_quality) {
     configure_quality_options(cp, quality_options);
   }
 
-  SPRING_LOG_INFO(std::string("Detected input format: ") +
-                  input_format_name(input_format));
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return (std::string("Detected input format: ") +
+            input_format_name(input_format));
+  });
   if (fasta_input) {
-    SPRING_LOG_INFO("FASTA input detected; quality values will not be stored.");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "FASTA input detected; quality values will not be stored.";
+    });
   }
 
   if (prepared_inputs.input_1_was_gzipped ||
       prepared_inputs.input_2_was_gzipped) {
-    SPRING_LOG_INFO("Detected gzipped input; streaming decompression directly "
-                    "into compression without staging full plain FASTQ files.");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "Detected gzipped input; streaming decompression directly "
+             "into compression without staging full plain FASTQ files.";
+    });
   }
 
   log_effective_encoding_options(cp);
@@ -1708,8 +1744,9 @@ void ensure_standard_disk_workspace(
                            standard_work_dir);
   create_directories_or_throw(standard_work_dir, "disk-backed work directory");
   workspace_state.initialized = true;
-  SPRING_LOG_INFO("Using disk-backed work directory: " +
-                  standard_work_dir.string());
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return ("Using disk-backed work directory: " + standard_work_dir.string());
+  });
 }
 
 void assign_long_read_grouped_order(
@@ -1932,19 +1969,21 @@ void compress_standard(
     std::unordered_map<std::string, std::string> archive_members;
     if (stage_storage.preprocessing == compression_storage_path::disk_path) {
       const auto stage_start = clock_type::now();
-      SPRING_LOG_INFO(
-          "Staging preprocess archive members to work directory...");
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return "Staging preprocess archive members to work directory...";
+      });
       if (!preprocess_output.archive_members_disk_dir.empty()) {
         stage_archive_members_from_dir(
             preprocess_output.archive_members_disk_dir);
       }
       stage_archive_members(preprocess_output.archive_members);
-      SPRING_LOG_INFO(
-          "Staging done. Time: " +
-          std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
-                             clock_type::now() - stage_start)
-                             .count()) +
-          " s");
+      spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+        return ("Staging done. Time: " +
+                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                                   clock_type::now() - stage_start)
+                                   .count()) +
+                " s");
+      });
     } else {
       archive_members = std::move(preprocess_output.archive_members);
     }
@@ -2026,10 +2065,14 @@ void compress_standard(
       }
     });
     if (archive_bytes_output != nullptr) {
-      SPRING_LOG_DEBUG("Archive created in memory: bytes=" +
-                       format_uint_with_commas(archive_bytes_output->size()));
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("Archive created in memory: bytes=" +
+                format_uint_with_commas(archive_bytes_output->size()));
+      });
     } else {
-      SPRING_LOG_DEBUG("Archive created at: " + io_config.archive_path);
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return ("Archive created at: " + io_config.archive_path);
+      });
     }
 
     const auto compression_end = clock_type::now();
@@ -2066,7 +2109,9 @@ void compress_standard(
     }
 
     if (audit_flag && archive_bytes_output == nullptr) {
-      SPRING_LOG_DEBUG("Running post-compression audit.");
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return "Running post-compression audit.";
+      });
       perform_audit_standard(io_config.archive_path, num_thr);
     }
 
@@ -2193,8 +2238,10 @@ void compress_grouped_bundle(const CompressOptions &options,
     }
   }
 
-  SPRING_LOG_INFO("Detected grouped lanes; compressing as grouped bundle "
-                  "(read pair + optional read3 + optional index pair).");
+  spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+    return "Detected grouped lanes; compressing as grouped bundle "
+           "(read pair + optional read3 + optional index pair).";
+  });
 
   const std::filesystem::path output_archive_fs_path(output_archive_path);
   const std::filesystem::path grouped_temp_dir =
@@ -2355,10 +2402,14 @@ void compress_grouped_bundle(const CompressOptions &options,
                          {.start_pct = kStageStreamsEnd, .end_pct = 1.0F});
       create_tar_archive_from_sources(output_archive_path, bundle_sources);
     });
-    SPRING_LOG_DEBUG("Grouped archive created at: " + output_archive_path);
+    spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+      return ("Grouped archive created at: " + output_archive_path);
+    });
 
     if (options.audit) {
-      SPRING_LOG_DEBUG("Running post-compression audit for grouped archive.");
+      spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+        return "Running post-compression audit for grouped archive.";
+      });
       perform_audit(output_archive_path, options.num_threads);
     }
 
@@ -2548,25 +2599,27 @@ void log_compression_storage_plan(
           ? "memory_path"
           : "disk_path";
   if (options.compression_route == CompressionStorageRoute::automatic) {
-    SPRING_LOG_INFO(
-        "Compression storage path: " + selected_path_name +
-        " (estimated_input_bytes=" +
-        format_uint_with_commas(storage_plan.estimated_input_bytes) +
-        ", estimated_archive_size_bytes=" +
-        format_uint_with_commas(storage_plan.estimated_archive_size_bytes) +
-        ", estimated_peak_intermediate_bytes=" +
-        format_uint_with_commas(
-            storage_plan.estimated_peak_intermediate_bytes) +
-        ", estimated_grouped_memory_bytes=" +
-        format_uint_with_commas(storage_plan.estimated_grouped_memory_bytes) +
-        ", estimated_grouped_disk_bytes=" +
-        format_uint_with_commas(storage_plan.estimated_grouped_disk_bytes) +
-        ", safety_margin_bytes=" +
-        format_uint_with_commas(storage_plan.safety_margin_bytes) +
-        ", required_peak_memory_bytes=" +
-        format_uint_with_commas(storage_plan.required_peak_memory_bytes) +
-        ", available_memory_bytes=" +
-        format_uint_with_commas(storage_plan.available_memory_bytes) + ")");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return (
+          "Compression storage path: " + selected_path_name +
+          " (estimated_input_bytes=" +
+          format_uint_with_commas(storage_plan.estimated_input_bytes) +
+          ", estimated_archive_size_bytes=" +
+          format_uint_with_commas(storage_plan.estimated_archive_size_bytes) +
+          ", estimated_peak_intermediate_bytes=" +
+          format_uint_with_commas(
+              storage_plan.estimated_peak_intermediate_bytes) +
+          ", estimated_grouped_memory_bytes=" +
+          format_uint_with_commas(storage_plan.estimated_grouped_memory_bytes) +
+          ", estimated_grouped_disk_bytes=" +
+          format_uint_with_commas(storage_plan.estimated_grouped_disk_bytes) +
+          ", safety_margin_bytes=" +
+          format_uint_with_commas(storage_plan.safety_margin_bytes) +
+          ", required_peak_memory_bytes=" +
+          format_uint_with_commas(storage_plan.required_peak_memory_bytes) +
+          ", available_memory_bytes=" +
+          format_uint_with_commas(storage_plan.available_memory_bytes) + ")");
+    });
 
     const auto stage_storage_name = [](const compression_storage_path path) {
       return path == compression_storage_path::memory_path ? "memory" : "disk";
@@ -2582,36 +2635,40 @@ void log_compression_storage_plan(
         storage_plan.stage_input_estimates;
     const compression_stage_memory_estimates &estimates =
         storage_plan.stage_memory_estimates;
-    SPRING_LOG_INFO(
-        "Automatic per-stage storage plan (estimated input/required bytes; "
-        "available_memory_bytes=" +
-        format_uint_with_commas(storage_plan.available_memory_bytes) +
-        "): preprocessing=" +
-        stage_estimate_text(storage_plan.stages.preprocessing,
-                            inputs.preprocessing_bytes,
-                            estimates.preprocessing_bytes) +
-        ", reordering=" +
-        stage_estimate_text(storage_plan.stages.reordering,
-                            inputs.reordering_bytes,
-                            estimates.reordering_bytes) +
-        ", encoding=" +
-        stage_estimate_text(storage_plan.stages.encoding, inputs.encoding_bytes,
-                            estimates.encoding_bytes) +
-        ", quality_id=" +
-        stage_estimate_text(storage_plan.stages.quality_id,
-                            inputs.quality_id_bytes,
-                            estimates.quality_id_bytes) +
-        ", stream_compression=" +
-        stage_estimate_text(storage_plan.stages.stream_compression,
-                            inputs.stream_compression_bytes,
-                            estimates.stream_compression_bytes) +
-        ", archive_staging=" +
-        stage_estimate_text(storage_plan.stages.archive_staging,
-                            inputs.archive_staging_bytes,
-                            estimates.archive_staging_bytes));
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return (
+          "Automatic per-stage storage plan (estimated input/required bytes; "
+          "available_memory_bytes=" +
+          format_uint_with_commas(storage_plan.available_memory_bytes) +
+          "): preprocessing=" +
+          stage_estimate_text(storage_plan.stages.preprocessing,
+                              inputs.preprocessing_bytes,
+                              estimates.preprocessing_bytes) +
+          ", reordering=" +
+          stage_estimate_text(storage_plan.stages.reordering,
+                              inputs.reordering_bytes,
+                              estimates.reordering_bytes) +
+          ", encoding=" +
+          stage_estimate_text(storage_plan.stages.encoding,
+                              inputs.encoding_bytes, estimates.encoding_bytes) +
+          ", quality_id=" +
+          stage_estimate_text(storage_plan.stages.quality_id,
+                              inputs.quality_id_bytes,
+                              estimates.quality_id_bytes) +
+          ", stream_compression=" +
+          stage_estimate_text(storage_plan.stages.stream_compression,
+                              inputs.stream_compression_bytes,
+                              estimates.stream_compression_bytes) +
+          ", archive_staging=" +
+          stage_estimate_text(storage_plan.stages.archive_staging,
+                              inputs.archive_staging_bytes,
+                              estimates.archive_staging_bytes));
+    });
   } else {
-    SPRING_LOG_INFO("Compression storage path: " + selected_path_name +
-                    " (explicit route; auto estimator bypassed)");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return ("Compression storage path: " + selected_path_name +
+              " (explicit route; auto estimator bypassed)");
+    });
   }
 }
 
@@ -2707,22 +2764,25 @@ void compress(const CompressOptions &options) {
   const auto context = make_grouped_compression_context(options);
   if (!options.temp_dir.empty() &&
       options.compression_route == CompressionStorageRoute::memory) {
-    SPRING_LOG_INFO(
-        "--tmp-dir/-w is ignored when --compression-route/-r memory is "
-        "selected (no disk workspace is created).");
+    spring::Logger::log_info_lazy([&]() -> decltype(auto) {
+      return "--tmp-dir/-w is ignored when --compression-route/-r memory is "
+             "selected (no disk workspace is created).";
+    });
   }
   auto storage_plan = build_runtime_compression_storage_plan(options, context);
   log_compression_path_selection(options, storage_plan);
-  SPRING_LOG_INFO("Starting compression...");
-  SPRING_LOG_DEBUG(
-      "Compression request: num_threads=" +
-      std::to_string(runtime_options.num_threads) +
-      ", level=" + std::to_string(options.compression_level) +
-      ", strip_order=" + std::string(options.strip_order ? "true" : "false") +
-      ", strip_quality=" +
-      std::string(options.strip_quality ? "true" : "false") +
-      ", strip_ids=" + std::string(options.strip_ids ? "true" : "false") +
-      ", audit=" + std::string(options.audit ? "true" : "false"));
+  spring::Logger::log_info_lazy(
+      [&]() -> decltype(auto) { return "Starting compression..."; });
+  spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
+    return ("Compression request: num_threads=" +
+            std::to_string(runtime_options.num_threads) + ", level=" +
+            std::to_string(options.compression_level) + ", strip_order=" +
+            std::string(options.strip_order ? "true" : "false") +
+            ", strip_quality=" +
+            std::string(options.strip_quality ? "true" : "false") +
+            ", strip_ids=" + std::string(options.strip_ids ? "true" : "false") +
+            ", audit=" + std::string(options.audit ? "true" : "false"));
+  });
   log_compression_storage_plan(options, storage_plan);
   run_compression_with_memory_fallback(options, runtime_options, context,
                                        storage_plan);

@@ -9,6 +9,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstddef>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -764,9 +765,7 @@ auto run_jobs(const tidy::CommandRunner &runner,
 }
 } // namespace
 
-// The exception boundary reports standard exceptions from the driver.
-// NOLINTNEXTLINE(bugprone-exception-escape)
-auto main(int argc, char **argv) -> int {
+auto main(int argc, char *argv[]) -> int {
   try {
     const auto options =
         parse_args(std::span(argv, static_cast<std::size_t>(argc)));
@@ -868,7 +867,13 @@ auto main(int argc, char **argv) -> int {
     runner.close();
     return status;
   } catch (const std::exception &error) {
-    std::cerr << "Error: " << error.what() << '\n';
+    static_cast<void>(std::fputs("Error: ", stderr));
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("Error: Unknown clang-tidy driver error\n",
+                                 stderr));
     return 1;
   }
 }

@@ -146,6 +146,11 @@ typedef enum spring2_lane {
   SPRING2_LANE_INDEX = 2, /* I1 (and I2 when present) */
 } spring2_lane;
 
+typedef struct spring2_reader_options {
+  int lane;        /* a spring2_lane value */
+  int num_threads; /* 0 selects the number used at compression */
+} spring2_reader_options;
+
 /* One FASTQ/FASTA record. Pointers refer to storage owned by the reader and
  * are valid until the next spring2_reader_next() or spring2_reader_close() on
  * that reader. Strings are NOT NUL-terminated; use the length fields.
@@ -164,13 +169,14 @@ typedef struct spring2_record {
 
 /* Opens an archive for streaming.
  *
- *   lane:        a spring2_lane value.
- *   num_threads: decoder threads; 0 selects the number used at compression.
+ * options must not be NULL. Its num_threads field is the number of decoder
+ * threads; 0 selects the number used at compression.
  *
  * On SPRING2_OK, *out_reader receives a handle that must be released with
  * spring2_reader_close(). On failure *out_reader is set to NULL. Opening
  * verifies the container integrity manifest, if the archive has one. */
-SPRING2_API int spring2_reader_open(const char *path, int lane, int num_threads,
+SPRING2_API int spring2_reader_open(const char *path,
+                                    const spring2_reader_options *options,
                                     spring2_reader **out_reader);
 
 /* Releases a reader. NULL is allowed. May be called before the stream ends. */

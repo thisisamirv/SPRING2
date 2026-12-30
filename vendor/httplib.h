@@ -6352,7 +6352,6 @@ inline ClientImpl::~ClientImpl() {
   size_t retry_count = detail::client_shutdown_wait_attempts;
   while (retry_count-- > 0) {
     {
-      // cppcheck-suppress unreadVariable
       std::scoped_lock const guard(socket_mutex_);
       if (socket_requests_in_flight_ == 0) {
         break;
@@ -6361,7 +6360,6 @@ inline ClientImpl::~ClientImpl() {
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
 
-  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   shutdown_socket(socket_);
   close_socket(socket_);
@@ -6905,7 +6903,6 @@ inline auto ClientImpl::handle_request(Stream &strm, Request &req,
 
   {
 
-    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(socket_mutex_);
 
     if (socket_should_be_closed_when_request_is_done_ || close_connection ||
@@ -7270,7 +7267,6 @@ inline auto ClientImpl::write_request_body(Stream &strm, Request &req,
 inline void ClientImpl::output_log(const Request &req,
                                    const Response &res) const {
   if (logger_) {
-    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(logger_mutex_);
     logger_(req, res);
   }
@@ -7279,7 +7275,6 @@ inline void ClientImpl::output_log(const Request &req,
 inline void ClientImpl::output_error_log(const Error &err,
                                          const Request *req) const {
   if (error_logger_) {
-    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(logger_mutex_);
     error_logger_(err, req);
   }
@@ -7446,7 +7441,6 @@ inline auto ClientImpl::complete_expect_continue(
       return false;
     }
   } else {
-    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(socket_mutex_);
     socket_should_be_closed_when_request_is_done_ = true;
   }
@@ -7593,7 +7587,6 @@ inline auto ClientImpl::host() const -> std::string { return host_; }
 inline auto ClientImpl::port() const -> int { return port_; }
 
 inline auto ClientImpl::is_socket_open() const -> size_t {
-  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   return static_cast<size_t>(socket_.is_open());
 }
@@ -7681,7 +7674,6 @@ inline void ClientImpl::set_proxy(const std::string &target_host,
                                   int target_port) {
   proxy_host_ = target_host;
   proxy_port_ = target_port;
-  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   disconnect(true);
 }
@@ -7698,7 +7690,6 @@ inline void ClientImpl::set_proxy_bearer_token_auth(const std::string &token) {
 
 inline void ClientImpl::set_no_proxy(const std::vector<std::string> &patterns) {
   no_proxy_entries_ = detail::parse_no_proxy_entries(patterns);
-  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   disconnect(true);
 }
