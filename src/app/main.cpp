@@ -1226,11 +1226,9 @@ void require_single_output_archive(const std::string &path) {
 
 void replace_stdin_path(command_line_options &options,
                         const std::string &path) {
-  for (auto &input : options.input_paths) {
-    if (input == "-") {
-      input = path;
-    }
-  }
+  std::ranges::replace_if(
+      options.input_paths,
+      [](const std::string &input) { return input == "-"; }, path);
   for (auto *lane : {
            &options.r1_path,
            &options.r2_path,

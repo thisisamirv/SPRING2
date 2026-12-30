@@ -37,6 +37,9 @@ auto copy_digest_array(std::span<const std::uint32_t, 2> values)
 }
 
 void fill_reconstructed_digests(const NullDecompressionSink &sink,
+                                // The sink writes into these arrays via spans.
+                                // cppcheck-suppress constParameter
+                                // cppcheck-suppress constParameterReference
                                 reconstructed_stream_digests &digests) {
   sink.get_digests({
       .sequence = digests.sequence,

@@ -21,7 +21,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using spring::log_level;
 using test_support::check_bytes_equal;
 using test_support::q;
 using test_support::read_file_binary;

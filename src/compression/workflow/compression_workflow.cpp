@@ -865,7 +865,7 @@ struct short_read_encode_state {
         stage_archive_members_from_dir(stage_from_dir),
         ensure_disk_workspace(ensure_workspace), check_disk_space(disk_check),
         reorder_artifact{}, post_encode_side_streams{},
-        reordered_streams_artifact{}, quality_id_artifact_root{} {}
+        reordered_streams_artifact{} {}
 
   std::reference_wrapper<compression_params> cp;
   std::reference_wrapper<preprocess_artifact> preprocess_output;

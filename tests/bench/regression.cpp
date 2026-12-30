@@ -114,12 +114,13 @@ auto runner_context() -> Json {
 #else
   std::optional<std::string> release;
 #endif
-  std::optional<std::string> processor;
 #ifdef _WIN32
+  std::optional<std::string> processor;
   system = "Windows";
   machine = env_value("PROCESSOR_ARCHITECTURE");
   processor = env_value("PROCESSOR_IDENTIFIER");
 #else
+  const std::optional<std::string> processor;
   utsname names{};
   if (uname(&names) == 0) {
     system = names.sysname;

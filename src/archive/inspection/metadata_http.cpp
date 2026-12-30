@@ -198,9 +198,9 @@ auto metadata_http_get(const std::string &path) -> metadata_http_response {
 
 #ifdef SPRING_METADATA_TESTING
 auto metadata_http_get_for_test(const std::string &path, unsigned short port,
-                                bool secure, bool openssl_fallback)
+                                bool secure, bool use_openssl)
     -> metadata_http_response {
-  (void)openssl_fallback;
+  (void)use_openssl;
   return perform_request(path, L"127.0.0.1", port, secure);
 }
 #endif
@@ -399,9 +399,9 @@ auto metadata_http_get(const std::string &path) -> metadata_http_response {
 
 #ifdef SPRING_METADATA_TESTING
 auto metadata_http_get_for_test(const std::string &path, unsigned short port,
-                                bool secure, bool openssl_fallback)
+                                bool secure, bool use_openssl)
     -> metadata_http_response {
-  (void)openssl_fallback;
+  (void)use_openssl;
   return perform_request(path, "127.0.0.1", port, secure);
 }
 #endif
@@ -411,9 +411,12 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 #elif defined(__linux__)
 
 #include <curl/curl.h>
+#include <curl/easy.h>
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <limits>
@@ -421,6 +424,7 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace spring {
@@ -432,6 +436,14 @@ struct library_closer {
   void operator()(void *library) const { dlclose(library); }
 };
 using library_handle = std::unique_ptr<void, library_closer>;
+
+template <typename T>
+auto optional_symbol(void *library, const char *name) -> T {
+  // POSIX specifies converting dlsym's result to the corresponding function
+  // pointer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  return reinterpret_cast<T>(dlsym(library, name));
+}
 
 struct curl_api {
   library_handle library{dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL)};
@@ -451,31 +463,46 @@ struct curl_api {
     if (!library) {
       return;
     }
-#define SPRING_CURL_SYMBOL(member, name)                                       \
-  member = reinterpret_cast<decltype(member)>(dlsym(library.get(), name))
-    SPRING_CURL_SYMBOL(global_init, "curl_global_init");
-    SPRING_CURL_SYMBOL(global_cleanup, "curl_global_cleanup");
-    SPRING_CURL_SYMBOL(init, "curl_easy_init");
-    SPRING_CURL_SYMBOL(cleanup, "curl_easy_cleanup");
-    SPRING_CURL_SYMBOL(setopt, "curl_easy_setopt");
-    SPRING_CURL_SYMBOL(perform, "curl_easy_perform");
-    SPRING_CURL_SYMBOL(getinfo, "curl_easy_getinfo");
-    SPRING_CURL_SYMBOL(strerror, "curl_easy_strerror");
-    SPRING_CURL_SYMBOL(version_info, "curl_version_info");
-#undef SPRING_CURL_SYMBOL
-    if (!global_init || !global_cleanup || !init || !cleanup || !setopt ||
-        !perform || !getinfo || !strerror || !version_info ||
+    global_init = optional_symbol<decltype(global_init)>(library.get(),
+                                                         "curl_global_init");
+    global_cleanup = optional_symbol<decltype(global_cleanup)>(
+        library.get(), "curl_global_cleanup");
+    init = optional_symbol<decltype(init)>(library.get(), "curl_easy_init");
+    cleanup =
+        optional_symbol<decltype(cleanup)>(library.get(), "curl_easy_cleanup");
+    setopt =
+        optional_symbol<decltype(setopt)>(library.get(), "curl_easy_setopt");
+    perform =
+        optional_symbol<decltype(perform)>(library.get(), "curl_easy_perform");
+    getinfo =
+        optional_symbol<decltype(getinfo)>(library.get(), "curl_easy_getinfo");
+    strerror = optional_symbol<decltype(strerror)>(library.get(),
+                                                   "curl_easy_strerror");
+    version_info = optional_symbol<decltype(version_info)>(library.get(),
+                                                           "curl_version_info");
+    const std::array symbols_loaded{
+        global_init != nullptr,  global_cleanup != nullptr,
+        init != nullptr,         cleanup != nullptr,
+        setopt != nullptr,       perform != nullptr,
+        getinfo != nullptr,      strerror != nullptr,
+        version_info != nullptr,
+    };
+    if (std::ranges::find(symbols_loaded, false) != symbols_loaded.end() ||
         global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
       return;
     }
     initialized = true;
     const auto *version = version_info(CURLVERSION_FIRST);
-    if (version && version->protocols) {
-      for (auto protocol = version->protocols; *protocol; ++protocol) {
+    if (version != nullptr && version->protocols != nullptr) {
+      // libcurl exposes protocols as a null-terminated pointer array.
+      // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+      for (const auto *protocol = version->protocols; *protocol != nullptr;
+           ++protocol) {
         if (std::string_view(*protocol) == "https") {
           supports_https = true;
           break;
         }
+        // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
       }
     }
   }
@@ -485,11 +512,15 @@ struct curl_api {
       global_cleanup();
     }
   }
+  curl_api(const curl_api &) = delete;
+  auto operator=(const curl_api &) -> curl_api & = delete;
+  curl_api(curl_api &&) = delete;
+  auto operator=(curl_api &&) -> curl_api & = delete;
 };
 
 template <typename T> auto symbol(void *library, const char *name) -> T {
-  auto result = reinterpret_cast<T>(dlsym(library, name));
-  if (!result) {
+  const auto result = optional_symbol<T>(library, name);
+  if (result == nullptr) {
     throw std::runtime_error(std::string("Missing shared library symbol: ") +
                              name);
   }
@@ -497,6 +528,8 @@ template <typename T> auto symbol(void *library, const char *name) -> T {
 }
 
 using response_sink = bool (*)(const char *, std::size_t, void *);
+// The module's C ABI specifies an unsigned short port.
+// NOLINTNEXTLINE(google-runtime-int)
 using openssl_get_fn = int (*)(const char *, const char *, unsigned short, bool,
                                response_sink, void *, int *, char *,
                                std::size_t);
@@ -516,13 +549,15 @@ struct openssl_module {
       return;
     }
     const auto directory = executable.parent_path();
-    const std::filesystem::path candidates[] = {
-        directory / "spring2_metadata_openssl.so",
-        directory / ".." / SPRING_METADATA_INSTALL_LIBDIR /
-            "spring2_metadata_openssl.so"};
+    const std::array candidates = {directory / "spring2_metadata_openssl.so",
+                                   directory / ".." /
+                                       SPRING_METADATA_INSTALL_LIBDIR /
+                                       "spring2_metadata_openssl.so"};
     for (const auto &candidate : candidates) {
       library.reset(dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL));
       if (!library) {
+        // dlerror is thread-local on POSIX.
+        // NOLINTNEXTLINE(concurrency-mt-unsafe)
         error = dlerror();
         continue;
       }
@@ -559,7 +594,6 @@ auto equal_ascii_case_insensitive(std::string_view left, std::string_view right)
 
 auto inspect_header(char *data, std::size_t size, std::size_t count,
                     void *context) noexcept -> std::size_t {
-  auto &buffer = *static_cast<response_buffer *>(context);
   if (size != 0 && count > std::numeric_limits<std::size_t>::max() / size) {
     return 0;
   }
@@ -577,6 +611,7 @@ auto inspect_header(char *data, std::size_t size, std::size_t count,
       line.remove_suffix(1);
     }
     if (!line.empty() && !equal_ascii_case_insensitive(line, "identity")) {
+      auto &buffer = *static_cast<response_buffer *>(context);
       buffer.unsupported_encoding = true;
       return 0;
     }
@@ -602,8 +637,8 @@ auto append_chunk(const char *data, std::size_t bytes, void *context) noexcept
 
 auto append_response(char *data, std::size_t size, std::size_t count,
                      void *context) noexcept -> std::size_t {
-  auto &buffer = *static_cast<response_buffer *>(context);
   if (size != 0 && count > kMaxResponse / size) {
+    auto &buffer = *static_cast<response_buffer *>(context);
     buffer.oversized = true;
     return 0;
   }
@@ -614,8 +649,8 @@ auto append_response(char *data, std::size_t size, std::size_t count,
 auto openssl_fallback(const std::string &path, const char *host,
                       unsigned short port, bool secure)
     -> metadata_http_response {
-  static openssl_module module;
-  if (!module.get) {
+  static const openssl_module module;
+  if (module.get == nullptr) {
     throw std::runtime_error("Neither libcurl nor the OpenSSL metadata module "
                              "is available: " +
                              module.error);
@@ -634,16 +669,17 @@ auto openssl_fallback(const std::string &path, const char *host,
     throw std::runtime_error("Metadata response exceeds 1 MiB.");
   }
   if (result != 0) {
-    throw std::runtime_error(message[0] ? message.data()
-                                        : "OpenSSL metadata module failed.");
+    throw std::runtime_error(message[0] != '\0'
+                                 ? message.data()
+                                 : "OpenSSL metadata module failed.");
   }
-  return {status, std::move(buffer.body)};
+  return {.status = status, .body = std::move(buffer.body)};
 }
 
 auto perform_request(const std::string &path, const char *host,
                      unsigned short port, bool secure, bool use_openssl)
     -> metadata_http_response {
-  static curl_api api;
+  static const curl_api api;
   if (use_openssl || !api.supports_https) {
     return openssl_fallback(path, host, port, secure);
   }
@@ -668,8 +704,8 @@ auto perform_request(const std::string &path, const char *host,
   set(CURLOPT_SSL_VERIFYHOST, 2L);
   set(CURLOPT_ACCEPT_ENCODING, "identity");
   set(CURLOPT_HTTP_CONTENT_DECODING, 0L);
-  constexpr long kConnectTimeoutSeconds = 10L;
-  constexpr long kLowSpeedTimeoutSeconds = 30L;
+  constexpr auto kConnectTimeoutSeconds = 10L;
+  constexpr auto kLowSpeedTimeoutSeconds = 30L;
   set(CURLOPT_CONNECTTIMEOUT, kConnectTimeoutSeconds);
   set(CURLOPT_LOW_SPEED_LIMIT, 1L);
   set(CURLOPT_LOW_SPEED_TIME, kLowSpeedTimeoutSeconds);
@@ -692,6 +728,8 @@ auto perform_request(const std::string &path, const char *host,
     throw std::runtime_error(std::string("libcurl request failed: ") +
                              api.strerror(result));
   }
+  // CURLINFO_RESPONSE_CODE requires a pointer to long.
+  // NOLINTNEXTLINE(google-runtime-int)
   long status = 0;
   const auto info_result =
       api.getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
@@ -699,13 +737,13 @@ auto perform_request(const std::string &path, const char *host,
     throw std::runtime_error(std::string("libcurl status query failed: ") +
                              api.strerror(info_result));
   }
-  return {static_cast<int>(status), std::move(buffer.body)};
+  return {.status = static_cast<int>(status), .body = std::move(buffer.body)};
 }
 
 } // namespace
 
 auto metadata_http_get(const std::string &path) -> metadata_http_response {
-  constexpr unsigned short kHttpsPort = 443;
+  constexpr std::uint16_t kHttpsPort = 443;
   return perform_request(path, "www.ebi.ac.uk", kHttpsPort, true, false);
 }
 

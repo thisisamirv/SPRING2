@@ -28,10 +28,7 @@
 #include <utility>
 
 namespace fs = std::filesystem;
-using spring::compression_params;
-using spring::ReadRecord;
 using spring::SpringReader;
-using spring::SpringReaderLane;
 using test_support::check_bytes_equal;
 using test_support::create_atac_like_fastq;
 using test_support::create_custom_fastq;

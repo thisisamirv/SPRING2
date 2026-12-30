@@ -75,15 +75,15 @@ auto reference_crc32(std::uint32_t crc, std::span<const std::uint8_t> data)
 }
 
 #if defined(_WIN64) && defined(__GNUC__) && defined(__x86_64__)
-DOCTEST_NOINLINE auto crc32_with_stack_padding(const std::uint8_t *data,
-                                               std::size_t length,
-                                               std::size_t padding)
-    -> std::uint32_t {
-  auto *scratch =
-      static_cast<volatile unsigned char *>(__builtin_alloca(padding));
-  scratch[0] = 0;
-  const std::uint32_t crc = libdeflate_crc32(0, data, length);
-  return crc + scratch[0];
+DOCTEST_NOINLINE auto
+crc32_with_stack_padding(std::span<const std::uint8_t> data,
+                         std::size_t padding) -> std::uint32_t {
+  const std::span scratch(
+      static_cast<volatile unsigned char *>(__builtin_alloca(padding)),
+      padding);
+  scratch.front() = 0;
+  const std::uint32_t crc = libdeflate_crc32(0, data.data(), data.size());
+  return crc + scratch.front();
 }
 #endif
 
@@ -202,15 +202,14 @@ TEST_CASE("libdeflate CRC32 covers seed, alignment, and boundary lengths") {
 
 #if defined(_WIN64) && defined(__GNUC__) && defined(__x86_64__)
 TEST_CASE("libdeflate CRC32 handles both Windows x64 stack alignments") {
-  std::vector<std::uint8_t> storage(140000);
+  constexpr std::size_t kStorageSize = 140000;
+  std::vector<std::uint8_t> storage(kStorageSize);
   for (std::size_t i = 0; i < storage.size(); ++i) {
     storage.at(i) = static_cast<std::uint8_t>(i * kCrcDataMultiplier);
   }
   const auto expected = reference_crc32(0, storage);
-  CHECK(crc32_with_stack_padding(storage.data(), storage.size(), 1) ==
-        expected);
-  CHECK(crc32_with_stack_padding(storage.data(), storage.size(), 17) ==
-        expected);
+  CHECK(crc32_with_stack_padding(storage, 1) == expected);
+  CHECK(crc32_with_stack_padding(storage, 17) == expected);
 }
 #endif
 

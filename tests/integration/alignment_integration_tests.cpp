@@ -30,12 +30,10 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using spring::compression_params;
 using spring::decompress;
 using spring::log_level;
 using spring::ReadRecord;
 using spring::SpringReader;
-using spring::SpringReaderLane;
 using test_support::check_bytes_equal;
 using test_support::create_custom_paired_fastqs;
 using test_support::create_dummy_fastq;

@@ -117,7 +117,7 @@ static FILE *open_binary_input_cloexec(const char *path) {
   }
   return stream;
 #else
-  int descriptor;
+  int descriptor = -1;
   do {
     descriptor = open(path, O_RDONLY | O_CLOEXEC);
   } while (descriptor == -1 && errno == EINTR);
@@ -146,9 +146,11 @@ static FILE *open_binary_output_cloexec(const char *path) {
   }
   return stream;
 #else
-  int descriptor;
+  int descriptor = -1;
   do {
-    descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    const int permissions = 0666;
+    descriptor =
+        open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, permissions);
   } while (descriptor == -1 && errno == EINTR);
   if (descriptor == -1) {
     return NULL;

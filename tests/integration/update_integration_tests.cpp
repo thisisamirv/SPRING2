@@ -32,7 +32,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using spring::compression_params;
 using spring::decompress;
 using spring::log_level;
 using spring::SpringReader;
@@ -138,7 +137,7 @@ TEST_CASE("Update samples accession IDs only when requested") {
   CHECK(spring::parse_sra_accessions(
             members.at(std::string(spring::kSraAccessionsMember))) ==
         spring::sra_accession_set{"SRR390728"});
-  SpringReader reader(stripped, 1);
+  const SpringReader reader(stripped, 1);
   CHECK_FALSE(reader.params().encoding.preserve_id);
 }
 
@@ -236,8 +235,8 @@ TEST_CASE("Update changes notes without converting historical formats") {
   options.num_threads = 1;
   options.verbosity = log_level::quiet;
   spring::update(options);
-  SpringReader before(source, 1);
-  SpringReader after(output, 1);
+  const SpringReader before(source, 1);
+  const SpringReader after(output, 1);
   CHECK(after.params().read_info.archive_format_version ==
         before.params().read_info.archive_format_version);
   CHECK(after.params().read_info.compressor_version ==
@@ -281,7 +280,7 @@ TEST_CASE("Update restores in-place source if publication fails") {
   }
   CHECK(read_file_binary(source) == original);
   spring::update(options);
-  SpringReader updated(source, 1);
+  const SpringReader updated(source, 1);
   CHECK(updated.params().read_info.note == "new note");
 
   const auto with_note = read_file_binary(source);
@@ -297,7 +296,7 @@ TEST_CASE("Update restores in-place source if publication fails") {
   options.level_explicit = false;
   options.note = "";
   spring::update(options);
-  SpringReader cleared(source, 1);
+  const SpringReader cleared(source, 1);
   CHECK(cleared.params().read_info.note.empty());
 
   const std::string alias = (dir / "alias.sp").string();
@@ -326,7 +325,7 @@ TEST_CASE("Update recompresses changed settings without converting format") {
   }
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
              " -t 1");
-  SpringReader before(source, 1);
+  const SpringReader before(source, 1);
   spring::UpdateOptions options;
   options.input_path = source;
   options.output_path = output;
@@ -335,7 +334,7 @@ TEST_CASE("Update recompresses changed settings without converting format") {
   options.strip_order = true;
   options.quality_options = {"binary", "20", "30", "5"};
   spring::update(options);
-  SpringReader after(output, 1);
+  const SpringReader after(output, 1);
   CHECK(after.params().read_info.archive_format_version ==
         before.params().read_info.archive_format_version);
   CHECK_FALSE(after.params().encoding.preserve_order);
@@ -384,7 +383,7 @@ TEST_CASE("Update changes grouped notes and quality values") {
   options.num_threads = 1;
   options.verbosity = log_level::quiet;
   spring::update(options);
-  SpringReader noted_reader(noted, 1);
+  const SpringReader noted_reader(noted, 1);
   CHECK(noted_reader.params().read_info.note == "group note");
   options.input_path = noted;
   options.output_path = output;
@@ -497,7 +496,7 @@ TEST_CASE("Update preserves format three when stripping order") {
   }
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
              " -t 1");
-  SpringReader before(source, 1);
+  const SpringReader before(source, 1);
   REQUIRE(before.params().read_info.archive_format_version ==
           spring::ARCHIVE_FORMAT_VERSION_V3);
   spring::UpdateOptions options;
@@ -507,7 +506,7 @@ TEST_CASE("Update preserves format three when stripping order") {
   options.verbosity = log_level::quiet;
   options.strip_order = true;
   spring::update(options);
-  SpringReader after(output, 1);
+  const SpringReader after(output, 1);
   CHECK(after.params().read_info.archive_format_version ==
         spring::ARCHIVE_FORMAT_VERSION_V3);
   CHECK_FALSE(after.params().encoding.preserve_order);
@@ -591,7 +590,7 @@ TEST_CASE(
   decompress({source}, {before}, 1, log_level::quiet, true);
   decompress({output}, {after}, 1, log_level::quiet, true);
   CHECK(read_file_binary(before) == read_file_binary(after));
-  SpringReader reader(output, 1);
+  const SpringReader reader(output, 1);
   CHECK(reader.params().quality.bin_thr_flag);
   CHECK(reader.params().quality.bin_thr_thr == kQualityThreshold);
   CHECK(reader.params().quality.bin_thr_low == kLowQuality);
@@ -687,7 +686,7 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
     return result;
   };
   CHECK(tuples(before) == tuples(after));
-  SpringReader reader(output, 1);
+  const SpringReader reader(output, 1);
   CHECK_FALSE(reader.params().encoding.preserve_order);
   CHECK_FALSE(reader.params().encoding.preserve_id);
 }

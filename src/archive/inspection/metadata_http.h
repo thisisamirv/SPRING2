@@ -14,7 +14,7 @@ auto metadata_http_get(const std::string &path) -> metadata_http_response;
 
 #ifdef SPRING_METADATA_TESTING
 auto metadata_http_get_for_test(const std::string &path, unsigned short port,
-                                bool secure, bool openssl_fallback = false)
+                                bool secure, bool use_openssl = false)
     -> metadata_http_response;
 #endif
 

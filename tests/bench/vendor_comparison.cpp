@@ -20,6 +20,9 @@
 #include <iomanip>
 #include <ios>
 #include <iostream>
+#ifndef _WIN32
+#include <iterator>
+#endif
 #include <limits>
 #include <map>
 #include <random>
@@ -215,8 +218,9 @@ auto host_info() -> std::array<std::string, 3> {
   if (uname(&info) != 0) {
     throw std::runtime_error("Cannot read operating system information.");
   }
-  return {std::string(info.sysname) + " " + info.release, info.machine,
-          info.machine};
+  const std::string machine(std::data(info.machine));
+  return {std::string(std::data(info.sysname)) + " " + std::data(info.release),
+          machine, machine};
 #endif
 }
 

@@ -5209,6 +5209,7 @@ tail:
 
 static inline crc32_func_t arch_select_crc32_func(void) {
   const u32 features MAYBE_UNUSED = get_arm_cpu_features();
+  (void)features;
 
   // Feature macros can expand to 1 when the target guarantees the feature.
   // NOLINTBEGIN(misc-redundant-expression)

@@ -73,7 +73,7 @@ auto first_block_member_needed(std::string_view name) -> bool {
       "fasta_layout_1.",
       "fasta_layout_2.",
   };
-  const auto prefix =
+  const decltype(prefixes)::const_iterator prefix =
       std::ranges::find_if(prefixes, [name](std::string_view item) {
         return name.starts_with(item);
       });

@@ -9,6 +9,7 @@
 #include "progress.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
@@ -34,23 +35,15 @@ auto default_archive_name_from_input(const std::string &input_path)
   while (changed) {
     changed = false;
     const std::string ext = input_name.extension().string();
-    for (const std::string_view value : {
-             ".gz",
-             ".fastq",
-             ".fq",
-             ".fasta",
-             ".fa",
-             ".FASTQ",
-             ".FQ",
-             ".FASTA",
-             ".FA",
-         }) {
-      if (ext == value) {
-        input_name.replace_extension("");
-        changed = true;
-        stripped_known_extension = true;
-        break;
-      }
+    constexpr std::array<std::string_view, 9> extensions{
+        ".gz",    ".fastq", ".fq",    ".fasta", ".fa",
+        ".FASTQ", ".FQ",    ".FASTA", ".FA",
+    };
+    if (std::ranges::any_of(
+            extensions, [&](std::string_view value) { return ext == value; })) {
+      input_name.replace_extension("");
+      changed = true;
+      stripped_known_extension = true;
     }
   }
   if (stripped_known_extension) {

@@ -2,7 +2,7 @@
 
 This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, `deprecated`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 79 clang-tidy sites, 14 inline Cppcheck suppressions and 17 IWYU annotations. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
+Counts are sites, not individual check names: 84 clang-tidy sites, 22 inline Cppcheck suppressions and 17 IWYU annotations. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
 
 `NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions.
 
@@ -10,6 +10,8 @@ Counts are sites, not individual check names: 79 clang-tidy sites, 14 inline Cpp
 
 - [src/app/main.cpp](../../src/app/main.cpp): 47 NEXTLINE `modernize-deprecated-headers`
 - [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): 34 NEXTLINE `bugprone-easily-swappable-parameters` (stable plugin ABI).
+- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` for POSIX `dlsym`; RANGE `cppcoreguidelines-pro-bounds-pointer-arithmetic` for libcurl's null-terminated protocol array; NEXTLINE `concurrency-mt-unsafe` for thread-local `dlerror` on Linux.
+- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): two NEXTLINE `google-runtime-int` sites preserve the OpenSSL module ABI and libcurl's `long` output parameter.
 - [src/archive/inspection/assay_detector.cpp](../../src/archive/inspection/assay_detector.cpp): NEXTLINE `cppcoreguidelines-pro-type-const-cast` and `cppcoreguidelines-pro-type-reinterpret-cast` for zlib's legacy byte-stream interface.
 - [src/archive/sha256.cpp](../../src/archive/sha256.cpp): 148–234 RANGE `portability-simd-intrinsics`
 - [src/capi/spring2_capi.cpp](../../src/capi/spring2_capi.cpp): 177, 281 NEXTLINE `cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays`; 331 NEXTLINE `bugprone-easily-swappable-parameters`
@@ -48,6 +50,11 @@ Counts are sites, not individual check names: 79 clang-tidy sites, 14 inline Cpp
 
 ## Cppcheck
 
+- [src/archive/inspection/archive_audit.cpp](../../src/archive/inspection/archive_audit.cpp): `constParameter` and `constParameterReference` on digest arrays written through spans.
+- [src/archive/inspection/assay_bisulfite.cpp](../../src/archive/inspection/assay_bisulfite.cpp): `mismatchingContainerExpression` on an iterator returned by a search of the same read.
+- [tools/dev/support/compile_database.cpp](../../tools/dev/support/compile_database.cpp): two `accessMoved` findings on moves into the returned object.
+- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): `returnReference` on a member of a static model.
+- [vendor/zlib.c](../../vendor/zlib.c): `unassignedVariable` on an array initialized through a helper and `knownConditionTrueFalse` on a variable extra-bit count.
 - [vendor/httplib.h](../../vendor/httplib.h): nine `unreadVariable` findings on RAII guards that hold socket or logger mutexes for their enclosing scopes.
 - [tests/bench/vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp): `knownConditionTrueFalse` on a check that a decoder preserved its input.
 - [vendor/libdeflate.c](../../vendor/libdeflate.c): two `preprocessorErrorDirective` findings on unsupported compiler-version branches.

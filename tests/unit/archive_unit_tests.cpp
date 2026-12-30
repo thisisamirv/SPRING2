@@ -50,7 +50,6 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
-#include <iterator>
 #ifdef __linux__
 #include <memory>
 #endif
@@ -1370,9 +1369,9 @@ public:
   auto operator=(const metadata_server &) -> metadata_server & = delete;
   metadata_server(metadata_server &&) = delete;
   auto operator=(metadata_server &&) -> metadata_server & = delete;
-  auto port() const -> std::uint16_t { return port_; }
-  auto error() const -> const std::string & { return error_; }
-  auto waiting() const -> bool { return waiting_; }
+  [[nodiscard]] auto port() const -> std::uint16_t { return port_; }
+  [[nodiscard]] auto error() const -> const std::string & { return error_; }
+  [[nodiscard]] auto waiting() const -> bool { return waiting_; }
   void stop() {
     stopping_ = true;
     if (thread_.joinable()) {

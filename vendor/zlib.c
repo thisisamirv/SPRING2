@@ -661,6 +661,8 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
   const unsigned short FAR *base = 0;
   const unsigned short FAR *extra = 0;
   unsigned match = 0;
+  // count_code_lengths initializes every element before use.
+  // cppcheck-suppress unassignedVariable
   unsigned short count[MAXBITS + 1];
   unsigned short offs[MAXBITS + 1];
   static const unsigned short lbase[31] = {
@@ -1178,6 +1180,8 @@ static void inflate_fast(z_streamp strm, unsigned start) {
     } else if (op & INFLATE_OP_MATCH) {
       len = (unsigned)here->val;
       op &= INFLATE_OP_EXTRA_MASK;
+      // The extra-bit count may be zero or nonzero.
+      // cppcheck-suppress knownConditionTrueFalse
       if (op) {
         len += (unsigned)hold & ((1U << op) - 1);
         hold >>= op;

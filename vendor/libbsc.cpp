@@ -1094,7 +1094,7 @@ INLINE auto bsc_num_blocks_for_length(int length) -> int {
       make_entry(8),   make_entry(6),  make_entry(4),  make_entry(2),
   };
 
-  const auto point =
+  const decltype(break_points)::const_iterator point =
       std::ranges::find_if(break_points, [length](const Entry &entry) {
         return length >= entry.threshold;
       });
@@ -5259,6 +5259,8 @@ auto static_model() -> const QlfcStatisticalModel1 & {
     }
   };
   static const StaticModel model;
+  // The returned member belongs to the static object.
+  // cppcheck-suppress returnReference
   return model.value;
 }
 

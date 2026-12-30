@@ -519,8 +519,9 @@ auto common_args(const tidy::CommandRunner &runner, bool msvc_driver)
     if (const auto clang = spring::dev::find_executable(name)) {
       const auto dir = trim(
           runner.run({clang->string(), "-print-resource-dir"}).stdout_text);
-      if (!dir.empty())
+      if (!dir.empty()) {
         resource = (fs::path(dir) / "include").string();
+      }
       break;
     }
   }

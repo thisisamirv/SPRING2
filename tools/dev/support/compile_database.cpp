@@ -49,9 +49,8 @@ auto is_pch_path(const std::string &argument) -> bool {
 auto argument_array(const std::vector<std::string> &arguments) -> Json {
   Json::Array result;
   result.reserve(arguments.size());
-  for (const auto &argument : arguments) {
-    result.emplace_back(argument);
-  }
+  std::ranges::transform(arguments, std::back_inserter(result),
+                         [](const auto &argument) { return Json(argument); });
   return Json(std::move(result));
 }
 
@@ -343,7 +342,9 @@ auto sanitize_compile_database(Json entries) -> CompileDatabase {
     fingerprint += entry.dump();
   }
   return {
+      // cppcheck-suppress accessMoved
       .entries = std::move(entries),
+      // cppcheck-suppress accessMoved
       .fingerprints = std::move(fingerprints),
       .command_counts = std::move(command_counts),
   };

@@ -963,8 +963,8 @@ TEST_CASE("reference counts preserve forward and reverse sliding updates") {
 }
 
 TEST_CASE("candidate scans preserve probe, claim and ownership semantics") {
-  std::bitset<kReadBitsetBits> reference;
-  std::vector<std::vector<std::bitset<kReadBitsetBits>>> length_masks(
+  const std::bitset<kReadBitsetBits> reference;
+  const std::vector<std::vector<std::bitset<kReadBitsetBits>>> length_masks(
       4, std::vector<std::bitset<kReadBitsetBits>>(
              4, std::bitset<kReadBitsetBits>().set()));
   std::array<uint16_t, 3> lengths{4, 4, 4};
@@ -1041,7 +1041,7 @@ TEST_CASE("concurrent seed claims have a single winner") {
   std::array<spring::SpringMutex, 1> remaining_locks;
   std::array<spring::SpringMutex, 1> read_locks;
   std::latch start(1);
-  auto claim = [&] {
+  const auto claim = [&] {
     start.wait();
     return spring::detail::claim_reorder_seed(remaining, remaining_locks,
                                               read_locks, 0, true);

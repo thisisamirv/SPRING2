@@ -24,7 +24,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using spring::log_level;
 using test_support::check_bytes_equal;
 using test_support::create_custom_fastq;
 using test_support::create_gzip_copy;

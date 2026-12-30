@@ -69,6 +69,10 @@ jobs:
     if: github.event_name != 'schedule'
     name: CI / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      CPPCHECK_VERSION: 2.23.0
+      CPPCHECK_SOURCE_SHA256: ea25fe22db2b8570f8a08b38ffd1d669ef08428a84e64a22089e5a9c5a1d17b6
+      CPPCHECK_WINDOWS_SHA256: 538b608bf1db0cea30b08a8b56bdff45ac6e3a434c95418968e5a28fea5ad943
     strategy:
       fail-fast: false
       matrix:
@@ -166,7 +170,6 @@ jobs:
             build-essential \
             ccache \
             clang-tidy \
-            cppcheck \
             libcurl4-openssl-dev \
             libssl-dev \
             lld \
@@ -194,7 +197,7 @@ jobs:
           brew untap aws/tap aws/tap-nightly hashicorp/tap 2>/dev/null || true
           brew update 2>/dev/null || true
 
-          brew install ccache lld llvm cppcheck
+          brew install ccache lld llvm
           echo "HOMEBREW_LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
 
       - name: Install MinGW-w64 toolchain for Windows GCC
@@ -259,19 +262,17 @@ jobs:
           }
 
           # Persist for later PATH repair: MSYS2 UCRT64 tools are added after
-          # this step for cppcheck/clang-tidy and would otherwise shadow
+          # this step for clang-tidy and would otherwise shadow
           # WinLibs gcc/g++.
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINLIBS_BIN=$($gcc.DirectoryName)"
           Add-Content -Path $env:GITHUB_PATH -Value $gcc.DirectoryName
           Write-Host "WinLibs GCC directory: $($gcc.DirectoryName)"
 
-      - name: Set up MSYS2 for Windows Clang, MinGW analysis, or MSVC cppcheck
+      - name: Set up MSYS2 for Windows Clang and MinGW analysis
         id: setup-msys2
         if: >
           matrix.windows_toolchain == 'msys2-clang' ||
-          matrix.windows_toolchain == 'mingw' ||
-          matrix.windows_toolchain == 'msvc' ||
-          matrix.windows_toolchain == 'clangcl'
+          matrix.windows_toolchain == 'mingw'
         uses: msys2/setup-msys2@v2
         with:
           msystem: ${{ matrix.windows_toolchain == 'msys2-clang' && 'CLANG64' || 'UCRT64' }}
@@ -279,10 +280,8 @@ jobs:
           install: >-
             ${{
               matrix.windows_toolchain == 'msys2-clang' &&
-              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-cppcheck' ||
-              matrix.windows_toolchain == 'mingw' &&
-              'mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-cppcheck' ||
-              'mingw-w64-ucrt-x86_64-cppcheck'
+              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld' ||
+              'mingw-w64-ucrt-x86_64-clang-tools-extra'
             }}
 
       - name: Expose MSYS2 tools on PATH
@@ -320,21 +319,6 @@ jobs:
             Add-Content -Path $env:GITHUB_PATH -Value $env:SPRING_WINLIBS_BIN
             Write-Host "Re-prepending WinLibs GCC ahead of MSYS2: $env:SPRING_WINLIBS_BIN"
           }
-
-      - name: Expose MSYS2 UCRT64 cppcheck for MSVC / ClangCL analysis
-        if: matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl'
-        shell: powershell
-        run: |
-          # Prefer the setup-msys2 root so analysis does not depend on a
-          # preinstalled C:\msys64 / D:\msys64 layout.
-          $msys2Root = '${{ steps.setup-msys2.outputs.msys2-location }}'
-          if (-not $msys2Root -or -not (Test-Path $msys2Root)) {
-            $msys2Root = @('C:\msys64', 'D:\msys64') | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          if (-not $msys2Root) { throw 'MSYS2 root not found after setup-msys2' }
-          Add-Content -Path $env:GITHUB_ENV -Value "SPRING_MSYS2_ROOT=$msys2Root"
-          Add-Content -Path $env:GITHUB_PATH -Value "$msys2Root\ucrt64\bin"
-          Write-Host "MSYS2 root for cppcheck: $msys2Root"
 
       - name: Install compatible LLVM for ClangCL
         if: matrix.windows_toolchain == 'clangcl'
@@ -435,7 +419,7 @@ jobs:
             (dnf config-manager --set-enabled powertools || \
               dnf config-manager --set-enabled crb) && \
             dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts gcc-toolset-12-gcc-c++ \
-              cppcheck curl libcurl-devel openssl3-devel tar gzip && \
+              curl libcurl-devel make openssl3-devel tar gzip && \
             source /opt/rh/gcc-toolset-12/enable && \
             OPENSSL_HEADER=\$(rpm -ql openssl3-devel | grep '/openssl/ssl.h\$' | head -n 1) && \
             OPENSSL_SSL=\$(rpm -ql openssl3-devel | grep '/libssl.so\$' | head -n 1) && \
@@ -455,8 +439,14 @@ jobs:
               -DSPRING_ENABLE_IPO=OFF && \
             cmake --build ${{ matrix.build_dir }} --parallel && \
             ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose && \
+            curl -fsSL --retry 3 https://github.com/cppcheck-opensource/cppcheck/archive/refs/tags/${CPPCHECK_VERSION}.tar.gz -o /tmp/cppcheck.tar.gz && \
+            echo '${CPPCHECK_SOURCE_SHA256}  /tmp/cppcheck.tar.gz' | sha256sum -c - && \
+            mkdir -p /tmp/cppcheck && \
+            tar -xzf /tmp/cppcheck.tar.gz -C /tmp/cppcheck --strip-components=1 && \
+            make -C /tmp/cppcheck -j2 cppcheck && \
+            /tmp/cppcheck/cppcheck --version && \
             cmake --build ${{ matrix.build_dir }} --target spring-cppcheck && \
-            ${{ matrix.build_dir }}/spring-cppcheck --deep src vendor tests tools/dev include
+            CPPCHECK=/tmp/cppcheck/cppcheck ${{ matrix.build_dir }}/spring-cppcheck --deep src vendor tests tools/dev include
           "
 
       - name: Configure on Linux (non-Docker)
@@ -738,6 +728,22 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build pinned cppcheck on Linux and macOS
+        if: success() && runner.os != 'Windows' && matrix.use_docker != true
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/cppcheck.tar.gz"
+          source_dir="$RUNNER_TEMP/cppcheck"
+          curl -fsSL --retry 3 \
+            "https://github.com/cppcheck-opensource/cppcheck/archive/refs/tags/${CPPCHECK_VERSION}.tar.gz" \
+            -o "$archive"
+          echo "$CPPCHECK_SOURCE_SHA256  $archive" | shasum -a 256 -c -
+          mkdir -p "$source_dir"
+          tar -xzf "$archive" -C "$source_dir" --strip-components=1
+          make -C "$source_dir" -j2 cppcheck
+          "$source_dir/cppcheck" --version
+          echo "CPPCHECK=$source_dir/cppcheck" >> "$GITHUB_ENV"
+
       - name: Run cppcheck on Linux (non-Docker)
         if: success() && runner.os == 'Linux' && matrix.use_docker != true
         run: |
@@ -748,10 +754,6 @@ jobs:
         if: success() && runner.os == 'macOS'
         shell: bash
         run: |
-          command -v cppcheck >/dev/null 2>&1 || {
-            echo "cppcheck not found after brew install cppcheck" >&2
-            exit 1
-          }
           cmake --build ${{ matrix.build_dir }} --target spring-cppcheck
           ${{ matrix.build_dir }}/spring-cppcheck --deep src vendor tests tools/dev include
 
@@ -759,36 +761,19 @@ jobs:
         if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64'
         shell: powershell
         run: |
-          # Search the MSYS2 root detected during setup (saved to SPRING_MSYS2_ROOT),
-          # then fall back to the common MSYS2 installation roots (C: and D:) and both
-          # ucrt64 and clang64 subsystems for a working cppcheck, skipping
-          # broken pre-installed binaries from WinLibs and Strawberry Perl.
-          $cppcheckExe = $null
-          $msys2Candidates = @()
-          if ($env:SPRING_MSYS2_ROOT) {
-            $msys2Candidates += "$env:SPRING_MSYS2_ROOT\ucrt64\bin\cppcheck.exe"
-            $msys2Candidates += "$env:SPRING_MSYS2_ROOT\clang64\bin\cppcheck.exe"
+          $package = Join-Path $env:RUNNER_TEMP 'cppcheck.msi'
+          $destination = Join-Path $env:RUNNER_TEMP 'cppcheck'
+          $url = "https://github.com/cppcheck-opensource/cppcheck/releases/download/$env:CPPCHECK_VERSION/cppcheck-$env:CPPCHECK_VERSION-x64-Setup.msi"
+          curl.exe -fsSL --retry 3 $url -o $package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -Algorithm SHA256 $package).Hash -ne $env:CPPCHECK_WINDOWS_SHA256) {
+            throw 'Cppcheck installer checksum mismatch'
           }
-          $msys2Candidates += @(
-            'C:\msys64\ucrt64\bin\cppcheck.exe',
-            'C:\msys64\clang64\bin\cppcheck.exe',
-            'D:\msys64\ucrt64\bin\cppcheck.exe',
-            'D:\msys64\clang64\bin\cppcheck.exe'
-          )
-          foreach ($candidate in $msys2Candidates) {
-            if (Test-Path $candidate) { $cppcheckExe = $candidate; break }
-          }
-          if (-not $cppcheckExe) {
-            $cppcheckExe = Get-Command cppcheck.exe -All -ErrorAction SilentlyContinue |
-              Where-Object { $_.Source -notmatch 'WinGet|WinLibs|winlibs|Strawberry' } |
-              Select-Object -ExpandProperty Source -First 1
-          }
-          if (-not $cppcheckExe) {
-            Write-Error 'cppcheck.exe not found in any known MSYS2 location or PATH'
-            exit 1
-          }
-          Write-Host "Using cppcheck: $cppcheckExe"
-          $env:CPPCHECK = $cppcheckExe
+          $extract = Start-Process msiexec.exe -ArgumentList @('/a', ('"' + $package + '"'), '/qn', ('TARGETDIR="' + $destination + '"')) -Wait -PassThru
+          if ($extract.ExitCode -ne 0) { throw "Cppcheck extraction failed: $($extract.ExitCode)" }
+          $env:CPPCHECK = Join-Path $destination 'PFiles\Cppcheck\cppcheck.exe'
+          & $env:CPPCHECK --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ('${{ matrix.windows_toolchain }}' -eq 'msvc' -or '${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             $buildCommand = "call `"$env:SPRING_VSDEVCMD`" -no_logo -arch=amd64 -host_arch=amd64 && cmake --build ${{ matrix.build_dir }} --target spring-cppcheck"
             cmd /c $buildCommand
