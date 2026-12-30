@@ -5,12 +5,16 @@
 #include "benchmark_inputs.h"
 
 #include <array>
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <iterator>
 #include <regex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace spring::bench {
@@ -37,9 +41,19 @@ struct Result {
 
 auto extract_crc(const std::string &output, std::string_view name)
     -> std::string {
-  const std::regex pattern(std::string(name) + R"(=(\d+))");
+  const std::regex pattern("(^|[ \t,])" + std::string(name) +
+                           R"(=(\d+)(?=,|\r|\n|$))");
   std::smatch match;
-  return std::regex_search(output, match, pattern) ? match.str(1) : "N/A";
+  if (!std::regex_search(output, match, pattern)) {
+    return "N/A";
+  }
+  const std::string text = match.str(2);
+  std::uint32_t value = 0;
+  const auto *const end =
+      std::next(text.data(), static_cast<std::ptrdiff_t>(text.size()));
+  const auto parsed = std::from_chars(text.data(), end, value);
+  return parsed.ec == std::errc{} && parsed.ptr == end ? std::to_string(value)
+                                                       : "N/A";
 }
 
 void remove_outputs(const fs::path &directory, const std::string &prefix) {
@@ -54,35 +68,42 @@ void remove_outputs(const fs::path &directory, const std::string &prefix) {
   }
 }
 
-void print_crc_summary(const std::vector<Result> &results) {
+void print_crc_summary(std::vector<Result> &results) {
   print_line("\n=== CRC COMPARISON ===");
-  bool all_same = true;
+  bool all_valid = !results.empty();
   for (std::size_t field = 0; field < kCrcNames.size(); ++field) {
     std::set<std::string> values;
-    for (const Result &result : results) {
-      if (result.crcs.at(field) != "N/A") {
-        values.insert(result.crcs.at(field));
+    std::string details;
+    for (Result &result : results) {
+      const std::string &crc = result.crcs.at(field);
+      details += (details.empty() ? "" : ", ") +
+                 std::to_string(result.threads) + " thread(s)=" + crc;
+      if (crc == "N/A") {
+        result.passed = false;
+        all_valid = false;
+      } else {
+        values.insert(crc);
       }
     }
-    if (values.empty()) {
-      continue;
+    if (values.size() > 1) {
+      all_valid = false;
+      for (Result &result : results) {
+        result.passed = false;
+      }
     }
-    std::string joined;
-    for (const std::string &value : values) {
-      joined += (joined.empty() ? "" : ", ") + value;
+    if (!results.empty()) {
+      print_line(std::string(kCrcNames.at(field)) +
+                 (values.size() > 1 ? " varies: " : ": ") + details);
     }
-    all_same = all_same && values.size() == 1;
-    print_line(std::string(kCrcNames.at(field)) +
-               (values.size() > 1 ? " varies: " : ": ") + joined);
   }
   if (results.empty()) {
     print_line("\nNo compression runs completed; CRCs are unavailable.");
-  } else if (all_same) {
-    print_line("\nCRC values are CONSISTENT across all thread counts.");
-    print_line("The issue is in decompression, not compression.");
+  } else if (all_valid) {
+    print_line("\nCRC values are consistent across completed compression "
+               "runs.");
   } else {
-    print_line("\nCRC values VARY across thread counts!");
-    print_line("This indicates a race condition during compression.");
+    print_line("\nCRC validation FAILED: values are missing, invalid, or "
+               "inconsistent.");
   }
 }
 
@@ -146,6 +167,15 @@ auto run_thread_crc() -> int {
       }
       continue;
     }
+    if (!fs::is_regular_file(archive) || fs::file_size(archive) == 0) {
+      print_line("  Compression FAILED: archive is missing or empty.");
+      ++failed;
+      append(failing, threads);
+      if (clean) {
+        fs::remove(archive);
+      }
+      continue;
+    }
     Result result;
     result.threads = threads;
     result.compress_seconds = compression.elapsed_seconds;
@@ -182,12 +212,9 @@ auto run_thread_crc() -> int {
     if (result.passed) {
       print_line("  Decompression OK (" +
                  format_fixed(result.decompress_seconds, 1) + "s)");
-      ++passed;
-      append(passing, threads);
     } else {
-      print_line("  Decompression FAILED");
-      ++failed;
-      append(failing, threads);
+      print_line("  Decompression FAILED (exit code " +
+                 std::to_string(decompression.return_code) + ")");
       for (const std::string_view marker : kMismatchMarkers) {
         if (decompression.output.find(std::string(marker) +
                                       " digest mismatch") !=
@@ -195,11 +222,12 @@ auto run_thread_crc() -> int {
           print_line("    - " + std::string(marker) + " mismatch");
         }
       }
+      if (!decompression.output.empty()) {
+        print_line(decompression.output);
+      }
     }
     result.archive_megabytes =
-        fs::exists(archive)
-            ? static_cast<double>(fs::file_size(archive)) / kBytesPerMebibyte
-            : 0.0;
+        static_cast<double>(fs::file_size(archive)) / kBytesPerMebibyte;
     results.push_back(result);
     if (clean) {
       fs::remove(archive);
@@ -207,23 +235,30 @@ auto run_thread_crc() -> int {
     }
   }
 
+  print_crc_summary(results);
   print_line("\n\n=== RESULTS SUMMARY ===");
   for (const Result &result : results) {
+    if (result.passed) {
+      ++passed;
+      append(passing, result.threads);
+    } else {
+      ++failed;
+      append(failing, result.threads);
+    }
     print_line("threads=" + std::to_string(result.threads) +
                " status=" + (result.passed ? "PASS" : "FAIL") +
                " compress_s=" + format_fixed(result.compress_seconds, 1) +
                " decompress_s=" + format_fixed(result.decompress_seconds, 1) +
                " archive_mb=" + format_fixed(result.archive_megabytes, 2));
   }
-  print_crc_summary(results);
   const std::string total = std::to_string(passed + failed);
   print_line("\n=== PASS/FAIL PATTERN ===");
   print_line("Passed: " + std::to_string(passed) + " / " + total);
   print_line("Failed: " + std::to_string(failed) + " / " + total);
   if (failed == 0) {
-    print_line("\nAll tests PASSED! Issue may be intermittent.");
+    print_line("\nAll tests PASSED!");
   } else if (passed == 0) {
-    print_line("\nAll tests FAILED! Issue is systematic.");
+    print_line("\nAll tests FAILED!");
   } else {
     print_line("\nMixed results. Check if failures correlate with thread "
                "count.");

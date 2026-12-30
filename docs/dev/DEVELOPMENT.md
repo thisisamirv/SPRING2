@@ -93,6 +93,8 @@ out/build/spring-cppcheck
 
 Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `spring-clang-tidy --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `cmake --build out/build --target spring-valgrind-smoke` and then `out/build/spring-valgrind-smoke` for leak checks. Pass `--deep` to `spring-cppcheck` to run the extended checks on the selected paths.
 
+Where CI runs these analyzers, it uses the same paths and options as the Make targets, with each job's own compiler, tool versions, and compilation database. The Linux ARM64 Docker job runs cppcheck but not clang-tidy; Windows MSVC jobs retain their existing analyzer exclusions.
+
 CI checks formatting with native clang-format 23. CI, release, and benchmark workflows install CMake 4.2.0 from checksum-verified native archives.
 
 Clangd diagnostics are suppressed for historical code under `deprecated/`; this does not change compiler or command-line lint diagnostics.
