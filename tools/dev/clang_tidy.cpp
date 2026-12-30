@@ -329,6 +329,7 @@ auto collect_sources(const std::vector<fs::path> &targets, bool include_headers)
   return {cpp.begin(), cpp.end()};
 }
 
+#ifndef __APPLE__
 auto discover_system_includes(const tidy::CommandRunner &runner)
     -> std::vector<std::string> {
   for (const auto *name : {"clang++", "g++", "c++"}) {
@@ -385,6 +386,7 @@ auto discover_system_includes(const tidy::CommandRunner &runner)
   }
   return includes;
 }
+#endif
 
 auto host_arch() -> std::string_view {
   std::string arch;

@@ -1583,10 +1583,11 @@ void run_reorder_worker(int64_t thread_id_i64,
   }
   while (!done) {
     if (thread_read_count % kSearchProgressWindow == 0) {
-      if (progress.report({
-              .numreads = reorder_state.numreads,
-              .unmatched_in_window = unmatched_reads_in_window,
-          })) {
+      const reorder_progress_report snapshot{
+          .numreads = reorder_state.numreads,
+          .unmatched_in_window = unmatched_reads_in_window,
+      };
+      if (progress.report(snapshot)) {
         stop_searching = true;
       }
       unmatched_reads_in_window = 0;

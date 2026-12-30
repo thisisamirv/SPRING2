@@ -724,7 +724,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
-            $command = "call `"$env:SPRING_VSDEVCMD`" -no_logo -arch=amd64 -host_arch=amd64 && cmake -S . -B ${{ matrix.build_dir }} -DSPRING_BUILD_BENCHMARKS=ON -DSPRING_BUILD_LIBRARY=ON && cmake --build ${{ matrix.build_dir }} --target spring-clang-tidy && ${{ matrix.build_dir }}\spring-clang-tidy.exe --build-dir ${{ matrix.build_dir }} src vendor tests tools/dev && ${{ matrix.build_dir }}\spring-clang-tidy.exe --build-dir ${{ matrix.build_dir }} --include-headers include"
+            $tidyExe = (Join-Path $env:GITHUB_WORKSPACE '${{ matrix.build_dir }}\spring-clang-tidy.exe') -replace '/', '\'
+            $command = "call `"$env:SPRING_VSDEVCMD`" -no_logo -arch=amd64 -host_arch=amd64 && cmake -S . -B ${{ matrix.build_dir }} -DSPRING_BUILD_BENCHMARKS=ON -DSPRING_BUILD_LIBRARY=ON && cmake --build ${{ matrix.build_dir }} --target spring-clang-tidy && `"$tidyExe`" --build-dir ${{ matrix.build_dir }} src vendor tests tools/dev && `"$tidyExe`" --build-dir ${{ matrix.build_dir }} --include-headers include"
             cmd /c $command
           } else {
             cmake -S . -B ${{ matrix.build_dir }} -DSPRING_BUILD_BENCHMARKS=ON -DSPRING_BUILD_LIBRARY=ON
