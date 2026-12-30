@@ -133,7 +133,7 @@ target_sources(integration-tests
 		tests/support/fastq_fixtures.cpp
 		tests/support/filesystem_helpers.cpp
 )
-add_dependencies(integration-tests spring2)
+add_dependencies(integration-tests spring2 spring-check-archive-spec)
 spring_enable_precompiled_headers_if_requested(integration-tests)
 target_include_directories(integration-tests
 	PRIVATE ${spring_test_include_dirs}

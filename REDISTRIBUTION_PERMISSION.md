@@ -13,7 +13,7 @@ The co-inventors of the original SPRING algorithm — **Shubham Chandak**, **Mik
 
 ## Scope
 
-This authorization covers the **non-commercial research use** distribution of SPRING2 on public platforms (including GitHub and conda-forge) under the original SPRING Research Use license, with all copyright notices, patent notices (US12300358B2), and attribution requirements preserved.
+This authorization covers the **non-commercial research use** distribution of SPRING2 on public platforms (including GitHub and bioconda) under the original SPRING Research Use license, with all copyright notices, patent notices (US12300358B2), and attribution requirements preserved.
 
 Commercial use remains subject to a separate license from the intellectual property holders (University of Illinois and Stanford University).
 

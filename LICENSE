@@ -2,16 +2,7 @@
 
 **SPRING2** is a substantial modernization and renamed derivative of the original SPRING codebase. Under the terms of the "Non-Exclusive Research Use Software and Patent License Agreement" from the University of Illinois, this software and associated patent rights are licensed strictly for **non-profit research, educational, personal, and individual use**.
 
-**Commercial use, sublicensing, assignment, or unauthorized distribution to third parties is strictly prohibited without a separate license from the University of Illinois.**
-
-## Repository Structure and Vendored Code
-
-The primary source code resides in `src/`. This project also incorporates several vendored third-party components which have been integrated as follows:
-
-* **Optimized Distribution:** Certain components have been reduced to include only the files required for operation and build, ensuring repository efficiency while maintaining all original license notices and attribution requirements.
-* **Built-in Compatibility:** Build scripts and configuration files contain modifications to ensure seamless integration with the SPRING2 toolchain and packaging model.
-
-Except where modified for integration purposes, all vendored components remain subject to their respective upstream license terms.
+**Commercial use, sublicensing, assignment, or unauthorized distribution to third parties is strictly prohibited without a separate license from the University of Illinois.** All vendored components remain subject to their respective upstream license terms.
 
 ---
 
