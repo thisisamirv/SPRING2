@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 using spring::format_uint_with_commas;
 using spring::has_suffix;
@@ -165,7 +166,9 @@ TEST_CASE("JSON object setters preserve value conversions") {
   object.set("enabled", true);
   object.set("present", std::optional<int>{kPresentValue});
   object.set("missing", std::optional<int>{});
-  object.set("items", test_support::Json::Array{test_support::Json(3)});
+  test_support::Json::Array items;
+  items.emplace_back(3);
+  object.set("items", std::move(items));
 
   const auto parsed = test_support::Json::parse(object.dump());
   CHECK(parsed.at("count").integer() == kCount);

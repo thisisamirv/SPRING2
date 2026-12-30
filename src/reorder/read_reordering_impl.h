@@ -2321,7 +2321,7 @@ struct reorder_chunk_merge {
   bool use_spill{false};
   BufferedDiskWriter *singleton_writer{nullptr};
   std::reference_wrapper<const reorder_spill_files> spill_files;
-  std::span<const uint32_t> read_ids;
+  std::span<const uint32_t> read_ids{};
   BufferedDiskWriter *singleton_order_writer{nullptr};
 
   [[nodiscard]] auto global_read_id(uint32_t local_id) const -> uint32_t {

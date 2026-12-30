@@ -217,14 +217,15 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 #include <string>
 #include <utility>
 
-@interface SpringMetadataDelegate : NSObject <NSURLSessionDataDelegate>
+@interface SpringMetadataDelegate : NSObject <NSURLSessionDataDelegate> {
 @public
-std::string body;
-std::string error;
-std::exception_ptr exception;
-NSInteger status;
-BOOL oversized;
-dispatch_semaphore_t done;
+  std::string body;
+  std::string error;
+  std::exception_ptr exception;
+  NSInteger status;
+  BOOL oversized;
+  dispatch_semaphore_t done;
+}
 @end
 
 @implementation SpringMetadataDelegate
