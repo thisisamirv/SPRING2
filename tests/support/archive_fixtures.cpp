@@ -7,6 +7,9 @@
 #include <fstream>
 #include <ios>
 #include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace test_support {
 

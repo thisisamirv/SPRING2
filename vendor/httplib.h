@@ -122,6 +122,7 @@ using socket_t = int;
 #include <memory>
 #include <mutex>
 #include <new>
+#include <numeric>
 #include <random>
 #include <regex>
 #include <set>
@@ -425,13 +426,13 @@ struct hash {
   auto operator()(const std::string &key) const -> size_t {
     constexpr size_t hash_shift_bits = 6;
     constexpr size_t hash_multiplier = 33;
-    size_t hash_value = 0;
-    for (const auto character : key) {
-      hash_value = (((std::numeric_limits<size_t>::max)() >> hash_shift_bits) &
-                    hash_value * hash_multiplier) ^
-                   static_cast<size_t>(to_lower(character));
-    }
-    return hash_value;
+    return std::accumulate(
+        key.begin(), key.end(), size_t{0},
+        [](size_t hash_value, char character) {
+          return (((std::numeric_limits<size_t>::max)() >> hash_shift_bits) &
+                  hash_value * hash_multiplier) ^
+                 static_cast<size_t>(to_lower(character));
+        });
   }
 };
 
@@ -469,8 +470,8 @@ private:
 };
 
 template <typename T> struct from_chars_result {
-  size_t parsed_chars;
-  std::errc ec;
+  size_t parsed_chars = 0;
+  std::errc ec = std::errc::invalid_argument;
 };
 
 template <typename T>
@@ -610,10 +611,10 @@ inline auto parse_url_scheme(const std::string &url, UrlComponents &components,
     if (components.scheme.empty()) {
       return false;
     }
-    for (const auto character : components.scheme) {
-      if (character < 'a' || character > 'z') {
-        return false;
-      }
+    if (!std::ranges::all_of(components.scheme, [](char character) {
+          return character >= 'a' && character <= 'z';
+        })) {
+      return false;
     }
     pos = sep + url_scheme_separator_length;
   } else if (url.starts_with("//")) {
@@ -645,11 +646,12 @@ inline auto parse_url_authority(const std::string &url,
     if (components.host.empty()) {
       return false;
     }
-    for (const auto character : components.host) {
-      if (!is_ascii_digit(character) && (character < 'a' || character > 'f') &&
-          (character < 'A' || character > 'F') && character != ':') {
-        return false;
-      }
+    if (!std::ranges::all_of(components.host, [](char character) {
+          return is_ascii_digit(character) ||
+                 (character >= 'a' && character <= 'f') ||
+                 (character >= 'A' && character <= 'F') || character == ':';
+        })) {
+      return false;
     }
 
     pos = close + 1;
@@ -973,13 +975,10 @@ public:
   }
 
   [[nodiscard]] auto count(const std::string &key) const -> size_type {
-    size_type match_count = 0;
-    for (const auto &entry : entries_) {
-      if (keys_equal(entry.first, key)) {
-        match_count++;
-      }
-    }
-    return match_count;
+    return static_cast<size_type>(
+        std::ranges::count_if(entries_, [&](const auto &entry) {
+          return keys_equal(entry.first, key);
+        }));
   }
 
   auto equal_range(const std::string &key) -> std::pair<iterator, iterator> {
@@ -1671,7 +1670,7 @@ public:
 
   void set_interface(const std::string &intf);
 
-  void set_proxy(const std::string &host, int port);
+  void set_proxy(const std::string &target_host, int target_port);
   void set_proxy_basic_auth(const std::string &username,
                             const std::string &password);
   void set_proxy_bearer_token_auth(const std::string &token);
@@ -1693,18 +1692,20 @@ protected:
 #endif
   };
 
-  virtual auto create_and_connect_socket(Socket &socket, Error &error) -> bool;
-  virtual auto ensure_socket_connection(Socket &socket, Error &error) -> bool;
+  virtual auto create_and_connect_socket(Socket &connection, Error &error)
+      -> bool;
+  virtual auto ensure_socket_connection(Socket &connection, Error &error)
+      -> bool;
   virtual auto setup_proxy_connection(
       Socket &socket,
       std::chrono::time_point<std::chrono::steady_clock> start_time,
       Response &res, bool &success, Error &error) -> bool;
 
-  auto is_proxy_enabled_for_host(const std::string &host) const -> bool;
+  auto is_proxy_enabled_for_host(const std::string &target_host) const -> bool;
 
   virtual void shutdown_ssl(Socket &socket, bool shutdown_gracefully);
-  static void shutdown_socket(Socket &socket);
-  void close_socket(Socket &socket);
+  static void shutdown_socket(const Socket &connection);
+  void close_socket(Socket &connection);
   void disconnect(bool gracefully);
 
   auto socket_reusable() -> bool;
@@ -1874,8 +1875,9 @@ private:
   void prepare_default_headers(Request &request, bool for_stream,
                                const std::string &ct);
   auto redirect(Request &req, Response &res, Error &error) -> bool;
-  auto create_redirect_client(std::string_view scheme, const std::string &host,
-                              int port, Request &req, Response &res,
+  auto create_redirect_client(std::string_view scheme,
+                              const std::string &target_host, int target_port,
+                              Request &req, Response &res,
                               const std::string &path,
                               const std::string &location, Error &error)
       -> bool;
@@ -1898,7 +1900,7 @@ private:
                               std::map<std::string, std::string> &auth) const
       -> bool;
   virtual auto
-  process_socket(const Socket &socket,
+  process_socket(const Socket &connection,
                  std::chrono::time_point<std::chrono::steady_clock> start_time,
                  const std::function<bool(Stream &strm)> &callback) -> bool;
   virtual auto is_ssl() const -> bool;
@@ -2030,7 +2032,7 @@ public:
 
   void set_interface(const std::string &intf);
 
-  void set_proxy(const std::string &host, int port);
+  void set_proxy(const std::string &target_host, int target_port);
   void set_proxy_basic_auth(const std::string &username,
                             const std::string &password);
   void set_proxy_bearer_token_auth(const std::string &token);
@@ -2366,7 +2368,7 @@ public:
 
 private:
   void append(char character);
-  void append(const char *data, size_t size);
+  void append(const char *data, size_t length);
 
   std::reference_wrapper<Stream> strm_;
   char *fixed_buffer_;
@@ -2446,7 +2448,7 @@ void set_verify_client(ctx_t ctx, bool require);
 
 auto create_session(ctx_t ctx, socket_t sock) -> session_t;
 void free_session(session_t session);
-auto set_sni(session_t session, const char *hostname, bool verify_hostname)
+auto set_sni(session_t session, const char *hostname, bool verify_peer_hostname)
     -> bool;
 
 auto connect(session_t session) -> TlsError;
@@ -3055,21 +3057,21 @@ inline void stream_line_reader::append(char character) {
   append(&character, 1);
 }
 
-inline void stream_line_reader::append(const char *data, size_t size) {
+inline void stream_line_reader::append(const char *data, size_t length) {
 
   if (growable_buffer_.empty() &&
-      fixed_buffer_used_size_ + size < fixed_buffer_size_) {
+      fixed_buffer_used_size_ + length < fixed_buffer_size_) {
     auto fixed_buffer = std::span<char>(fixed_buffer_, fixed_buffer_size_);
-    memcpy(fixed_buffer.subspan(fixed_buffer_used_size_, size).data(), data,
-           size);
-    fixed_buffer_used_size_ += size;
+    memcpy(fixed_buffer.subspan(fixed_buffer_used_size_, length).data(), data,
+           length);
+    fixed_buffer_used_size_ += length;
     fixed_buffer[fixed_buffer_used_size_] = '\0';
   } else {
 
     if (growable_buffer_.empty()) {
       growable_buffer_.assign(fixed_buffer_, fixed_buffer_used_size_);
     }
-    growable_buffer_.append(data, size);
+    growable_buffer_.append(data, length);
   }
 }
 
@@ -3666,7 +3668,7 @@ inline auto bind_ip_address(socket_t sock, const std::string &host) -> bool {
   auto se = detail::scope_exit([&] { freeaddrinfo_with_timeout(result); });
 
   auto ret = false;
-  for (auto *rp = result; rp != nullptr; rp = rp->ai_next) {
+  for (const auto *rp = result; rp != nullptr; rp = rp->ai_next) {
     const auto &ai = *rp;
     if (::bind(sock, ai.ai_addr, static_cast<socklen_t>(ai.ai_addrlen)) == 0) {
       ret = true;
@@ -3952,10 +3954,10 @@ inline auto can_compress_content_type(const std::string &content_type) -> bool {
       "application/protobuf",
   };
 
-  for (const auto type : compressible) {
-    if (mime_type == type) {
-      return true;
-    }
+  if (std::ranges::any_of(compressible, [&](std::string_view type) {
+        return mime_type == type;
+      })) {
+    return true;
   }
   return mime_type != "text/event-stream" && mime_type.starts_with("text/");
 }
@@ -4024,58 +4026,11 @@ inline auto is_zstd_encoding(const std::string &encoding) -> bool {
   return case_ignore::equal(encoding, "zstd");
 }
 
-inline auto encoding_type(const Request &req, const std::string &content_type)
+inline auto encoding_type(const Request & /*req*/,
+                          const std::string & /*content_type*/)
     -> EncodingType {
-  if (!can_compress_content_type(content_type)) {
-    return EncodingType::None;
-  }
-
-  auto accept_encoding =
-      get_combined_header_value(req.headers, "Accept-Encoding");
-  if (accept_encoding.empty()) {
-    return EncodingType::None;
-  }
-
-  EncodingType best = EncodingType::None;
-  double best_q = 0.0;
-
-  auto priority = [](EncodingType encoding) -> int {
-    switch (encoding) {
-    case EncodingType::Brotli:
-      return 0;
-    case EncodingType::Gzip:
-      return 1;
-    case EncodingType::Zstd:
-      return 2;
-    default:
-      return 3;
-    }
-  };
-
-  std::string name;
-  split(accept_encoding, ',', [&](std::string_view encoding) {
-    double quality = 1.0;
-    if (!parse_quality(encoding, name, quality)) {
-      return;
-    }
-    if (quality <= 0.0) {
-      return;
-    }
-
-    EncodingType const type = EncodingType::None;
-
-    if (type == EncodingType::None) {
-      return;
-    }
-
-    if (quality > best_q ||
-        (quality == best_q && priority(type) < priority(best))) {
-      best_q = quality;
-      best = type;
-    }
-  });
-
-  return best;
+  // This client does not include response-compression implementations.
+  return EncodingType::None;
 }
 
 inline auto encoding_type(const Request &req, const Response &res,
@@ -4240,7 +4195,7 @@ inline auto read_headers(Stream &strm, Headers &headers,
   return true;
 }
 
-inline auto parse_status_line(std::string_view line, std::string &version,
+inline auto parse_status_line(std::string_view line, std::string &http_version,
                               int &status, std::string &reason) -> bool {
   if (line.size() < http_status_line_prefix_length ||
       !line.starts_with("HTTP/1.") || (line[7] != '0' && line[7] != '1') ||
@@ -4278,7 +4233,7 @@ inline auto parse_status_line(std::string_view line, std::string &version,
     return false;
   }
 
-  version.assign(line.substr(0, http_version_field_length));
+  http_version.assign(line.substr(0, http_version_field_length));
   status = ((line[9] - '0') * status_code_hundreds_multiplier) +
            ((line[10] - '0') * decimal_radix) + (line[11] - '0');
   reason.assign(line.substr(reason_begin, reason_end - reason_begin));
@@ -4828,9 +4783,9 @@ inline auto random_string(size_t length) -> std::string {
 
   std::string result(length, '\0');
   fill_random_bytes(std::span<char>(result.data(), result.size()));
-  for (auto &character : result) {
-    character = data[static_cast<unsigned char>(character) % data.size()];
-  }
+  std::ranges::transform(result, result.begin(), [data](char character) {
+    return data[static_cast<unsigned char>(character) % data.size()];
+  });
   return result;
 }
 
@@ -6186,11 +6141,11 @@ template <typename T>
 inline auto check_and_write_headers(Stream &strm, Request &req,
                                     const T &header_writer, Error &error)
     -> bool {
-  for (const auto &header : req.headers) {
-    if (!detail::fields::is_field_valid(header.first, header.second)) {
-      error = Error::InvalidHeaders;
-      return false;
-    }
+  if (std::ranges::any_of(req.headers, [](const auto &header) {
+        return !detail::fields::is_field_valid(header.first, header.second);
+      })) {
+    error = Error::InvalidHeaders;
+    return false;
   }
 
   set_request_framing_headers(req);
@@ -6397,6 +6352,7 @@ inline ClientImpl::~ClientImpl() {
   size_t retry_count = detail::client_shutdown_wait_attempts;
   while (retry_count-- > 0) {
     {
+      // cppcheck-suppress unreadVariable
       std::scoped_lock const guard(socket_mutex_);
       if (socket_requests_in_flight_ == 0) {
         break;
@@ -6405,6 +6361,7 @@ inline ClientImpl::~ClientImpl() {
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
 
+  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   shutdown_socket(socket_);
   close_socket(socket_);
@@ -6412,7 +6369,8 @@ inline ClientImpl::~ClientImpl() {
 
 inline auto ClientImpl::is_valid() const -> bool { return true; }
 
-inline auto ClientImpl::is_proxy_enabled_for_host(const std::string &host) const
+inline auto
+ClientImpl::is_proxy_enabled_for_host(const std::string &target_host) const
     -> bool {
   if (proxy_host_.empty() || proxy_port_ == -1) {
     return false;
@@ -6421,14 +6379,14 @@ inline auto ClientImpl::is_proxy_enabled_for_host(const std::string &host) const
     return true;
   }
 
-  if (host == host_) {
+  if (target_host == host_) {
     if (!host_normalized_valid_) {
       host_normalized_ = detail::normalize_target(host_);
       host_normalized_valid_ = true;
     }
     return !detail::host_matches_no_proxy(host_normalized_, no_proxy_entries_);
   }
-  auto target = detail::normalize_target(host);
+  auto target = detail::normalize_target(target_host);
   return !detail::host_matches_no_proxy(target, no_proxy_entries_);
 }
 
@@ -6452,20 +6410,20 @@ inline auto ClientImpl::create_client_socket(Error &error) const -> socket_t {
       interface_, error, stop_interrupt());
 }
 
-inline auto ClientImpl::create_and_connect_socket(Socket &socket, Error &error)
-    -> bool {
+inline auto ClientImpl::create_and_connect_socket(Socket &connection,
+                                                  Error &error) -> bool {
   auto sock = create_client_socket(error);
   if (sock == INVALID_SOCKET) {
     return false;
   }
-  socket.sock = sock;
+  connection.sock = sock;
   return true;
 }
 
-inline auto ClientImpl::ensure_socket_connection(Socket &socket, Error &error)
-    -> bool {
+inline auto ClientImpl::ensure_socket_connection(Socket &connection,
+                                                 Error &error) -> bool {
   socket_tls_settings_version_ = tls_settings_version_;
-  return create_and_connect_socket(socket, error);
+  return create_and_connect_socket(connection, error);
 }
 
 inline auto ClientImpl::setup_proxy_connection(
@@ -6481,27 +6439,27 @@ inline void ClientImpl::shutdown_ssl(Socket & /*unused*/, bool /*unused*/) {
          socket_requests_are_from_thread_ == std::this_thread::get_id());
 }
 
-inline void ClientImpl::shutdown_socket(Socket &socket) {
-  if (socket.sock == INVALID_SOCKET) {
+inline void ClientImpl::shutdown_socket(const Socket &connection) {
+  if (connection.sock == INVALID_SOCKET) {
     return;
   }
-  detail::shutdown_socket(socket.sock);
+  detail::shutdown_socket(connection.sock);
 }
 
-inline void ClientImpl::close_socket(Socket &socket) {
+inline void ClientImpl::close_socket(Socket &connection) {
 
   assert(socket_requests_in_flight_ == 0 ||
          socket_requests_are_from_thread_ == std::this_thread::get_id());
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
-  assert(socket.ssl == nullptr);
+  assert(connection.ssl == nullptr);
 #endif
 
-  if (socket.sock == INVALID_SOCKET) {
+  if (connection.sock == INVALID_SOCKET) {
     return;
   }
-  detail::close_socket(socket.sock);
-  socket.sock = INVALID_SOCKET;
+  detail::close_socket(connection.sock);
+  connection.sock = INVALID_SOCKET;
 }
 
 inline void ClientImpl::disconnect(bool gracefully) {
@@ -6534,16 +6492,17 @@ inline auto ClientImpl::prepare_socket(
   auto stopped = stop_interrupt();
   auto opened = true;
   if (!stopped() && !socket_reusable()) {
-    Socket socket;
+    Socket connection;
     guard.unlock();
-    opened = ensure_socket_connection(socket, error);
+    opened = ensure_socket_connection(connection, error);
     if (opened) {
-      opened = setup_proxy_connection(socket, start_time, res, success, error);
+      opened =
+          setup_proxy_connection(connection, start_time, res, success, error);
     } else {
       success = false;
     }
     guard.lock();
-    socket_ = socket;
+    socket_ = connection;
   }
 
   if (stopped()) {
@@ -6668,9 +6627,9 @@ inline auto ClientImpl::send_(Request &req, Response &res, Error &error)
 
   auto se = detail::scope_exit([&]() {
     std::scoped_lock const guard(socket_mutex_);
+    assert(socket_requests_in_flight_ > 0);
     socket_requests_in_flight_ -= 1;
-    if (socket_requests_in_flight_ <= 0) {
-      assert(socket_requests_in_flight_ == 0);
+    if (socket_requests_in_flight_ == 0) {
       socket_requests_are_from_thread_ = std::thread::id();
     }
 
@@ -6946,6 +6905,7 @@ inline auto ClientImpl::handle_request(Stream &strm, Request &req,
 
   {
 
+    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(socket_mutex_);
 
     if (socket_should_be_closed_when_request_is_done_ || close_connection ||
@@ -7061,9 +7021,9 @@ inline auto ClientImpl::redirect(Request &req, Response &res, Error &error)
 }
 
 inline auto ClientImpl::create_redirect_client(
-    std::string_view scheme, const std::string &host, int port, Request &req,
-    Response &res, const std::string &path, const std::string &location,
-    Error &error) -> bool {
+    std::string_view scheme, const std::string &target_host, int target_port,
+    Request &req, Response &res, const std::string &path,
+    const std::string &location, Error &error) -> bool {
 
   auto need_ssl = (scheme == "https");
 
@@ -7081,7 +7041,7 @@ inline auto ClientImpl::create_redirect_client(
   if (need_ssl) {
 #ifdef CPPHTTPLIB_SSL_ENABLED
 
-    SSLClient redirect_client(host, port);
+    SSLClient redirect_client(target_host, target_port);
 
     setup_redirect_client(redirect_client);
 
@@ -7101,7 +7061,7 @@ inline auto ClientImpl::create_redirect_client(
 #endif
   } else {
 
-    ClientImpl redirect_client(host, port);
+    ClientImpl redirect_client(target_host, target_port);
 
     setup_redirect_client(redirect_client);
 
@@ -7310,6 +7270,7 @@ inline auto ClientImpl::write_request_body(Stream &strm, Request &req,
 inline void ClientImpl::output_log(const Request &req,
                                    const Response &res) const {
   if (logger_) {
+    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(logger_mutex_);
     logger_(req, res);
   }
@@ -7318,6 +7279,7 @@ inline void ClientImpl::output_log(const Request &req,
 inline void ClientImpl::output_error_log(const Error &err,
                                          const Request *req) const {
   if (error_logger_) {
+    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(logger_mutex_);
     error_logger_(err, req);
   }
@@ -7484,6 +7446,7 @@ inline auto ClientImpl::complete_expect_continue(
       return false;
     }
   } else {
+    // cppcheck-suppress unreadVariable
     std::scoped_lock const guard(socket_mutex_);
     socket_should_be_closed_when_request_is_done_ = true;
   }
@@ -7564,11 +7527,11 @@ inline auto ClientImpl::read_response_body(
 }
 
 inline auto ClientImpl::process_socket(
-    const Socket &socket,
+    const Socket &connection,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
     const std::function<bool(Stream &strm)> &callback) -> bool {
   return detail::process_client_socket(
-      socket.sock,
+      connection.sock,
       {.seconds = read_timeout_sec_, .microseconds = read_timeout_usec_},
       {.seconds = write_timeout_sec_, .microseconds = write_timeout_usec_},
       max_timeout_msec_, start_time, callback);
@@ -7630,6 +7593,7 @@ inline auto ClientImpl::host() const -> std::string { return host_; }
 inline auto ClientImpl::port() const -> int { return port_; }
 
 inline auto ClientImpl::is_socket_open() const -> size_t {
+  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   return static_cast<size_t>(socket_.is_open());
 }
@@ -7713,9 +7677,11 @@ inline void ClientImpl::set_interface(const std::string &intf) {
   interface_ = intf;
 }
 
-inline void ClientImpl::set_proxy(const std::string &host, int port) {
-  proxy_host_ = host;
-  proxy_port_ = port;
+inline void ClientImpl::set_proxy(const std::string &target_host,
+                                  int target_port) {
+  proxy_host_ = target_host;
+  proxy_port_ = target_port;
+  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   disconnect(true);
 }
@@ -7732,6 +7698,7 @@ inline void ClientImpl::set_proxy_bearer_token_auth(const std::string &token) {
 
 inline void ClientImpl::set_no_proxy(const std::vector<std::string> &patterns) {
   no_proxy_entries_ = detail::parse_no_proxy_entries(patterns);
+  // cppcheck-suppress unreadVariable
   std::scoped_lock const guard(socket_mutex_);
   disconnect(true);
 }
@@ -7792,7 +7759,7 @@ inline Client::Client(const std::string &scheme_host_port,
                       const std::string &client_key_path) {
   detail::UrlComponents uc;
   if (detail::parse_url(scheme_host_port, uc) && !uc.host.empty()) {
-    auto &scheme = uc.scheme;
+    const auto &scheme = uc.scheme;
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
     if (!scheme.empty() && (scheme != "http" && scheme != "https")) {
@@ -7809,23 +7776,24 @@ inline Client::Client(const std::string &scheme_host_port,
 
     auto is_ssl = scheme == "https";
 
-    auto host = std::move(uc.host);
+    auto target_host = std::move(uc.host);
 
-    auto port = is_ssl ? detail::https_default_port : detail::http_default_port;
-    if (!uc.port.empty() && !detail::parse_port(uc.port, port)) {
+    auto target_port =
+        is_ssl ? detail::https_default_port : detail::http_default_port;
+    if (!uc.port.empty() && !detail::parse_port(uc.port, target_port)) {
       cli_ = detail::make_unique<detail::InvalidClientImpl>();
       return;
     }
 
     if (is_ssl) {
 #ifdef CPPHTTPLIB_SSL_ENABLED
-      cli_ = detail::make_unique<SSLClient>(host, port, client_cert_path,
-                                            client_key_path);
+      cli_ = detail::make_unique<SSLClient>(target_host, target_port,
+                                            client_cert_path, client_key_path);
       is_ssl_ = is_ssl;
 #endif
     } else {
-      cli_ = detail::make_unique<ClientImpl>(host, port, client_cert_path,
-                                             client_key_path);
+      cli_ = detail::make_unique<ClientImpl>(target_host, target_port,
+                                             client_cert_path, client_key_path);
     }
   } else if (scheme_host_port.starts_with("//") ||
              scheme_host_port.find("://") < scheme_host_port.find('/')) {
@@ -7946,8 +7914,8 @@ inline void Client::set_interface(const std::string &intf) {
   cli_->set_interface(intf);
 }
 
-inline void Client::set_proxy(const std::string &host, int port) {
-  cli_->set_proxy(host, port);
+inline void Client::set_proxy(const std::string &target_host, int target_port) {
+  cli_->set_proxy(target_host, target_port);
 }
 inline void Client::set_proxy_basic_auth(const std::string &username,
                                          const std::string &password) {
@@ -7994,8 +7962,9 @@ inline void SSLClient::shutdown_ssl_impl(Socket &socket,
   if (socket.ssl != nullptr) {
     tls::shutdown(socket.ssl, shutdown_gracefully);
     {
-      std::scoped_lock const guard(ctx_mutex_);
+      std::unique_lock guard(ctx_mutex_);
       tls::free_session(socket.ssl);
+      guard.unlock();
     }
     socket.ssl = nullptr;
   }
@@ -8551,14 +8520,14 @@ inline void free_session(session_t session) {
 }
 
 inline auto set_sni(session_t session, const char *hostname,
-                    bool verify_hostname) -> bool {
+                    bool verify_peer_hostname) -> bool {
   if ((session == nullptr) || (hostname == nullptr)) {
     return false;
   }
 
   auto *ssl = static_cast<SSL *>(session);
 
-  if (verify_hostname) {
+  if (verify_peer_hostname) {
     auto *param = SSL_get0_param(ssl);
     X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
     if (X509_VERIFY_PARAM_set1_host(param, hostname, strlen(hostname)) != 1) {

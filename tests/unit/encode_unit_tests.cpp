@@ -629,6 +629,7 @@ TEST_CASE("correct_order replaces a disk shard order after a complete write") {
 }
 
 TEST_CASE("writecontig bounds-checks before indexing ref") {
+  constexpr std::size_t kOvershootReadLength = 5;
   const encoder_global eg{};
   encoded_metadata_buffer metadata;
   uint64_t abs_pos = 0;
@@ -640,7 +641,7 @@ TEST_CASE("writecontig bounds-checks before indexing ref") {
           .pos = 1,
           .RC = 'd',
           .order = 0,
-          .read_length = 5,
+          .read_length = kOvershootReadLength,
       },
   };
   CHECK_THROWS_AS(writecontig(ref, overshoot, metadata, eg, abs_pos),

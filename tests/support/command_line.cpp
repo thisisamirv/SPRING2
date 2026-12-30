@@ -11,7 +11,9 @@
 #include <iostream>
 #include <iterator>
 #include <sstream>
+#include <string>
 #include <system_error>
+#include <vector>
 
 namespace test_support {
 namespace fs = std::filesystem;

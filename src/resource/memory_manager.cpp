@@ -45,7 +45,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
-#include <iterator>
 #include <limits>
 
 #include <fcntl.h>
@@ -530,9 +529,13 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
 
   std::vector<char *> argv;
   argv.reserve(arguments.size() + 1);
-  std::vector<std::string> mutable_arguments = arguments;
-  std::ranges::transform(mutable_arguments, std::back_inserter(argv),
-                         [](std::string &argument) { return argument.data(); });
+  std::vector<std::vector<char>> argument_storage;
+  argument_storage.reserve(arguments.size());
+  for (const auto &argument : arguments) {
+    argument_storage.emplace_back(argument.size() + 1, '\0');
+    std::ranges::copy(argument, argument_storage.back().begin());
+    argv.push_back(argument_storage.back().data());
+  }
   argv.push_back(nullptr);
 
   pid_t child = 0;

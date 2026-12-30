@@ -975,31 +975,29 @@ auto search_match(
         continue;
       }
     }
+    const auto scan_snapshot = [&](std::span<uint32_t> candidates) {
+      for (int64_t i = 0; i < to_copy; ++i) {
+        spring::at(candidates, static_cast<size_t>(i)) =
+            spring::at(spring::at(dict_view, dictionary_index).read_ids(),
+                       static_cast<size_t>(bucket_end - 1 - i));
+      }
+      if (lock_dict) {
+        spring::at(dict_locks_view, detail::lock_shard(bucket_start_index))
+            .unlock();
+      }
+      // Dead slots do not exhaust the search budget.
+      return scan_reorder_candidates<bitset_size>(candidates, candidate_search);
+    };
     // Most buckets are tiny, so keep the snapshot on the stack.
     constexpr size_t kInlineCandidates = 32;
-    std::array<uint32_t, kInlineCandidates> inline_candidates{};
-    std::vector<uint32_t> heap_candidates;
-    std::span<uint32_t> candidates;
     if (std::cmp_less_equal(to_copy, kInlineCandidates)) {
-      candidates = std::span<uint32_t>(inline_candidates)
-                       .first(static_cast<size_t>(to_copy));
+      std::array<uint32_t, kInlineCandidates> inline_candidates{};
+      found_match = scan_snapshot(std::span<uint32_t>(inline_candidates)
+                                      .first(static_cast<size_t>(to_copy)));
     } else {
-      heap_candidates.resize(static_cast<size_t>(to_copy));
-      candidates = heap_candidates;
+      std::vector<uint32_t> heap_candidates(static_cast<size_t>(to_copy));
+      found_match = scan_snapshot(heap_candidates);
     }
-    for (int64_t i = 0; i < to_copy; ++i) {
-      spring::at(candidates, static_cast<size_t>(i)) =
-          spring::at(spring::at(dict_view, dictionary_index).read_ids(),
-                     static_cast<size_t>(bucket_end - 1 - i));
-    }
-    if (lock_dict) {
-      spring::at(dict_locks_view, detail::lock_shard(bucket_start_index))
-          .unlock();
-    }
-
-    // Dead slots do not exhaust the search budget.
-    found_match =
-        scan_reorder_candidates<bitset_size>(candidates, candidate_search);
 
     if (found_match == 1) {
       break;

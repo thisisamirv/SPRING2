@@ -9,10 +9,19 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <map>
 #include <numeric>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace spring::bench {
 using test_support::decompressed_size;
@@ -26,14 +35,17 @@ namespace {
 
 constexpr std::string_view kLegacyEnvironment = "spring_legacy";
 constexpr std::size_t kMaxShortReadLength = 511;
-constexpr std::array<std::string_view, 3> kLabels{"current_memory",
-                                                  "current_disk", "legacy"};
+constexpr std::array<std::string_view, 3> kLabels{
+    "current_memory",
+    "current_disk",
+    "legacy",
+};
 
 auto comparison_dir() -> fs::path {
   return root_dir() / "out" / "tests" / "bench" / "comparison";
 }
 
-auto display_name(const std::string &label) -> std::string {
+auto display_name(const std::string &label) -> const char * {
   if (label == "current_memory") {
     return "SPRING2 (memory)";
   }
@@ -93,8 +105,9 @@ auto legacy_runner() -> std::vector<std::string> {
         "Required Legacy SPRING mamba environment not found: " +
         std::string(kLegacyEnvironment));
   }
-  std::vector<std::string> runner{mamba->string(), "run", "-n",
-                                  std::string(kLegacyEnvironment), "spring"};
+  std::vector<std::string> runner{
+      mamba->string(), "run", "-n", std::string(kLegacyEnvironment), "spring",
+  };
   std::vector<std::string> help = runner;
   help.emplace_back("--help");
   quiet_output(help);
@@ -111,16 +124,15 @@ auto help_contains(std::vector<std::string> command, std::string_view needle)
 
 auto steps_to_json(StepTimings steps, const std::string &total, double wall)
     -> Json {
-  if (std::none_of(steps.begin(), steps.end(), [&total](const auto &step) {
-        return step.first == total;
-      })) {
+  if (std::ranges::none_of(
+          steps, [&total](const auto &step) { return step.first == total; })) {
     steps.emplace_back(total + " (wall)", wall);
   }
   Json::Array result;
   for (const auto &[name, seconds] : steps) {
     result.emplace_back(Json::Array{Json(name), Json(seconds)});
   }
-  return {std::move(result)};
+  return Json(std::move(result));
 }
 
 auto run_benchmark(const std::string &label,
@@ -129,14 +141,16 @@ auto run_benchmark(const std::string &label,
                    std::size_t longest_read) -> Json {
   const bool legacy = label == "legacy";
   const fs::path runs = comparison_dir() / "runs";
-  const std::string prefix = inputs[0].stem().string() + "." + label;
+  const std::string prefix = inputs.at(0).stem().string() + "." + label;
   const fs::path archive = runs / (prefix + ".sp");
   const std::string restored = (runs / (prefix + ".roundtrip.fastq")).string();
   std::vector<fs::path> outputs{restored};
   if (inputs.size() == 2) {
     // Legacy SPRING names single-prefix restores .1/.2 instead of .R1/.R2.
-    outputs = {restored + (legacy ? ".1" : ".R1"),
-               restored + (legacy ? ".2" : ".R2")};
+    outputs = {
+        restored + (legacy ? ".1" : ".R1"),
+        restored + (legacy ? ".2" : ".R2"),
+    };
   }
   fs::remove(archive);
   for (const fs::path &output : outputs) {
@@ -147,24 +161,26 @@ auto run_benchmark(const std::string &label,
   for (const fs::path &input : inputs) {
     names += (names.empty() ? "" : ", ") + input.filename().string();
   }
-  print_line("\n=== " + display_name(label) + " ===");
+  print_line("\n=== " + std::string(display_name(label)) + " ===");
   print_line("Compressing (" + names + ")");
 
   const std::string threads = env_or("THREADS", "8");
   std::vector<std::string> compress = runner;
-  if (inputs[0].extension() == ".gz" &&
+  if (inputs.at(0).extension() == ".gz" &&
       help_contains(runner, "gzipped-fastq")) {
     compress.emplace_back("-g");
   }
   if (legacy) {
     compress.insert(compress.end(), {"-c", "-i"});
-    std::transform(inputs.begin(), inputs.end(), std::back_inserter(compress),
-                   [](const fs::path &input) { return input.string(); });
+    std::ranges::transform(
+        inputs, std::back_inserter(compress),
+        [](const fs::path &input) { return input.string(); });
   } else {
     // -v enables SPRING2 step timers (progress bars are quiet-mode only).
-    compress.insert(compress.end(), {"-v", "-c", "--R1", inputs[0].string()});
+    compress.insert(compress.end(),
+                    {"-v", "-c", "--R1", inputs.at(0).string()});
     if (inputs.size() == 2) {
-      compress.insert(compress.end(), {"--R2", inputs[1].string()});
+      compress.insert(compress.end(), {"--R2", inputs.at(1).string()});
     }
   }
   compress.insert(compress.end(),
@@ -198,18 +214,25 @@ auto run_benchmark(const std::string &label,
                              "reported disk-backed path selection.");
   }
 
-  print_line("Decompressing " + display_name(label));
+  print_line("Decompressing " + std::string(display_name(label)));
   std::vector<std::string> decompress = runner;
   if (legacy) {
     // Legacy SPRING has no --unzip; PE takes two explicit -o paths.
     decompress.insert(decompress.end(), {"-d", "-i", archive.string(), "-o"});
-    std::transform(outputs.begin(), outputs.end(),
-                   std::back_inserter(decompress),
-                   [](const fs::path &output) { return output.string(); });
+    std::ranges::transform(
+        outputs, std::back_inserter(decompress),
+        [](const fs::path &output) { return output.string(); });
   } else {
     // Without --unzip, gzipped originals are restored as .R1.gz/.R2.gz.
-    decompress.insert(decompress.end(), {"-v", "-d", "--unzip", "-i",
-                                         archive.string(), "-o", restored});
+    decompress.insert(decompress.end(), {
+                                            "-v",
+                                            "-d",
+                                            "--unzip",
+                                            "-i",
+                                            archive.string(),
+                                            "-o",
+                                            restored,
+                                        });
   }
   options.log_path = comparison_dir() / "logs" / (label + "_decompress.log");
   const CommandMetrics decompression = run_process(decompress, options);
@@ -251,38 +274,41 @@ auto run_benchmark(const std::string &label,
 
 // Width in characters rather than bytes (the headers contain UTF-8).
 auto display_width(const std::string &text) -> std::size_t {
-  return static_cast<std::size_t>(
-      std::count_if(text.begin(), text.end(), [](char current) {
-        return (static_cast<unsigned char>(current) & 0xC0U) != 0x80U;
-      }));
+  constexpr unsigned char kUtf8ContinuationMask = 0xC0U;
+  constexpr unsigned char kUtf8ContinuationBits = 0x80U;
+  return static_cast<std::size_t>(std::ranges::count_if(text, [](char current) {
+    return (static_cast<unsigned char>(current) & kUtf8ContinuationMask) !=
+           kUtf8ContinuationBits;
+  }));
 }
 
 using Row = std::vector<std::string>;
 
 void print_table(const Row &headers, const std::vector<Row> &rows) {
   std::vector<std::size_t> widths;
-  std::transform(headers.begin(), headers.end(), std::back_inserter(widths),
-                 display_width);
+  std::ranges::transform(headers, std::back_inserter(widths), display_width);
   for (const Row &row : rows) {
     for (std::size_t column = 0; column < row.size(); ++column) {
-      widths[column] = std::max(widths[column], display_width(row[column]));
+      widths.at(column) =
+          std::max(widths.at(column), display_width(row.at(column)));
     }
   }
   const auto print_row = [&widths](const Row &row) {
     std::string line;
     for (std::size_t column = 0; column < row.size(); ++column) {
-      const std::string padding(widths[column] - display_width(row[column]),
-                                ' ');
+      const std::string padding(
+          widths.at(column) - display_width(row.at(column)), ' ');
       // The first column is left aligned, all others right aligned.
-      line +=
-          column == 0 ? row[column] + padding : "  " + padding + row[column];
+      line += column == 0 ? row.at(column) + padding
+                          : "  " + padding + row.at(column);
     }
     print_line(line);
   };
   print_row(headers);
   Row rule;
-  std::transform(widths.begin(), widths.end(), std::back_inserter(rule),
-                 [](std::size_t width) { return std::string(width, '-'); });
+  std::ranges::transform(
+      widths, std::back_inserter(rule),
+      [](std::size_t width) { return std::string(width, '-'); });
   print_row(rule);
   for (const Row &row : rows) {
     print_row(row);
@@ -291,9 +317,8 @@ void print_table(const Row &headers, const std::vector<Row> &rows) {
 
 void print_comparison(const std::vector<Json> &results) {
   std::vector<Row> rows;
-  std::transform(
-      results.begin(), results.end(), std::back_inserter(rows),
-      [](const Json &result) -> Row {
+  std::ranges::transform(
+      results, std::back_inserter(rows), [](const Json &result) -> Row {
         return {
             result.at("label").string(),
             format_thousands(result.at("output_size").integer()),
@@ -301,21 +326,30 @@ void print_comparison(const std::vector<Json> &results) {
             format_fixed(result.at("reduction_percent").number(), 2) + "%",
             format_fixed(result.at("compress_elapsed_seconds").number(), 1),
             format_fixed(result.at("decompress_elapsed_seconds").number(), 1),
-            result.at("roundtrip_status").string()};
+            result.at("roundtrip_status").string(),
+        };
       });
   print_line("\nComparison results");
   print_line("  input (uncompressed): " +
              format_thousands(results.front().at("input_size").integer()) +
              " bytes");
-  print_table({"Tool", "Compressed", "Ratio", "Reduce", "Comp (s)",
-               "Decomp (s)", "Round-trip"},
-              rows);
+  print_table(
+      {
+          "Tool",
+          "Compressed",
+          "Ratio",
+          "Reduce",
+          "Comp (s)",
+          "Decomp (s)",
+          "Round-trip",
+      },
+      rows);
   const auto winner = [&results](const std::string &field) {
-    return std::min_element(results.begin(), results.end(),
-                            [&field](const Json &left, const Json &right) {
-                              return left.at(field).number() <
-                                     right.at(field).number();
-                            })
+    return std::ranges::min_element(
+               results,
+               [&field](const Json &left, const Json &right) {
+                 return left.at(field).number() < right.at(field).number();
+               })
         ->at("label")
         .string();
   };
@@ -324,7 +358,7 @@ void print_comparison(const std::vector<Json> &results) {
 }
 
 void print_stages(const std::vector<Json> &results, const std::string &key,
-                  const std::string &title) {
+                  std::string_view title) {
   std::vector<std::string> stages;
   std::vector<std::map<std::string, double>> timings;
   Row headers{"Stage"};
@@ -334,7 +368,7 @@ void print_stages(const std::vector<Json> &results, const std::string &key,
     for (const Json &step : result.at(key).items()) {
       const std::string &name = step.items().at(0).string();
       lookup[name] = step.items().at(1).number();
-      if (std::find(stages.begin(), stages.end(), name) == stages.end()) {
+      if (std::ranges::find(stages, name) == stages.end()) {
         stages.push_back(name);
       }
     }
@@ -346,18 +380,18 @@ void print_stages(const std::vector<Json> &results, const std::string &key,
     Row row{stage};
     std::map<std::string, double> by_label;
     for (std::size_t index = 0; index < results.size(); ++index) {
-      const auto found = timings[index].find(stage);
-      if (found == timings[index].end()) {
+      const auto found = timings.at(index).find(stage);
+      if (found == timings.at(index).end()) {
         row.emplace_back("-");
         continue;
       }
-      by_label[headers[index + 1]] = found->second;
+      by_label[headers.at(index + 1)] = found->second;
       row.push_back(format_fixed(found->second, 0));
     }
     const auto memory = by_label.find(display_name("current_memory"));
     const auto legacy = by_label.find(display_name("legacy"));
     if (memory != by_label.end() && legacy != by_label.end() &&
-        stage.rfind("TOTAL", 0) != 0) {
+        !stage.starts_with("TOTAL")) {
       const double delta = memory->second - legacy->second;
       row.push_back((delta >= 0 ? "+" : "") + format_fixed(delta, 0));
     } else {
@@ -365,7 +399,7 @@ void print_stages(const std::vector<Json> &results, const std::string &key,
     }
     rows.push_back(std::move(row));
   }
-  print_line("\n" + title);
+  print_line("\n" + std::string(title));
   print_table(headers, rows);
 }
 
@@ -386,7 +420,7 @@ auto run_comparison(const std::string &label) -> int {
     runner = {spring_binary().string()};
   }
   const std::vector<fs::path> inputs = ensure_inputs();
-  const std::size_t longest_read = max_read_length(inputs[0]);
+  const std::size_t longest_read = max_read_length(inputs.at(0));
   std::string names;
   for (const fs::path &input : inputs) {
     names += (names.empty() ? "" : ", ") + input.filename().string();
@@ -412,8 +446,8 @@ auto run_report() -> int {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
       throw std::runtime_error("Missing comparison result for " +
-                               display_name(std::string(label)) + ": " +
-                               path.string());
+                               std::string(display_name(std::string(label))) +
+                               ": " + path.string());
     }
     results.push_back(
         Json::parse(std::string(std::istreambuf_iterator<char>(input),

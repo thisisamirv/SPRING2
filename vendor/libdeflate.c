@@ -82,6 +82,8 @@
    (__clang_major__ == (major) && __clang_minor__ >= (minor)))
 #endif
 #if !CLANG_PREREQ(3, 9, 8000000)
+// Cppcheck explores compiler-version combinations that are not real builds.
+// cppcheck-suppress preprocessorErrorDirective
 #error "clang versions older than 3.9 are no longer supported"
 #endif
 #else
@@ -90,6 +92,8 @@
 #ifdef _MSC_VER
 #define MSVC_PREREQ(version) (_MSC_VER >= (version))
 #if !MSVC_PREREQ(1900)
+// Cppcheck explores compiler-version combinations that are not real builds.
+// cppcheck-suppress preprocessorErrorDirective
 #error "MSVC versions older than Visual Studio 2015 are no longer supported"
 #endif
 #else
@@ -1542,22 +1546,30 @@ static forceinline u32 lz_hash(u32 seq, unsigned num_bits) {
   return seq * LZ_HASH_MULTIPLIER >> (U32BITS - num_bits);
 }
 
+static forceinline unsigned lz_matching_word_bytes(machine_word_t word) {
+  if (CPU_IS_LITTLE_ENDIAN()) {
+    return bsfw(word) >> LIBDEFLATE_BYTE_BIT_SHIFT;
+  }
+  return (WORDBITS - 1 - bsrw(word)) >> LIBDEFLATE_BYTE_BIT_SHIFT;
+}
+
 // These private hot-path lengths share a fixed-width representation.
 static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
                                  const u8 *const matchptr, const u32 max_len) {
   u32 len = start_len;
-  machine_word_t v_word;
 
   if (UNALIGNED_ACCESS_IS_FAST) {
 
     if (likely(max_len - len >= 4 * WORDBYTES)) {
 
 #define COMPARE_WORD_STEP                                                      \
-  v_word =                                                                     \
-      load_word_unaligned(&matchptr[len]) ^ load_word_unaligned(&strptr[len]); \
-  if (v_word != 0)                                                             \
-    goto word_differs;                                                         \
-  len += WORDBYTES;
+  {                                                                            \
+    const machine_word_t v_word = load_word_unaligned(&matchptr[len]) ^         \
+                                  load_word_unaligned(&strptr[len]);           \
+    if (v_word != 0)                                                           \
+      return len + lz_matching_word_bytes(v_word);                             \
+    len += WORDBYTES;                                                          \
+  }
 
       COMPARE_WORD_STEP
       COMPARE_WORD_STEP
@@ -1567,10 +1579,10 @@ static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
     }
 
     while (len + WORDBYTES <= max_len) {
-      v_word = load_word_unaligned(&matchptr[len]) ^
-               load_word_unaligned(&strptr[len]);
+      const machine_word_t v_word = load_word_unaligned(&matchptr[len]) ^
+                                    load_word_unaligned(&strptr[len]);
       if (v_word != 0) {
-        goto word_differs;
+        return len + lz_matching_word_bytes(v_word);
       }
       len += WORDBYTES;
     }
@@ -1578,14 +1590,6 @@ static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
 
   while (len < max_len && matchptr[len] == strptr[len]) {
     len++;
-  }
-  return len;
-
-word_differs:
-  if (CPU_IS_LITTLE_ENDIAN()) {
-    len += (bsfw(v_word) >> LIBDEFLATE_BYTE_BIT_SHIFT);
-  } else {
-    len += (WORDBITS - 1 - bsrw(v_word)) >> LIBDEFLATE_BYTE_BIT_SHIFT;
   }
   return len;
 }
@@ -3051,11 +3055,9 @@ deflate_write_literal_run(const struct deflate_output_bitstream *output_stream,
   unsigned bitcount = state->bitcount;
   u8 *out_next = state->out_next;
   const u8 *const out_fast_end = state->out_fast_end;
-  unsigned lit;
-
   if (CAN_BUFFER(4 * MAX_LITLEN_CODEWORD_LEN)) {
     for (; litrunlen >= 4; litrunlen -= 4) {
-      lit = *in_next++;
+      unsigned lit = *in_next++;
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = codes->codewords.litlen[lit],
@@ -3083,7 +3085,7 @@ deflate_write_literal_run(const struct deflate_output_bitstream *output_stream,
                          out_fast_end);
     }
     if (litrunlen-- != 0) {
-      lit = *in_next++;
+      unsigned lit = *in_next++;
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = codes->codewords.litlen[lit],
@@ -3110,7 +3112,7 @@ deflate_write_literal_run(const struct deflate_output_bitstream *output_stream,
     }
   } else {
     while (litrunlen--) {
-      lit = *in_next++;
+      const unsigned lit = *in_next++;
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = codes->codewords.litlen[lit],
@@ -4090,6 +4092,7 @@ static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *data,
 }
 
 #undef DEFAULT_IMPL
+#define DEFAULT_IMPL crc32_slice8
 #undef arch_select_crc32_func
 typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 #if defined(ARCH_ARM32) || defined(ARCH_ARM64)
@@ -5237,8 +5240,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
     return crc32_arm_pmullx4;
   }
 #endif
-  // C NULL is provided by the direct <stddef.h> include; include-cleaner misses
-  return NULL;
+  return DEFAULT_IMPL;
 }
 #define arch_select_crc32_func arch_select_crc32_func
 
@@ -6554,7 +6556,12 @@ reduce_x0:
 #endif
 
 static inline crc32_func_t arch_select_crc32_func(void) {
+#if defined(crc32_x86_vpclmulqdq_avx512_vl512) ||                            \
+    defined(crc32_x86_vpclmulqdq_avx512_vl256) ||                            \
+    defined(crc32_x86_vpclmulqdq_avx2) || defined(crc32_x86_pclmulqdq_avx) || \
+    defined(crc32_x86_pclmulqdq)
   const u32 features MAYBE_UNUSED = get_x86_cpu_features();
+#endif
 
 #ifdef crc32_x86_vpclmulqdq_avx512_vl512
   if ((features & X86_CPU_FEATURE_ZMM) && HAVE_VPCLMULQDQ(features) &&
@@ -6585,17 +6592,12 @@ static inline crc32_func_t arch_select_crc32_func(void) {
     return crc32_x86_pclmulqdq;
   }
 #endif
-  // C NULL is provided by the direct <stddef.h> include; include-cleaner misses
-  return NULL;
+  return DEFAULT_IMPL;
 }
 #define arch_select_crc32_func arch_select_crc32_func
 
 #endif
 
-#endif
-
-#ifndef DEFAULT_IMPL
-#define DEFAULT_IMPL crc32_slice8
 #endif
 
 #ifdef arch_select_crc32_func
@@ -6608,10 +6610,6 @@ static inline volatile crc32_func_t *crc32_impl_ptr(void) {
 
 static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len) {
   crc32_func_t implementation = arch_select_crc32_func();
-
-  if (implementation == 0) {
-    implementation = DEFAULT_IMPL;
-  }
 
   LIBDEFLATE_ATOMIC_STORE_PTR(crc32_impl_ptr(), implementation);
   return implementation(crc, data, len);

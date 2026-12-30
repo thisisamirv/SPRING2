@@ -10,11 +10,23 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <ctime>
+#include <exception>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iostream>
 #include <iterator>
+#include <optional>
 #include <random>
+#include <stdexcept>
+#include <string>
+#include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/utsname.h>
@@ -44,12 +56,19 @@ auto file_bytes(const fs::path &path) -> std::int64_t {
 auto utc_timestamp(std::time_t time) -> std::string {
   std::tm parts{};
 #ifdef _WIN32
-  gmtime_s(&parts, &time);
+  if (gmtime_s(&parts, &time) != 0) {
+    throw std::runtime_error("Cannot obtain UTC time.");
+  }
 #else
-  gmtime_r(&time, &parts);
+  if (gmtime_r(&time, &parts) == nullptr) {
+    throw std::runtime_error("Cannot obtain UTC time.");
+  }
 #endif
   std::array<char, sizeof("YYYY-MM-DDTHH:MM:SS+00:00")> text{};
-  std::strftime(text.data(), text.size(), "%Y-%m-%dT%H:%M:%S+00:00", &parts);
+  if (std::strftime(text.data(), text.size(), "%Y-%m-%dT%H:%M:%S+00:00",
+                    &parts) == 0) {
+    throw std::runtime_error("Cannot format UTC time.");
+  }
   return text.data();
 }
 
@@ -90,7 +109,11 @@ auto env_or_probe(const char *name, const std::vector<std::string> &command)
 auto runner_context() -> Json {
   std::optional<std::string> system;
   std::optional<std::string> machine;
+#ifdef _WIN32
+  const std::optional<std::string> release;
+#else
   std::optional<std::string> release;
+#endif
   std::optional<std::string> processor;
 #ifdef _WIN32
   system = "Windows";
@@ -200,16 +223,18 @@ struct Session {
 
   [[nodiscard]] auto compress(const fs::path &archive, int threads) const
       -> std::vector<std::string> {
-    return {binary.string(),
-            "-c",
-            "--R1",
-            fixture_path().string(),
-            "-o",
-            archive.string(),
-            "-t",
-            std::to_string(threads),
-            "-q",
-            "lossless"};
+    return {
+        binary.string(),
+        "-c",
+        "--R1",
+        fixture_path().string(),
+        "-o",
+        archive.string(),
+        "-t",
+        std::to_string(threads),
+        "-q",
+        "lossless",
+    };
   }
 };
 
@@ -238,8 +263,8 @@ auto compression_guard(const Session &session, bool &passed) -> Json {
                std::to_string(kRunCount) + ": " +
                format_fixed(metrics.elapsed_seconds, 2) + "s");
   }
-  std::sort(elapsed.begin(), elapsed.end());
-  const double median = elapsed[elapsed.size() / 2];
+  std::ranges::sort(elapsed);
+  const double median = elapsed.at(elapsed.size() / 2);
   passed = median <= kMaxMedianSeconds;
   print_line("Median compression time: " + format_fixed(median, 2) +
              "s (limit: " + format_fixed(kMaxMedianSeconds, 0) + "s)");
@@ -292,10 +317,19 @@ auto decompression_scenario(const Session &session, const fs::path &archive,
                             int threads) -> Json {
   const std::string name = std::to_string(threads) + "_thread_decompression";
   const fs::path restored = session.directory / (name + ".fastq");
-  const CommandMetrics metrics =
-      measure({session.binary.string(), "-d", "--unzip", "-i", archive.string(),
-               "-o", restored.string(), "-t", std::to_string(threads)},
-              name);
+  const CommandMetrics metrics = measure(
+      {
+          session.binary.string(),
+          "-d",
+          "--unzip",
+          "-i",
+          archive.string(),
+          "-o",
+          restored.string(),
+          "-t",
+          std::to_string(threads),
+      },
+      name);
   if (!fs::is_regular_file(restored) ||
       read_bytes(fixture_path()) != read_bytes(restored)) {
     throw std::runtime_error(name +
@@ -316,16 +350,30 @@ class TemporaryDirectory {
 public:
   TemporaryDirectory() {
     std::random_device random;
-    do {
+    while (true) {
       path_ = fs::temp_directory_path() /
               ("spring2-perf-regression-" + std::to_string(random()));
-    } while (!fs::create_directory(path_));
+      if (fs::create_directory(path_)) {
+        break;
+      }
+    }
   }
   TemporaryDirectory(const TemporaryDirectory &) = delete;
   auto operator=(const TemporaryDirectory &) -> TemporaryDirectory & = delete;
+  TemporaryDirectory(TemporaryDirectory &&) = delete;
+  auto operator=(TemporaryDirectory &&) -> TemporaryDirectory & = delete;
   ~TemporaryDirectory() {
-    std::error_code error;
-    fs::remove_all(path_, error);
+    try {
+      std::error_code error;
+      fs::remove_all(path_, error);
+      if (error) {
+        std::cerr << "Cannot remove benchmark temporary directory: "
+                  << error.message() << '\n';
+      }
+    } catch (...) {
+      static_cast<void>(
+          std::fputs("Cannot remove benchmark temporary directory.\n", stderr));
+    }
   }
   [[nodiscard]] auto path() const -> const fs::path & { return path_; }
 
@@ -343,7 +391,7 @@ void run_scenarios(const fs::path &binary, Json::Array &scenarios) {
                              binary.string());
   }
   const TemporaryDirectory temporary;
-  const Session session{binary, temporary.path()};
+  const Session session{.binary = binary, .directory = temporary.path()};
   bool passed = false;
   scenarios.push_back(compression_guard(session, passed));
   if (!passed) {

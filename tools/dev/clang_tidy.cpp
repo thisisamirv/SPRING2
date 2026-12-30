@@ -1,5 +1,6 @@
 #include "command_runner.h"
 #include "compile_database.h"
+#include "environment.h"
 #include "executable.h"
 #include "lint_cache.h"
 
@@ -7,7 +8,7 @@
 #include <atomic>
 #include <cctype>
 #include <charconv>
-#include <cstdlib>
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -16,102 +17,142 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <regex>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
 namespace fs = std::filesystem;
 namespace tidy = spring::dev::tidy;
-const fs::path kRoot = fs::path(SPRING_DEV_ROOT_DIR);
+auto root() -> const fs::path & {
+  static const fs::path path(SPRING_DEV_ROOT_DIR);
+  return path;
+}
 constexpr std::string_view kChecks =
     "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-abseil-*"
     ",-llvm-prefer-static-over-anonymous-namespace"
-    ",-llvm-header-guard,-clang-analyzer-optin.core.EnumCastOutOfRange";
+    ",-llvm-header-guard,-clang-analyzer-optin.core.EnumCastOutOfRange"
+    ",-boost-use-ranges,-llvm-use-ranges";
 
-const std::map<std::string, std::vector<std::string>> kExclusions = {
-    {"vendor/libdeflate.c",
-     {"clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling"}},
-    {"vendor/libsais.c",
-     {"clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling"}},
-    {"vendor/zlib.c",
-     {"bugprone-easily-swappable-parameters", "bugprone-reserved-identifier",
-      "cert-dcl37-c", "cert-dcl51-cpp"}},
-    {"vendor/libbsc.cpp", {"bugprone-easily-swappable-parameters"}},
-    {"vendor/xxhash.h", {"bugprone-easily-swappable-parameters"}},
-    {"src/resource/memory_budget_operators.cpp",
-     {"readability-inconsistent-declaration-parameter-name"}},
-    {"tests/support/doctest/doctest.h",
-     {"bugprone-empty-catch",
-      "bugprone-invalid-enum-default-initialization",
-      "bugprone-macro-parentheses",
-      "bugprone-signed-bitwise",
-      "cppcoreguidelines-avoid-c-arrays",
-      "cppcoreguidelines-avoid-non-const-global-variables",
-      "cppcoreguidelines-explicit-constructor",
-      "cppcoreguidelines-macro-usage",
-      "cppcoreguidelines-missing-std-forward",
-      "cppcoreguidelines-non-private-member-variables-in-classes",
-      "cppcoreguidelines-owning-memory",
-      "cppcoreguidelines-pro-type-const-cast",
-      "cppcoreguidelines-pro-type-reinterpret-cast",
-      "cppcoreguidelines-pro-type-union-access",
-      "cppcoreguidelines-rvalue-reference-param-not-moved",
-      "cppcoreguidelines-use-enum-class",
-      "google-build-using-namespace",
-      "google-explicit-constructor",
-      "google-readability-namespace-comments",
-      "google-runtime-float",
-      "google-runtime-int",
-      "llvm-namespace-comment",
-      "misc-explicit-constructor",
-      "misc-non-private-member-variables-in-classes",
-      "misc-static-initialization-cycle",
-      "modernize-avoid-c-arrays",
-      "modernize-type-traits",
-      "modernize-use-constraints",
-      "modernize-use-trailing-return-type",
-      "performance-enum-size",
-      "readability-identifier-length",
-      "readability-named-parameter",
-      "readability-redundant-typename"}}};
+auto exclusions() -> const std::map<std::string, std::vector<std::string>> & {
+  static const std::map<std::string, std::vector<std::string>> values = {
+      {
+          "vendor/libdeflate.c",
+          {
+              "clang-analyzer-security.insecureAPI."
+              "DeprecatedOrUnsafeBufferHandling",
+          },
+      },
+      {
+          "vendor/libsais.c",
+          {
+              "clang-analyzer-security.insecureAPI."
+              "DeprecatedOrUnsafeBufferHandling",
+          },
+      },
+      {
+          "vendor/zlib.c",
+          {
+              "bugprone-easily-swappable-parameters",
+              "bugprone-reserved-identifier",
+              "cert-dcl37-c",
+              "cert-dcl51-cpp",
+          },
+      },
+      {"vendor/libbsc.cpp", {"bugprone-easily-swappable-parameters"}},
+      {"vendor/xxhash.h", {"bugprone-easily-swappable-parameters"}},
+      {
+          "src/resource/memory_budget_operators.cpp",
+          {"readability-inconsistent-declaration-parameter-name"},
+      },
+      {"tests/support/json.cpp", {"misc-no-recursion"}},
+      {
+          "tests/support/doctest/doctest.h",
+          {
+              "bugprone-empty-catch",
+              "bugprone-invalid-enum-default-initialization",
+              "bugprone-macro-parentheses",
+              "bugprone-signed-bitwise",
+              "cppcoreguidelines-avoid-c-arrays",
+              "cppcoreguidelines-avoid-non-const-global-variables",
+              "cppcoreguidelines-explicit-constructor",
+              "cppcoreguidelines-macro-usage",
+              "cppcoreguidelines-missing-std-forward",
+              "cppcoreguidelines-non-private-member-variables-in-classes",
+              "cppcoreguidelines-owning-memory",
+              "cppcoreguidelines-pro-type-const-cast",
+              "cppcoreguidelines-pro-type-reinterpret-cast",
+              "cppcoreguidelines-pro-type-union-access",
+              "cppcoreguidelines-rvalue-reference-param-not-moved",
+              "cppcoreguidelines-use-enum-class",
+              "google-build-using-namespace",
+              "google-explicit-constructor",
+              "google-readability-namespace-comments",
+              "google-runtime-float",
+              "google-runtime-int",
+              "llvm-namespace-comment",
+              "misc-explicit-constructor",
+              "misc-non-private-member-variables-in-classes",
+              "misc-static-initialization-cycle",
+              "modernize-avoid-c-arrays",
+              "modernize-type-traits",
+              "modernize-use-constraints",
+              "modernize-use-trailing-return-type",
+              "performance-enum-size",
+              "readability-identifier-length",
+              "readability-named-parameter",
+              "readability-redundant-typename",
+          },
+      },
+  };
+  return values;
+}
 
-const std::vector<std::string> kIncludes = {
-    "src",
-    "src/app",
-    "src/assays",
-    "src/archive",
-    "src/archive/inspection",
-    "src/common",
-    "src/compression",
-    "src/compression/workflow",
-    "src/compression/workflow/storage",
-    "src/compression/workflow/grouped_lanes",
-    "src/concurrency",
-    "src/decompression",
-    "src/decompression/workflow",
-    "src/encode",
-    "src/preprocess",
-    "src/reorder",
-    "src/resource",
-    "include",
-    "vendor"};
+auto project_includes() -> const std::vector<std::string> & {
+  static const std::vector<std::string> values = {
+      "src",
+      "src/app",
+      "src/assays",
+      "src/archive",
+      "src/archive/inspection",
+      "src/common",
+      "src/compression",
+      "src/compression/workflow",
+      "src/compression/workflow/storage",
+      "src/compression/workflow/grouped_lanes",
+      "src/concurrency",
+      "src/decompression",
+      "src/decompression/workflow",
+      "src/encode",
+      "src/preprocess",
+      "src/reorder",
+      "src/resource",
+      "include",
+      "vendor",
+  };
+  return values;
+}
 
 struct Options {
-  fs::path build_dir = kRoot / "out" / "build";
+  fs::path build_dir = root() / "out" / "build";
   std::optional<std::string> header_language;
   bool no_cache = false;
   bool include_headers = false;
+  bool help = false;
   std::vector<fs::path> targets;
 };
 
 auto lower(std::string text) -> std::string {
-  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) {
+  std::ranges::transform(text, text.begin(), [](unsigned char ch) {
     return static_cast<char>(std::tolower(ch));
   });
   return text;
@@ -119,8 +160,9 @@ auto lower(std::string text) -> std::string {
 
 auto trim(std::string text) -> std::string {
   const auto nonspace = [](unsigned char ch) { return std::isspace(ch) == 0; };
-  const auto begin = std::find_if(text.begin(), text.end(), nonspace);
-  const auto end = std::find_if(text.rbegin(), text.rend(), nonspace).base();
+  const auto begin = std::ranges::find_if(text, nonspace);
+  const auto end =
+      std::ranges::find_if(text | std::views::reverse, nonspace).base();
   return begin < end ? std::string(begin, end) : "";
 }
 
@@ -149,11 +191,15 @@ auto read(const fs::path &path) -> std::string {
   return text;
 }
 
-auto parse_args(int argc, char **argv) -> Options {
+auto parse_args(std::span<char *> arguments) -> Options {
   Options options;
   bool positional = false;
-  for (int index = 1; index < argc; ++index) {
-    const std::string arg(argv[index]);
+  auto current = arguments.begin();
+  if (current != arguments.end()) {
+    ++current;
+  }
+  while (current != arguments.end()) {
+    const std::string arg(*current++);
     if (!positional && (arg == "--help" || arg == "-h")) {
       std::cout
           << "Usage: spring-clang-tidy [--build-dir DIR] "
@@ -168,7 +214,8 @@ auto parse_args(int argc, char **argv) -> Options {
              "  TARGET                    Files or directories (default: src "
              "and vendor)\n"
              "Set SPRING_LINT_JOBS to the desired worker count.\n";
-      std::exit(0);
+      options.help = true;
+      return options;
     }
     if (!positional && arg == "--") {
       positional = true;
@@ -189,8 +236,8 @@ auto parse_args(int argc, char **argv) -> Options {
       std::string value;
       if (equals != std::string::npos) {
         value = arg.substr(equals + 1);
-      } else if (index + 1 < argc) {
-        value = argv[++index];
+      } else if (current != arguments.end()) {
+        value = *current++;
       } else {
         throw std::runtime_error("Missing value for " + name);
       }
@@ -210,7 +257,7 @@ auto parse_args(int argc, char **argv) -> Options {
   }
   options.build_dir = fs::weakly_canonical(fs::absolute(options.build_dir));
   if (options.targets.empty()) {
-    options.targets = {kRoot / "src", kRoot / "vendor"};
+    options.targets = {root() / "src", root() / "vendor"};
   }
   return options;
 }
@@ -218,24 +265,27 @@ auto parse_args(int argc, char **argv) -> Options {
 auto required_command(const std::vector<std::string> &names,
                       const std::string &description) -> fs::path {
   std::optional<fs::path> command;
-  if (std::ranges::any_of(names, [&](const auto &name) {
-        command = spring::dev::find_executable(name);
-        return command.has_value();
-      })) {
+  if (std::ranges::any_of(names,
+                          [&](const auto &name) {
+                            command = spring::dev::find_executable(name);
+                            return command.has_value();
+                          }) &&
+      command) {
     return *command;
   }
   throw std::runtime_error("Missing required command: " + description);
 }
 
 auto jobs_count() -> unsigned int {
-  if (const char *requested = std::getenv("SPRING_LINT_JOBS");
-      requested != nullptr && *requested != '\0') {
-    const std::string value(requested);
+  if (const auto requested =
+          spring::read_environment_variable("SPRING_LINT_JOBS");
+      requested && !requested->empty()) {
+    const std::string &value = *requested;
     unsigned int count = 0;
-    const auto result =
-        std::from_chars(value.data(), value.data() + value.size(), count);
-    if (result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
-        count == 0) {
+    const auto *const end =
+        std::next(value.data(), static_cast<std::ptrdiff_t>(value.size()));
+    const auto result = std::from_chars(value.data(), end, count);
+    if (result.ec != std::errc{} || result.ptr != end || count == 0) {
       throw std::runtime_error("SPRING_LINT_JOBS must be a positive integer");
     }
     return count;
@@ -256,36 +306,36 @@ auto collect_sources(const std::vector<fs::path> &targets, bool include_headers)
   std::set<fs::path> cpp;
   for (const auto &target : targets) {
     const auto path =
-        fs::weakly_canonical(target.is_absolute() ? target : kRoot / target);
+        fs::weakly_canonical(target.is_absolute() ? target : root() / target);
     if (fs::is_directory(path)) {
       for (fs::recursive_directory_iterator it(path), end; it != end; ++it) {
-        if (!it->is_regular_file())
+        if (!it->is_regular_file()) {
           continue;
+        }
         const auto file = it->path();
         const auto ext = lower(file.extension().string());
-        const auto generated =
-            std::any_of(file.begin(), file.end(),
-                        [](const auto &part) { return part == "CMakeFiles"; });
+        const auto generated = std::ranges::any_of(
+            file, [](const auto &part) { return part == "CMakeFiles"; });
         if (is_cpp_source(file) && !generated &&
             (include_headers || ext == ".c" || ext == ".cc" || ext == ".cpp" ||
              ext == ".cxx")) {
           cpp.insert(fs::weakly_canonical(it->path()));
         }
       }
-    } else if (fs::is_regular_file(path)) {
-      if (is_cpp_source(path))
-        cpp.insert(path);
+    } else if (fs::is_regular_file(path) && is_cpp_source(path)) {
+      cpp.insert(path);
     }
   }
   return {cpp.begin(), cpp.end()};
 }
 
-auto discover_system_includes(tidy::CommandRunner &runner)
+auto discover_system_includes(const tidy::CommandRunner &runner)
     -> std::vector<std::string> {
   for (const auto *name : {"clang++", "g++", "c++"}) {
     const auto compiler = spring::dev::find_executable(name);
-    if (!compiler)
+    if (!compiler) {
       continue;
+    }
     const auto process =
         runner.run({compiler->string(), "-E", "-x", "c++", "-", "-v"}, true);
     std::vector<std::string> includes;
@@ -296,13 +346,15 @@ auto discover_system_includes(tidy::CommandRunner &runner)
         capture = true;
         continue;
       }
-      if (line.find("End of search list.") != std::string::npos)
+      if (line.find("End of search list.") != std::string::npos) {
         break;
-      if (!capture)
+      }
+      if (!capture) {
         continue;
+      }
       const auto directory = trim(line);
       auto normalized = lower(directory);
-      std::replace(normalized.begin(), normalized.end(), '\\', '/');
+      std::ranges::replace(normalized, '\\', '/');
       if (directory.empty() || directory.front() == '(' ||
           !fs::is_directory(directory) ||
           (normalized.find("/lib/clang/") != std::string::npos &&
@@ -312,30 +364,34 @@ auto discover_system_includes(tidy::CommandRunner &runner)
       }
       includes.push_back(directory);
     }
-    if (!includes.empty())
+    if (!includes.empty()) {
       return includes;
+    }
   }
   std::vector<std::string> includes;
-  if (const char *value = std::getenv("INCLUDE")) {
+  if (const auto value = spring::read_environment_variable("INCLUDE")) {
 #ifdef _WIN32
     constexpr char separator = ';';
 #else
     constexpr char separator = ':';
 #endif
-    std::istringstream input(value);
+    std::istringstream input(*value);
     for (std::string part; std::getline(input, part, separator);) {
       part = trim(part);
-      if (!part.empty() && fs::is_directory(part))
+      if (!part.empty() && fs::is_directory(part)) {
         includes.push_back(part);
+      }
     }
   }
   return includes;
 }
 
-auto host_arch() -> std::string {
+auto host_arch() -> std::string_view {
   std::string arch;
-  if (const char *value = std::getenv("PROCESSOR_ARCHITECTURE"))
-    arch = lower(value);
+  if (const auto value =
+          spring::read_environment_variable("PROCESSOR_ARCHITECTURE")) {
+    arch = lower(*value);
+  }
   if (arch.empty()) {
 #if defined(__aarch64__) || defined(_M_ARM64)
     arch = "aarch64";
@@ -345,68 +401,81 @@ auto host_arch() -> std::string {
     arch = "x86_64";
 #endif
   }
-  if (arch == "arm64" || arch == "aarch64")
+  if (arch == "arm64" || arch == "aarch64") {
     return "aarch64";
-  if (arch == "x86" || arch == "i386" || arch == "i686")
+  }
+  if (arch == "x86" || arch == "i386" || arch == "i686") {
     return "i686";
+  }
   return "x86_64";
 }
 
-auto common_args(tidy::CommandRunner &runner, bool clang_cl)
+auto common_args(const tidy::CommandRunner &runner, bool msvc_driver)
     -> std::vector<std::string> {
-  std::vector<std::string> args{"-quiet", "-checks=" + std::string(kChecks),
-                                "-warnings-as-errors=*", "-header-filter=^$",
-                                "--system-headers=false"};
-  if (fs::is_regular_file(kRoot / ".clang-tidy")) {
-    args.push_back("--config-file=" + (kRoot / ".clang-tidy").string());
+  std::vector<std::string> args{
+      "-quiet",
+      "-checks=" + std::string(kChecks),
+      "-warnings-as-errors=*",
+      "-header-filter=^$",
+      "--system-headers=false",
+  };
+  if (fs::is_regular_file(root() / ".clang-tidy")) {
+    args.push_back("--config-file=" + (root() / ".clang-tidy").string());
   }
-  const auto arch = host_arch();
+  const std::string arch(host_arch());
 #ifdef _WIN32
   const auto includes = discover_system_includes(runner);
   const bool msvc =
-      clang_cl ||
-      std::any_of(includes.begin(), includes.end(), [](const auto &directory) {
+      msvc_driver || std::ranges::any_of(includes, [](const auto &directory) {
         return lower(directory).find("msvc") != std::string::npos;
       });
   args.push_back("--extra-arg-before=--target=" + arch +
                  (msvc ? "-pc-windows-msvc" : "-w64-windows-gnu"));
-  args.push_back("--extra-arg=-w");
-  args.push_back("--extra-arg=-fconstexpr-steps=4194304");
+  args.emplace_back("--extra-arg=-w");
+  args.emplace_back("--extra-arg=-fconstexpr-steps=4194304");
   if (msvc) {
     const auto defines =
         arch == "aarch64"
             ? std::vector<std::string>{"_WIN64", "_ARM64_", "WIN32"}
             : std::vector<std::string>{"_WIN64", "_M_X64", "_AMD64_", "WIN32"};
-    std::transform(defines.begin(), defines.end(), std::back_inserter(args),
-                   [](const auto &value) { return "--extra-arg=-D" + value; });
+    std::ranges::transform(
+        defines, std::back_inserter(args),
+        [](const auto &value) { return "--extra-arg=-D" + value; });
   }
   for (const auto &directory : includes) {
     if (msvc) {
-      args.insert(args.end(),
-                  {"--extra-arg=-Xclang", "--extra-arg=-internal-isystem",
-                   "--extra-arg=-Xclang", "--extra-arg=" + directory});
+      args.insert(args.end(), {
+                                  "--extra-arg=-Xclang",
+                                  "--extra-arg=-internal-isystem",
+                                  "--extra-arg=-Xclang",
+                                  "--extra-arg=" + directory,
+                              });
     } else {
       args.insert(args.end(),
                   {"--extra-arg=-isystem", "--extra-arg=" + directory});
     }
   }
   auto clangxx = spring::dev::find_executable("clang++");
-  if (!clangxx)
+  if (!clangxx) {
     clangxx = spring::dev::find_executable("clang");
+  }
   if (clangxx &&
       lower(clangxx->generic_string()).find("clang64") != std::string::npos) {
     const auto libcxx =
         clangxx->parent_path().parent_path() / "include" / "c++" / "v1";
     if (fs::is_directory(libcxx)) {
-      args.insert(args.end(), {"--extra-arg-before=-isystem",
-                               "--extra-arg-before=" + libcxx.string()});
+      args.insert(args.end(), {
+                                  "--extra-arg-before=-isystem",
+                                  "--extra-arg-before=" + libcxx.string(),
+                              });
     }
   }
 #elif defined(__APPLE__)
-  static_cast<void>(clang_cl);
+  static_cast<void>(msvc_driver);
   std::string sdk;
-  if (const char *value = std::getenv("SDKROOT"))
-    sdk = value;
+  if (const auto value = spring::read_environment_variable("SDKROOT")) {
+    sdk = *value;
+  }
   const auto xcrun = spring::dev::find_executable("xcrun");
   if (xcrun && sdk.empty()) {
     sdk =
@@ -432,7 +501,7 @@ auto common_args(tidy::CommandRunner &runner, bool clang_cl)
     }
   }
 #else
-  static_cast<void>(clang_cl);
+  static_cast<void>(msvc_driver);
   std::string gcc_toolchain;
   if (const auto gcc = spring::dev::find_executable("g++")) {
     const auto libgcc = trim(
@@ -460,7 +529,7 @@ auto common_args(tidy::CommandRunner &runner, bool clang_cl)
   args.insert(args.end(),
               {"--extra-arg-before=--target=" + arch + "-linux-gnu",
                "--extra-arg=-isystem",
-               "--extra-arg=" + (kRoot / "tests/support").string(),
+               "--extra-arg=" + (root() / "tests/support").string(),
                "--extra-arg=-w", "--extra-arg=-fconstexpr-steps=4194304",
                "--extra-arg=-D__malloc__(...)=__malloc__"});
   if (!resource.empty()) {
@@ -477,24 +546,26 @@ auto common_args(tidy::CommandRunner &runner, bool clang_cl)
 
 auto file_args(const std::vector<std::string> &common, const fs::path &path)
     -> std::vector<std::string> {
-  auto relative = fs::relative(path, kRoot).generic_string();
+  const auto relative = fs::relative(path, root()).generic_string();
   if (relative == ".." || relative.starts_with("../")) {
     throw std::runtime_error("Lint target is outside the repository: " +
                              path.string());
   }
   std::string checks(kChecks);
-  if (const auto found = kExclusions.find(relative);
-      found != kExclusions.end()) {
-    for (const auto &item : found->second)
+  if (const auto found = exclusions().find(relative);
+      found != exclusions().end()) {
+    for (const auto &item : found->second) {
       checks += ",-" + item;
+    }
   }
   if (lower(path.extension().string()) == ".c") {
     checks += ",-bugprone-casting-through-void";
   }
   auto result = common;
   for (auto &arg : result) {
-    if (arg.starts_with("-checks="))
+    if (arg.starts_with("-checks=")) {
       arg = "-checks=" + checks;
+    }
   }
   return result;
 }
@@ -508,29 +579,29 @@ auto standalone_args(const fs::path &path,
       suffix == ".hxx") {
     if (override) {
       language = *override;
-    } else if (path == kRoot / "include/spring2.h" ||
-               path == kRoot / "include/spring2/spring2.h" ||
-               path == kRoot / "vendor/libbsc.h" ||
-               path == kRoot / "vendor/xxhash.h" ||
+    } else if (path == root() / "include/spring2.h" ||
+               path == root() / "include/spring2/spring2.h" ||
+               path == root() / "vendor/libbsc.h" ||
+               path == root() / "vendor/xxhash.h" ||
                (suffix == ".h" &&
                 fs::is_regular_file(fs::path(path).replace_extension(".c")))) {
       language = "c";
     }
   }
   return language == "c" ? std::vector<std::string>{"--driver-mode=gcc",
-                                                    "-std=gnu11", "-x", "c"}
+                                                    "-std=gnu11", "-x", "c",}
                          : std::vector<std::string>{"--driver-mode=g++",
-                                                    "-std=c++20", "-x", "c++"};
+                                                    "-std=c++20", "-x", "c++",};
 }
 
-auto compile_database_path(const fs::path &build, tidy::CommandRunner &runner)
-    -> fs::path {
+auto compile_database_path(const fs::path &build,
+                           const tidy::CommandRunner &runner) -> fs::path {
   if (!fs::exists(build)) {
     throw std::runtime_error("Expected build directory at " + build.string() +
                              "\nConfigure SPRING2 first.");
   }
-  const auto local = build / "compile_commands.json";
-  const auto workspace = kRoot / "out/clangd/compile_commands.json";
+  auto local = build / "compile_commands.json";
+  auto workspace = root() / "out/clangd/compile_commands.json";
   if (!fs::exists(local) && !fs::exists(workspace)) {
     if (!fs::exists(build / "CMakeCache.txt")) {
       throw std::runtime_error("compile_commands.json not found and build dir "
@@ -540,18 +611,26 @@ auto compile_database_path(const fs::path &build, tidy::CommandRunner &runner)
                  "in-place "
                  "with export enabled (preserving the existing generator)...\n";
     const auto cmake = required_command({"cmake"}, "cmake");
-    const auto result =
-        runner.run({cmake.string(), "-S", kRoot.string(), "-B", build.string(),
-                    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"});
+    const auto result = runner.run({
+        cmake.string(),
+        "-S",
+        root().string(),
+        "-B",
+        build.string(),
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+    });
     std::cout << result.stdout_text;
     std::cerr << result.stderr_text;
-    if (result.status != 0)
+    if (result.status != 0) {
       throw std::runtime_error("CMake configuration failed.");
+    }
   }
-  if (fs::exists(local))
+  if (fs::exists(local)) {
     return local;
-  if (fs::exists(workspace))
+  }
+  if (fs::exists(workspace)) {
     return workspace;
+  }
   throw std::runtime_error("Expected compilation database at " +
                            workspace.string());
 }
@@ -563,10 +642,15 @@ struct JobResult {
   bool cached = false;
 };
 
-auto run_command(tidy::CommandRunner &runner, const tidy::LintJob &job,
+auto run_command(const tidy::CommandRunner &runner, const tidy::LintJob &job,
                  const std::vector<std::string> &command) -> JobResult {
   const auto result = runner.run(command);
-  JobResult output{job.label, result.status, {}, false};
+  JobResult output{
+      .label = job.label,
+      .status = result.status,
+      .output = {},
+      .cached = false,
+  };
   const std::regex summary(
       R"(^[0-9]+ warnings? generated\.$|^[0-9]+ warnings? and [0-9]+ errors? generated\.$)");
   const std::regex processing(
@@ -574,33 +658,35 @@ auto run_command(tidy::CommandRunner &runner, const tidy::LintJob &job,
   for (const auto &text : {result.stdout_text, result.stderr_text}) {
     for (auto line : lines(text)) {
       if (!line.empty() && !std::regex_match(line, summary) &&
-          !std::regex_search(line, processing))
+          !std::regex_search(line, processing)) {
         output.output.push_back(std::move(line));
+      }
     }
   }
   return output;
 }
 
-auto run_job(tidy::CommandRunner &runner, const tidy::LintJob &job,
+auto run_job(const tidy::CommandRunner &runner, const tidy::LintJob &job,
              const std::optional<tidy::LintCache> &cache) -> JobResult {
-  if (!cache || !job.cacheable)
+  if (!cache || !job.cacheable) {
     return run_command(runner, job, job.command);
+  }
   const auto key = cache->key_for(job);
-  if (cache->is_fresh(key))
-    return {job.label, 0, {}, true};
+  if (cache->is_fresh(key)) {
+    return {.label = job.label, .status = 0, .output = {}, .cached = true};
+  }
   const auto path = cache->dependency_path(key);
   fs::remove(path);
   auto command = job.command;
-  const auto flags = tidy::dependency_tracking_args(path, job.clang_cl);
+  const auto flags = tidy::dependency_tracking_args(path, job.msvc_driver);
   command.insert(command.begin() + 1, flags.begin(), flags.end());
   auto result = run_command(runner, job, command);
   const std::regex unsupported(
       R"(dependency-file|-MT\b|-MD\b|-sys-header-deps|unknown argument)");
   if (result.status != 0 &&
-      std::any_of(result.output.begin(), result.output.end(),
-                  [&](const auto &line) {
-                    return std::regex_search(line, unsupported);
-                  })) {
+      std::ranges::any_of(result.output, [&](const auto &line) {
+        return std::regex_search(line, unsupported);
+      })) {
     std::cerr << "Warning: dependency tracking flags were rejected; rerunning "
                  "without cache.\n";
     result = run_command(runner, job, job.command);
@@ -611,52 +697,62 @@ auto run_job(tidy::CommandRunner &runner, const tidy::LintJob &job,
   return result;
 }
 
-auto run_jobs(tidy::CommandRunner &runner,
+auto run_jobs(const tidy::CommandRunner &runner,
               const std::vector<tidy::LintJob> &jobs, unsigned int workers,
               const std::optional<tidy::LintCache> &cache) -> int {
-  if (jobs.empty())
+  if (jobs.empty()) {
     return 0;
+  }
   std::atomic<std::size_t> next{0};
   std::mutex mutex;
   std::exception_ptr failure;
   std::size_t processed = 0;
   std::size_t reused = 0;
   int status = 0;
+  constexpr std::size_t kPercent = 100;
   const auto work = [&] {
     for (;;) {
       const auto index = next.fetch_add(1);
-      if (index >= jobs.size())
+      if (index >= jobs.size()) {
         return;
+      }
       try {
-        const auto result = run_job(runner, jobs[index], cache);
-        std::lock_guard lock(mutex);
+        const auto result = run_job(runner, jobs.at(index), cache);
+        const std::scoped_lock lock(mutex);
         ++processed;
         reused += result.cached ? 1 : 0;
         std::cout << processed << '/' << jobs.size() << " files checked "
-                  << (processed * 100 / jobs.size()) << "% done\n";
+                  << (processed * kPercent / jobs.size()) << "% done\n";
         if (!result.output.empty()) {
           std::cout << "Diagnostics for " << result.label << ":\n";
-          for (const auto &line : result.output)
+          for (const auto &line : result.output) {
             std::cout << line << '\n';
+          }
         }
-        if (result.status != 0)
+        if (result.status != 0) {
           status = 1;
+        }
       } catch (...) {
-        std::lock_guard lock(mutex);
-        if (!failure)
+        const std::scoped_lock lock(mutex);
+        if (!failure) {
           failure = std::current_exception();
+        }
         return;
       }
     }
   };
   std::vector<std::thread> threads;
   const auto count = std::min<std::size_t>(workers, jobs.size());
-  for (std::size_t index = 0; index < count; ++index)
+  threads.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
     threads.emplace_back(work);
-  for (auto &thread : threads)
+  }
+  for (auto &thread : threads) {
     thread.join();
-  if (failure)
+  }
+  if (failure) {
     std::rethrow_exception(failure);
+  }
   if (cache) {
     std::cout << "Reused unchanged clean results for " << reused << '/'
               << jobs.size() << " files.\n";
@@ -665,10 +761,16 @@ auto run_jobs(tidy::CommandRunner &runner,
 }
 } // namespace
 
+// The exception boundary reports standard exceptions from the driver.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 auto main(int argc, char **argv) -> int {
   try {
-    const auto options = parse_args(argc, argv);
-    fs::current_path(kRoot);
+    const auto options =
+        parse_args(std::span(argv, static_cast<std::size_t>(argc)));
+    if (options.help) {
+      return 0;
+    }
+    fs::current_path(root());
     const auto clang = required_command(
         {"clang-tidy", "clang-tidy-18", "clang-tidy-17", "clang-tidy-16"},
         "clang-tidy");
@@ -680,13 +782,11 @@ auto main(int argc, char **argv) -> int {
       return 0;
     }
     tidy::CommandRunner runner;
-    bool clang_cl = false;
-    const auto build_db = options.build_dir / "compile_commands.json";
-    if (fs::exists(build_db)) {
-      clang_cl = tidy::compile_database_uses_clang_cl(
-          tidy::read_compile_database(build_db));
-    }
-    const auto common = common_args(runner, clang_cl);
+    const auto source = compile_database_path(options.build_dir, runner);
+    auto raw_database = tidy::read_compile_database(source);
+    const bool msvc_driver =
+        tidy::compile_database_uses_msvc_driver(raw_database);
+    const auto common = common_args(runner, msvc_driver);
     const auto checks =
         runner.run({clang.string(), "--list-checks", "-checks=*"});
     if (checks.status != 0) {
@@ -697,19 +797,12 @@ auto main(int argc, char **argv) -> int {
     std::vector<fs::path> standalone;
     std::map<std::string, std::string> fingerprints;
     const auto db_dir = options.build_dir / "tidy_db";
-    const auto source = compile_database_path(options.build_dir, runner);
-    if (fs::exists(build_db)) {
-      clang_cl = tidy::compile_database_uses_clang_cl(
-          tidy::read_compile_database(build_db));
-    }
-    auto database =
-        tidy::sanitize_compile_database(tidy::read_compile_database(source));
+    auto database = tidy::sanitize_compile_database(std::move(raw_database));
     fs::create_directories(db_dir);
     database.entries.save(db_dir / "compile_commands.json");
     fingerprints = std::move(database.fingerprints);
     for (const auto &path : sources) {
-      (fingerprints.count(tidy::normalize_path(path)) != 0 ? matched
-                                                           : standalone)
+      (fingerprints.contains(tidy::normalize_path(path)) ? matched : standalone)
           .push_back(path);
     }
     if (matched.empty() && !standalone.empty()) {
@@ -721,15 +814,21 @@ auto main(int argc, char **argv) -> int {
       auto command = std::vector<std::string>{clang.string()};
       const auto args = file_args(common, path);
       command.insert(command.end(), args.begin(), args.end());
-      std::transform(kIncludes.begin(), kIncludes.end(),
-                     std::back_inserter(command), [](const auto &include) {
-                       return "--extra-arg=-I" + (kRoot / include).string();
-                     });
+      std::ranges::transform(project_includes(), std::back_inserter(command),
+                             [](const auto &include) {
+                               return "--extra-arg=-I" +
+                                      (root() / include).string();
+                             });
       command.insert(command.end(), {"-p", db_dir.string(), path.string()});
-      jobs.push_back(
-          {"Running clang-tidy on compile-db file " + path.string() + ".",
-           std::move(command), true,
-           fingerprints.at(tidy::normalize_path(path)), clang_cl});
+      jobs.push_back({
+          .label =
+              "Running clang-tidy on compile-db file " + path.string() + ".",
+          .command = std::move(command),
+          .cacheable =
+              database.command_counts.at(tidy::normalize_path(path)) == 1,
+          .cache_salt = fingerprints.at(tidy::normalize_path(path)),
+          .msvc_driver = msvc_driver,
+      });
     }
     for (const auto &path : standalone) {
       auto command = std::vector<std::string>{clang.string()};
@@ -738,21 +837,26 @@ auto main(int argc, char **argv) -> int {
       command.insert(command.end(), {path.string(), "--"});
       const auto driver = standalone_args(path, options.header_language);
       command.insert(command.end(), driver.begin(), driver.end());
-      std::transform(kIncludes.begin(), kIncludes.end(),
-                     std::back_inserter(command), [](const auto &include) {
-                       return "-I" + (kRoot / include).string();
-                     });
+      std::ranges::transform(project_includes(), std::back_inserter(command),
+                             [](const auto &include) {
+                               return "-I" + (root() / include).string();
+                             });
       command.push_back("-I" + path.parent_path().string());
-      jobs.push_back(
-          {"Running clang-tidy on standalone file " + path.string() + ".",
-           std::move(command), true, "", false});
+      jobs.push_back({
+          .label =
+              "Running clang-tidy on standalone file " + path.string() + ".",
+          .command = std::move(command),
+          .cacheable = true,
+          .cache_salt = "",
+          .msvc_driver = false,
+      });
     }
     std::optional<tidy::LintCache> cache;
     if (!options.no_cache) {
       const auto version =
           runner.run({clang.string(), "--version"}).stdout_text;
-      const auto config = fs::is_regular_file(kRoot / ".clang-tidy")
-                              ? read(kRoot / ".clang-tidy")
+      const auto config = fs::is_regular_file(root() / ".clang-tidy")
+                              ? read(root() / ".clang-tidy")
                               : "";
       cache.emplace(options.build_dir / "tidy_cache",
                     version + std::string("\0", 1) + config);

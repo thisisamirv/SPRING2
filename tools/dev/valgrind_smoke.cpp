@@ -1,8 +1,13 @@
+#include "bounded_access.h"
 #include "executable.h"
 #include "platform.h"
 
+#include <cstddef>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -20,10 +25,16 @@ auto run(const std::vector<std::string> &command) -> int {
 }
 
 auto find_smoke_test(const fs::path &build) -> fs::path {
-  for (const char *name :
-       {"smoke-tests", "smoke-tests.exe", "Release/smoke-tests",
-        "Release/smoke-tests.exe", "Debug/smoke-tests", "Debug/smoke-tests.exe",
-        "RelWithDebInfo/smoke-tests", "RelWithDebInfo/smoke-tests.exe"}) {
+  for (const char *name : {
+           "smoke-tests",
+           "smoke-tests.exe",
+           "Release/smoke-tests",
+           "Release/smoke-tests.exe",
+           "Debug/smoke-tests",
+           "Debug/smoke-tests.exe",
+           "RelWithDebInfo/smoke-tests",
+           "RelWithDebInfo/smoke-tests.exe",
+       }) {
     const fs::path candidate = build / name;
     if (fs::is_regular_file(candidate)) {
       return candidate;
@@ -41,20 +52,26 @@ void set_environment(const char *name, const std::string &value) {
 }
 } // namespace
 
+// The standard main signature requires mutable argv.
+// NOLINTNEXTLINE(misc-const-correctness)
 auto main(int argc, char **argv) -> int {
   try {
     const fs::path root(SPRING_DEV_ROOT_DIR);
     fs::path build = root / "out" / "build";
-    for (int index = 1; index < argc; ++index) {
-      const std::string_view arg(argv[index]);
+    constexpr std::string_view kBuildDirPrefix = "--build-dir=";
+    const auto arguments = std::span(argv, static_cast<std::size_t>(argc));
+    for (std::size_t index = 1; index < arguments.size(); ++index) {
+      const std::string_view arg(spring::at(arguments, index));
       if (arg == "--help" || arg == "-h") {
         std::cout << "Usage: spring-valgrind-smoke [--build-dir DIR]\n";
         return 0;
       }
-      if ((arg == "--build-dir" || arg == "-b") && index + 1 < argc) {
-        build = argv[++index];
-      } else if (arg.starts_with("--build-dir=") && arg.size() > 12) {
-        build = std::string(arg.substr(12));
+      if ((arg == "--build-dir" || arg == "-b") &&
+          index + 1 < arguments.size()) {
+        build = spring::at(arguments, ++index);
+      } else if (arg.starts_with(kBuildDirPrefix) &&
+                 arg.size() > kBuildDirPrefix.size()) {
+        build = std::string(arg.substr(kBuildDirPrefix.size()));
       } else {
         throw std::runtime_error("Invalid argument: " + std::string(arg));
       }
@@ -74,8 +91,14 @@ auto main(int argc, char **argv) -> int {
     if (!cmake) {
       throw std::runtime_error("Missing required command: cmake");
     }
-    const int build_status = run({cmake->string(), "--build", build.string(),
-                                  "--target", "smoke-tests", "--parallel"});
+    const int build_status = run({
+        cmake->string(),
+        "--build",
+        build.string(),
+        "--target",
+        "smoke-tests",
+        "--parallel",
+    });
     if (build_status != 0) {
       return build_status;
     }
@@ -89,7 +112,11 @@ auto main(int argc, char **argv) -> int {
     set_environment("BUILD_DIR", build.string());
     return run({smoke.string()});
   } catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("valgrind: unknown error\n", stderr));
     return 1;
   }
 }

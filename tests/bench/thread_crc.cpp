@@ -5,18 +5,26 @@
 #include "benchmark_inputs.h"
 
 #include <array>
+#include <cstddef>
+#include <filesystem>
 #include <regex>
 #include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace spring::bench {
 namespace {
 
 constexpr std::array<std::string_view, 6> kCrcNames{
     "sequence_crc_1", "quality_crc_1", "id_crc_1",
-    "sequence_crc_2", "quality_crc_2", "id_crc_2"};
+    "sequence_crc_2", "quality_crc_2", "id_crc_2",
+};
 constexpr std::array<std::string_view, 6> kMismatchMarkers{
     "Stream 1 sequence", "Stream 1 quality", "Stream 1 ID",
-    "Stream 2 sequence", "Stream 2 quality", "Stream 2 ID"};
+    "Stream 2 sequence", "Stream 2 quality", "Stream 2 ID",
+};
+constexpr double kBytesPerMebibyte = 1024.0 * 1024.0;
 
 struct Result {
   int threads = 0;
@@ -31,13 +39,13 @@ auto extract_crc(const std::string &output, std::string_view name)
     -> std::string {
   const std::regex pattern(std::string(name) + R"(=(\d+))");
   std::smatch match;
-  return std::regex_search(output, match, pattern) ? match[1].str() : "N/A";
+  return std::regex_search(output, match, pattern) ? match.str(1) : "N/A";
 }
 
 void remove_outputs(const fs::path &directory, const std::string &prefix) {
   std::vector<fs::path> stale;
   for (const auto &entry : fs::directory_iterator(directory)) {
-    if (entry.path().filename().string().rfind(prefix, 0) == 0) {
+    if (entry.path().filename().string().starts_with(prefix)) {
       stale.push_back(entry.path());
     }
   }
@@ -112,9 +120,20 @@ auto run_thread_crc() -> int {
     fs::remove(archive);
 
     const CommandMetrics compression = run_process(
-        {binary.string(), "-v", "debug", "-c", "--R1",
-         big_input_path(1).string(), "--R2", big_input_path(2).string(), "-o",
-         archive.string(), "-t", suffix},
+        {
+            binary.string(),
+            "-v",
+            "debug",
+            "-c",
+            "--R1",
+            big_input_path(1).string(),
+            "--R2",
+            big_input_path(2).string(),
+            "-o",
+            archive.string(),
+            "-t",
+            suffix,
+        },
         options);
     if (compression.return_code != 0) {
       print_line("  Compression FAILED (exit code " +
@@ -144,10 +163,18 @@ auto run_thread_crc() -> int {
                  " id=" + result.crcs.at(base + 2));
     }
 
-    const CommandMetrics decompression =
-        run_process({binary.string(), "-v", "debug", "-d", "-i",
-                     archive.string(), "-o", restored.string()},
-                    options);
+    const CommandMetrics decompression = run_process(
+        {
+            binary.string(),
+            "-v",
+            "debug",
+            "-d",
+            "-i",
+            archive.string(),
+            "-o",
+            restored.string(),
+        },
+        options);
     result.decompress_seconds = decompression.elapsed_seconds;
     result.passed =
         decompression.return_code == 0 &&
@@ -171,7 +198,7 @@ auto run_thread_crc() -> int {
     }
     result.archive_megabytes =
         fs::exists(archive)
-            ? static_cast<double>(fs::file_size(archive)) / (1024.0 * 1024.0)
+            ? static_cast<double>(fs::file_size(archive)) / kBytesPerMebibyte
             : 0.0;
     results.push_back(result);
     if (clean) {

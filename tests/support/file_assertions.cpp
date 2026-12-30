@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <sstream>
+#include <string>
 #include <vector>
 
 namespace test_support {

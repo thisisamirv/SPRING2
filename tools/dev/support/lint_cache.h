@@ -13,13 +13,13 @@ struct LintJob {
   std::vector<std::string> command;
   bool cacheable = false;
   std::string cache_salt;
-  bool clang_cl = false;
+  bool msvc_driver = false;
 };
 
 auto parse_dependency_file(std::string_view text)
     -> std::vector<std::filesystem::path>;
-auto dependency_tracking_args(const std::filesystem::path &path, bool clang_cl)
-    -> std::vector<std::string>;
+auto dependency_tracking_args(const std::filesystem::path &path,
+                              bool msvc_driver) -> std::vector<std::string>;
 
 class LintCache {
 public:

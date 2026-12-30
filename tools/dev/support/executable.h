@@ -41,7 +41,7 @@ inline auto find_executable(const std::string &name)
       requested.has_extension()
           ? std::vector<std::string>{name}
           : std::vector<std::string>{name + ".exe", name + ".com",
-                                     name + ".bat", name + ".cmd"};
+                                     name + ".bat", name + ".cmd",};
 #else
   constexpr char separator = ':';
   const std::vector<std::string> executables{name};

@@ -4,9 +4,12 @@
 #include "common/stream_modes.h"
 #include "doctest/doctest.h"
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <ios>
 #include <iterator>
+#include <string>
 #include <string_view>
 
 namespace test_support {

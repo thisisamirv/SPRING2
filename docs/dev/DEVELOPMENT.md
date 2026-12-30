@@ -56,6 +56,9 @@ make valgrind    # Smoke tests under Valgrind
 
 These use separate `out/build/release`, `out/build/make-dev`, `out/build/make-fuzz`, and `out/build/make-bench` directories. Both lint targets cover `src`, `vendor`, `tests`, `tools/dev`, and `include`; clang-tidy checks headers under `include` explicitly, while other directories are scanned for source files. Install clang-tidy and cppcheck to run the corresponding targets. CMake presets remain available without GNU Make.
 
+Clang-tidy does not cache files with multiple compile commands: its dependency
+file may cover only one configuration.
+
 `make cppcheck` enables style checks, up to 12 host preprocessor configurations
 per file, and a separate ARM64 configuration for the current host OS. It excludes
 `CMakeFiles` directories. The additional configurations can be slow and may

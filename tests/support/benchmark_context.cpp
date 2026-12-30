@@ -1,6 +1,11 @@
 #include "benchmark_context.h"
+#include "common/environment.h"
+#include "measured_process.h"
 
-#include <cstdlib>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
 
 #ifndef SPRING_BENCH_ROOT_DIR
 #define SPRING_BENCH_ROOT_DIR "."
@@ -13,11 +18,11 @@ auto root_dir() -> fs::path {
 }
 
 auto env_value(const char *name) -> std::optional<std::string> {
-  const char *value = std::getenv(name);
-  if (value == nullptr || *value == '\0') {
+  auto value = spring::read_environment_variable(name);
+  if (!value || value->empty()) {
     return std::nullopt;
   }
-  return std::string(value);
+  return value;
 }
 
 auto env_or(const char *name, const std::string &fallback) -> std::string {
@@ -51,8 +56,9 @@ void ensure_spring_binary(const fs::path &binary) {
     return;
   }
   const std::string build = (root_dir() / "out" / "build").string();
-  std::vector<std::string> configure{"cmake", "-S", root_dir().string(), "-B",
-                                     build};
+  std::vector<std::string> configure{
+      "cmake", "-S", root_dir().string(), "-B", build,
+  };
   if (find_executable("ninja")) {
     configure.insert(configure.end(), {"-G", "Ninja"});
   }

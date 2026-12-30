@@ -4,8 +4,11 @@
 #include "doctest/doctest.h"
 #include "test_file_io.h"
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <new>
+#include <string>
 #include <system_error>
 #include <utility>
 

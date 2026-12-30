@@ -24,9 +24,9 @@ constexpr unsigned kMaxQualityScore = 94;
 } // namespace
 
 auto to_ascii_lowercase(std::string value) -> std::string {
-  std::transform(
-      value.begin(), value.end(), value.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  std::ranges::transform(value, value.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
   return value;
 }
 

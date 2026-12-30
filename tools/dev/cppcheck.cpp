@@ -1,35 +1,45 @@
+#include "environment.h"
 #include "executable.h"
 #include "platform.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cstdlib>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
+
+#include <consoleapi.h>
+#include <minwindef.h>
+#include <stringapiset.h>
+#include <winnls.h>
 #endif
 
 namespace {
 namespace fs = std::filesystem;
 
-enum class AnalysisMode { standard, deep_host, deep_arm64 };
+enum class AnalysisMode : std::uint8_t { standard, deep_host, deep_arm64 };
 
 auto cppcheck_path() -> fs::path {
-  const char *configured = std::getenv("CPPCHECK");
-  const bool has_configured = configured != nullptr && *configured != '\0';
-  const std::string name = has_configured ? configured : "cppcheck";
+  const auto configured = spring::read_environment_variable("CPPCHECK");
+  const bool has_configured = configured && !configured->empty();
+  const std::string name = has_configured ? *configured : "cppcheck";
   const auto result = has_configured && fs::is_regular_file(name)
                           ? std::optional<fs::path>(fs::absolute(name))
                           : spring::dev::find_executable(name);
@@ -41,9 +51,9 @@ auto cppcheck_path() -> fs::path {
   return *result;
 }
 
-auto build_command(const fs::path &cppcheck, const fs::path &root,
-                   const std::vector<fs::path> &targets, AnalysisMode mode)
-    -> std::vector<std::string> {
+auto build_command(const fs::path &cppcheck,
+                   const std::vector<fs::path> &targets, const fs::path &root,
+                   AnalysisMode mode) -> std::vector<std::string> {
   std::vector<std::string> command{
       cppcheck.string(),
       "--quiet",
@@ -70,6 +80,10 @@ auto build_command(const fs::path &cppcheck, const fs::path &root,
 #endif
       "--suppress=missingIncludeSystem",
   };
+  const std::string doctest =
+      (root / "tests/support/doctest/doctest.h").generic_string();
+  // Doctest relies on implicit conversions.
+  command.push_back("--suppress=noExplicitConstructor:" + doctest);
   if (mode != AnalysisMode::standard) {
     command.emplace_back("-DMAX_WBITS=15");
     command.emplace_back("-UDOCTEST_CONFIG_DISABLE");
@@ -132,13 +146,13 @@ auto build_command(const fs::path &cppcheck, const fs::path &root,
         exclusions.push_back(entry.path());
       }
     }
-    std::sort(exclusions.begin(), exclusions.end());
-    std::transform(exclusions.begin(), exclusions.end(),
-                   std::back_inserter(command),
-                   [](const auto &entry) { return "-i" + entry.string(); });
+    std::ranges::sort(exclusions);
+    std::ranges::transform(
+        exclusions, std::back_inserter(command),
+        [](const auto &entry) { return "-i" + entry.string(); });
   }
-  std::transform(targets.begin(), targets.end(), std::back_inserter(command),
-                 [](const auto &target) { return target.string(); });
+  std::ranges::transform(targets, std::back_inserter(command),
+                         [](const auto &target) { return target.string(); });
   return command;
 }
 
@@ -184,7 +198,7 @@ auto to_oem(const std::string &text) -> std::string {
   const int bytes =
       WideCharToMultiByte(code_page, WC_NO_BEST_FIT_CHARS, wide.data(), count,
                           nullptr, 0, nullptr, &substituted);
-  if (bytes == 0 || substituted) {
+  if (bytes == 0 || substituted != 0) {
     throw std::runtime_error("A batch command argument cannot be represented "
                              "in the console code page.");
   }
@@ -192,7 +206,7 @@ auto to_oem(const std::string &text) -> std::string {
   if (WideCharToMultiByte(code_page, WC_NO_BEST_FIT_CHARS, wide.data(), count,
                           encoded.data(), bytes, nullptr,
                           &substituted) != bytes ||
-      substituted) {
+      substituted != 0) {
     throw std::runtime_error("Cannot encode batch command.");
   }
   return encoded;
@@ -201,11 +215,13 @@ auto to_oem(const std::string &text) -> std::string {
 class TemporaryBatch {
 public:
   TemporaryBatch() {
+    constexpr unsigned int kMaxAttempts = 100;
     const auto temp = fs::temp_directory_path();
-    for (unsigned index = 0; index < 100; ++index) {
+    for (unsigned index = 0; index < kMaxAttempts; ++index) {
       directory_ = temp / ("spring-cppcheck-" +
                            std::to_string(spring::platform::process_id()) +
                            "-" + std::to_string(index));
+      path_ = directory_ / "run.cmd";
       const auto created =
           spring::platform::create_private_directory(directory_);
       if (created.created && !created.permission_failed) {
@@ -220,27 +236,31 @@ public:
   }
   TemporaryBatch(const TemporaryBatch &) = delete;
   auto operator=(const TemporaryBatch &) -> TemporaryBatch & = delete;
+  TemporaryBatch(TemporaryBatch &&) = delete;
+  auto operator=(TemporaryBatch &&) -> TemporaryBatch & = delete;
   ~TemporaryBatch() {
     std::error_code file_error;
     std::error_code directory_error;
-    fs::remove(path(), file_error);
+    fs::remove(path_, file_error);
     fs::remove(directory_, directory_error);
     if (file_error || directory_error) {
-      std::cerr << "Cannot remove temporary cppcheck batch files: "
-                << (file_error ? file_error.message()
-                               : directory_error.message())
-                << '\n';
+      // Destructors must not throw while reporting cleanup failures.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+      static_cast<void>(std::fprintf(
+          stderr, "Cannot remove temporary cppcheck batch files: %d\n",
+          (file_error ? file_error : directory_error).value()));
     }
   }
-  [[nodiscard]] auto path() const -> fs::path { return directory_ / "run.cmd"; }
+  [[nodiscard]] auto path() const -> const fs::path & { return path_; }
 
 private:
   fs::path directory_;
+  fs::path path_;
 };
 
 auto run_batch(const std::vector<std::string> &command)
     -> spring::platform::ProcessResult {
-  TemporaryBatch batch;
+  const TemporaryBatch batch;
   const std::string path = batch.path().string();
   if (path.find_first_of("%!") != std::string::npos) {
     throw std::runtime_error("The temporary directory cannot contain '%' or "
@@ -260,9 +280,9 @@ auto run_batch(const std::vector<std::string> &command)
   if (!output) {
     throw std::runtime_error("Cannot write temporary cppcheck batch file.");
   }
-  const char *comspec = std::getenv("COMSPEC");
+  const auto comspec = spring::read_environment_variable("COMSPEC");
   const auto interpreter = spring::dev::find_executable(
-      comspec != nullptr && *comspec != '\0' ? comspec : "cmd");
+      comspec && !comspec->empty() ? *comspec : "cmd");
   if (!interpreter) {
     throw std::runtime_error("Cannot find the Windows command interpreter.");
   }
@@ -275,9 +295,9 @@ auto run_cppcheck(const std::vector<std::string> &command)
     -> spring::platform::ProcessResult {
 #ifdef _WIN32
   std::string extension = fs::path(command.front()).extension().string();
-  std::transform(
-      extension.begin(), extension.end(), extension.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  std::ranges::transform(extension, extension.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
   if (extension == ".bat" || extension == ".cmd") {
     return run_batch(command);
   }
@@ -286,17 +306,20 @@ auto run_cppcheck(const std::vector<std::string> &command)
 }
 } // namespace
 
+// The standard main signature requires mutable argv.
+// NOLINTNEXTLINE(misc-const-correctness)
 auto main(int argc, char **argv) -> int {
   try {
     const fs::path root(SPRING_DEV_ROOT_DIR);
     const fs::path cppcheck = cppcheck_path();
     std::vector<fs::path> targets;
     bool deep = false;
-    for (int index = 1; index < argc; ++index) {
-      if (std::string(argv[index]) == "--deep") {
+    const auto arguments = std::span(argv, static_cast<std::size_t>(argc));
+    for (const char *argument : arguments.subspan(arguments.empty() ? 0 : 1)) {
+      if (std::string(argument) == "--deep") {
         deep = true;
       } else {
-        targets.push_back(fs::weakly_canonical(root / argv[index]));
+        targets.push_back(fs::weakly_canonical(root / argument));
       }
     }
     if (targets.empty()) {
@@ -305,9 +328,10 @@ auto main(int argc, char **argv) -> int {
     fs::current_path(root);
     const auto run = [&](AnalysisMode mode, const char *description) {
       std::cout << "Running cppcheck " << description << "on " << targets.size()
-                << " targets..." << std::endl;
+                << " targets...\n"
+                << std::flush;
       const auto result =
-          run_cppcheck(build_command(cppcheck, root, targets, mode));
+          run_cppcheck(build_command(cppcheck, targets, root, mode));
       if (!result.launch_error.empty()) {
         std::cerr << result.launch_error << '\n';
       }
@@ -320,7 +344,11 @@ auto main(int argc, char **argv) -> int {
     const int arm_status = run(AnalysisMode::deep_arm64, "(ARM64) ");
     return host_status != 0 ? host_status : arm_status;
   } catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("cppcheck: unknown error\n", stderr));
     return 1;
   }
 }

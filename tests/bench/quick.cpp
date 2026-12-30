@@ -4,6 +4,12 @@
 #include "benchmark_context.h"
 #include "sequence_files.h"
 
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
 namespace spring::bench {
 
 using test_support::fastq_match;
@@ -34,15 +40,32 @@ auto run_quick(const std::vector<std::string> &args) -> int {
 
   RunOptions options;
   options.log_path = base / "logs" / (stem + ".compress.log");
-  const CommandMetrics compression =
-      run_process({binary.string(), "-c", "--R1", input.string(), "-o",
-                   archive.string(), "-t", threads, "-q", "lossless"},
-                  options);
+  const CommandMetrics compression = run_process(
+      {
+          binary.string(),
+          "-c",
+          "--R1",
+          input.string(),
+          "-o",
+          archive.string(),
+          "-t",
+          threads,
+          "-q",
+          "lossless",
+      },
+      options);
   options.log_path = base / "logs" / (stem + ".decompress.log");
-  const CommandMetrics decompression =
-      run_process({binary.string(), "-d", "--unzip", "-i", archive.string(),
-                   "-o", restored.string()},
-                  options);
+  const CommandMetrics decompression = run_process(
+      {
+          binary.string(),
+          "-d",
+          "--unzip",
+          "-i",
+          archive.string(),
+          "-o",
+          restored.string(),
+      },
+      options);
   const bool matched = fastq_match({input}, {restored});
   print_line(
       "Compressed size: " +

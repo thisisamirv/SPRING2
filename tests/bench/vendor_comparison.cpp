@@ -10,16 +10,27 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <ios>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <random>
 #include <set>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/utsname.h>
@@ -35,8 +46,16 @@ using test_support::Json;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::array<std::string_view, 7> kLibraries{
-    "libbsc", "libsais", "libdeflate", "zlib", "pthash", "bits", "xxhash"};
+    "libbsc", "libsais", "libdeflate", "zlib", "pthash", "bits", "xxhash",
+};
 constexpr double kTolerance = 1e-12;
+constexpr std::int64_t kKibibyte = 1024;
+constexpr std::int64_t kMebibyte = kKibibyte * kKibibyte;
+constexpr std::int64_t kMaxInputBytes = 16 * kMebibyte;
+constexpr int kMaxSamples = 31;
+constexpr double kMinSeconds = 0.001;
+constexpr double kMaxSeconds = 10;
+constexpr int kMaxTempAttempts = 128;
 
 struct Options {
   std::vector<std::string> libraries;
@@ -44,7 +63,7 @@ struct Options {
   fs::path output;
   double seconds = 0.2;
   int samples = 5;
-  std::int64_t size = 1024 * 1024;
+  std::int64_t size = kMebibyte;
   double budget = 300;
   bool update_baseline = false;
 };
@@ -94,23 +113,22 @@ auto parse_options(const std::vector<std::string> &args) -> Options {
   Options options;
   options.baseline = default_baseline();
   for (std::size_t index = 0; index < args.size(); ++index) {
-    const std::string &arg = args[index];
+    const std::string &arg = args.at(index);
     if (arg == "--update-baseline") {
       options.update_baseline = true;
       continue;
     }
     if (!arg.starts_with("--")) {
-      require(std::find(kLibraries.begin(), kLibraries.end(), arg) !=
-                  kLibraries.end(),
+      require(std::ranges::find(kLibraries, arg) != kLibraries.end(),
               "Unknown library: " + arg);
-      require(std::find(options.libraries.begin(), options.libraries.end(),
-                        arg) == options.libraries.end(),
+      require(std::ranges::find(options.libraries, arg) ==
+                  options.libraries.end(),
               "Libraries must not be repeated: " + arg);
       options.libraries.push_back(arg);
       continue;
     }
     require(index + 1 < args.size(), "Missing value for " + arg);
-    const std::string &value = args[++index];
+    const std::string &value = args.at(++index);
     if (arg == "--baseline") {
       options.baseline = value;
     } else if (arg == "--output") {
@@ -123,15 +141,16 @@ auto parse_options(const std::vector<std::string> &args) -> Options {
       options.size = integer_number(value, arg);
     } else if (arg == "--samples") {
       const auto count = integer_number(value, arg);
-      require(count >= 1 && count <= 31, "--samples must be between 1 and 31");
+      require(count >= 1 && count <= kMaxSamples,
+              "--samples must be between 1 and 31");
       options.samples = static_cast<int>(count);
     } else {
       throw std::runtime_error("Unknown option: " + arg);
     }
   }
-  require(options.seconds >= 0.001 && options.seconds <= 10,
+  require(options.seconds >= kMinSeconds && options.seconds <= kMaxSeconds,
           "--seconds must be between 0.001 and 10");
-  require(options.size >= 1024 && options.size <= 16 * 1024 * 1024,
+  require(options.size >= kKibibyte && options.size <= kMaxInputBytes,
           "--size must be between 1024 and 16777216 bytes");
   require(options.budget > 0, "--budget must be finite and positive");
   if (options.libraries.empty()) {
@@ -153,7 +172,7 @@ auto parse_options(const std::vector<std::string> &args) -> Options {
 }
 
 auto read_file(const fs::path &path) -> std::string {
-  std::ifstream input(path, std::ios::binary);
+  const std::ifstream input(path, std::ios::binary);
   if (!input) {
     throw std::runtime_error("Cannot read " + path.string());
   }
@@ -177,7 +196,7 @@ auto utc_now() -> std::string {
     throw std::runtime_error("Cannot obtain UTC time.");
   }
 #endif
-  std::array<char, 32> text{};
+  std::array<char, sizeof("YYYY-MM-DDTHH:MM:SS+00:00")> text{};
   require(std::strftime(text.data(), text.size(), "%Y-%m-%dT%H:%M:%S+00:00",
                         &parts) != 0,
           "Cannot format UTC time.");
@@ -186,8 +205,11 @@ auto utc_now() -> std::string {
 
 auto host_info() -> std::array<std::string, 3> {
 #ifdef _WIN32
-  return {"Windows", spring::bench::env_or("PROCESSOR_ARCHITECTURE", ""),
-          spring::bench::env_or("PROCESSOR_IDENTIFIER", "")};
+  return {
+      "Windows",
+      spring::bench::env_or("PROCESSOR_ARCHITECTURE", ""),
+      spring::bench::env_or("PROCESSOR_IDENTIFIER", ""),
+  };
 #else
   utsname info{};
   if (uname(&info) != 0) {
@@ -209,7 +231,7 @@ auto cache_values(const fs::path &build_dir)
     }
     const auto colon = line.find(':');
     const auto equals = line.find('=');
-    if (!line.empty() && line[0] != '#' && !line.starts_with("//") &&
+    if (!line.empty() && line.front() != '#' && !line.starts_with("//") &&
         colon != std::string::npos && equals != std::string::npos &&
         colon < equals) {
       cache[line.substr(0, colon)] = line.substr(equals + 1);
@@ -268,29 +290,30 @@ auto fingerprints() -> Json {
   }
   collect_files(files, root() / "vendor" / "tables", ".inc");
   collect_files(files, directory(), ".cpp");
-  for (const fs::path &path :
-       {root() / "tests" / "support" / "measurement.hpp",
-        root() / "cmake" / "Benchmarks.cmake",
-        root() / "cmake" / "Compiler.cmake",
-        root() / "cmake" / "Vendors.cmake",
-        root() / "src" / "common" / "pthash_windefs.h",
-        root() / "tests" / "bench" / "benchmark_commands.h",
-        root() / "tests" / "support" / "benchmark_context.h",
-        root() / "tests" / "support" / "benchmark_context.cpp",
-        root() / "tests" / "support" / "benchmark_inputs.h",
-        root() / "tests" / "support" / "benchmark_inputs.cpp",
-        root() / "tests" / "support" / "json.h",
-        root() / "tests" / "support" / "json.cpp",
-        root() / "tests" / "support" / "log_timings.h",
-        root() / "tests" / "support" / "log_timings.cpp",
-        root() / "tests" / "support" / "measured_process.h",
-        root() / "tests" / "support" / "measured_process.cpp",
-        root() / "tests" / "support" / "sequence_files.h",
-        root() / "tests" / "support" / "sequence_files.cpp",
-        root() / "tests" / "support" / "display_format.h",
-        root() / "src" / "common" / "json_writer.h",
-        root() / "src" / "archive" / "sha256.cpp",
-        root() / "src" / "archive" / "sha256.h"}) {
+  for (const fs::path &path : {
+           root() / "tests" / "support" / "measurement.hpp",
+           root() / "cmake" / "Benchmarks.cmake",
+           root() / "cmake" / "Compiler.cmake",
+           root() / "cmake" / "Vendors.cmake",
+           root() / "src" / "common" / "pthash_windefs.h",
+           root() / "tests" / "bench" / "benchmark_commands.h",
+           root() / "tests" / "support" / "benchmark_context.h",
+           root() / "tests" / "support" / "benchmark_context.cpp",
+           root() / "tests" / "support" / "benchmark_inputs.h",
+           root() / "tests" / "support" / "benchmark_inputs.cpp",
+           root() / "tests" / "support" / "json.h",
+           root() / "tests" / "support" / "json.cpp",
+           root() / "tests" / "support" / "log_timings.h",
+           root() / "tests" / "support" / "log_timings.cpp",
+           root() / "tests" / "support" / "measured_process.h",
+           root() / "tests" / "support" / "measured_process.cpp",
+           root() / "tests" / "support" / "sequence_files.h",
+           root() / "tests" / "support" / "sequence_files.cpp",
+           root() / "tests" / "support" / "display_format.h",
+           root() / "src" / "common" / "json_writer.h",
+           root() / "src" / "archive" / "sha256.cpp",
+           root() / "src" / "archive" / "sha256.h",
+       }) {
     require(fs::is_regular_file(path),
             "Missing benchmark source: " + path.string());
     files.insert(path);
@@ -319,14 +342,15 @@ auto compile_commands(const fs::path &build_dir) -> Json {
   const fs::path path = build_dir / "compile_commands.json";
   Json::Array commands;
   if (!fs::exists(path)) {
-    return {std::move(commands)};
+    return Json(std::move(commands));
   }
   const Json document = Json::parse(read_file(path));
   for (const Json &entry : document.items()) {
     std::string command = entry.at("command").string();
     for (const auto &[original, replacement] :
          std::array<std::pair<fs::path, std::string>, 3>{
-             std::pair{build_dir, "<BUILD>"}, std::pair{root(), "<REPO>"},
+             std::pair{build_dir, "<BUILD>"},
+             std::pair{root(), "<REPO>"},
              std::pair{fs::path(spring::bench::env_or(
 #ifdef _WIN32
                            "USERPROFILE",
@@ -334,7 +358,8 @@ auto compile_commands(const fs::path &build_dir) -> Json {
                            "HOME",
 #endif
                            "")),
-                       "<HOME>"}}) {
+                       "<HOME>"},
+         }) {
       replace_all(command, original.string(), replacement);
       replace_all(command, original.generic_string(), replacement);
     }
@@ -345,27 +370,34 @@ auto compile_commands(const fs::path &build_dir) -> Json {
         .set("command", command);
     commands.push_back(std::move(item));
   }
-  return {std::move(commands)};
+  return Json(std::move(commands));
 }
 
 auto metadata(const fs::path &build_dir) -> Json {
   const auto cache = cache_values(build_dir);
   const auto host = host_info();
   Json cmake = Json::object();
-  for (const std::string key :
-       {"CMAKE_BUILD_TYPE", "CMAKE_GENERATOR", "CMAKE_C_FLAGS",
-        "CMAKE_CXX_FLAGS", "CMAKE_C_FLAGS_RELEASE", "CMAKE_CXX_FLAGS_RELEASE",
-        "spring_optimize_for_native", "spring_optimize_for_portability",
-        "SPRING_ENABLE_IPO", "SPRING_STATIC_RUNTIMES"}) {
+  for (const std::string key : {
+           "CMAKE_BUILD_TYPE",
+           "CMAKE_GENERATOR",
+           "CMAKE_C_FLAGS",
+           "CMAKE_CXX_FLAGS",
+           "CMAKE_C_FLAGS_RELEASE",
+           "CMAKE_CXX_FLAGS_RELEASE",
+           "spring_optimize_for_native",
+           "spring_optimize_for_portability",
+           "SPRING_ENABLE_IPO",
+           "SPRING_STATIC_RUNTIMES",
+       }) {
     if (const auto found = cache.find(key); found != cache.end()) {
       cmake.set(key, found->second);
     }
   }
   Json result = Json::object();
   result.set("utc", utc_now())
-      .set("os", host[0])
-      .set("machine", host[1])
-      .set("processor", host[2])
+      .set("os", host.at(0))
+      .set("machine", host.at(1))
+      .set("processor", host.at(2))
       .set("runner", "C++")
       .set("compiler", compiler_info(build_dir))
       .set("cmake", std::move(cmake))
@@ -406,11 +438,11 @@ void validate_case(const Json &row, const std::string &library,
         library + ": inconsistent throughput");
     rates.push_back(rate);
   }
-  std::sort(rates.begin(), rates.end());
+  std::ranges::sort(rates);
   const std::size_t middle = rates.size() / 2;
   const double median = rates.size() % 2 == 0
-                            ? (rates[middle - 1] + rates[middle]) / 2
-                            : rates[middle];
+                            ? (rates.at(middle - 1) + rates.at(middle)) / 2
+                            : rates.at(middle);
   require(close_enough(row.at("min_rate").number(), rates.front()) &&
               close_enough(row.at("max_rate").number(), rates.back()) &&
               close_enough(row.at("median_rate").number(), median),
@@ -418,8 +450,8 @@ void validate_case(const Json &row, const std::string &library,
 }
 
 struct BaselineCase {
-  BaselineCase(const std::string &case_unit, double case_rate)
-      : unit(case_unit), rate(case_rate) {}
+  BaselineCase(std::string case_unit, double case_rate)
+      : unit(std::move(case_unit)), rate(case_rate) {}
 
   std::string unit;
   double rate;
@@ -481,7 +513,7 @@ void print_comparison(const Json &row, const std::string &library,
     std::cout << " (baseline unit differs: " << previous->second.unit << ")\n";
     return;
   }
-  const double difference = (rate / previous->second.rate - 1.0) * 100.0;
+  const double difference = ((rate / previous->second.rate) - 1.0) * 100.0;
   std::cout << " (baseline " << previous->second.rate << ' ' << unit << ", "
             << std::showpos << std::setprecision(2) << difference << "%)"
             << std::noshowpos << '\n';
@@ -491,7 +523,7 @@ class TemporaryStderr {
 public:
   explicit TemporaryStderr(const fs::path &parent = fs::temp_directory_path()) {
     std::random_device random;
-    for (int attempt = 0; attempt < 128; ++attempt) {
+    for (int attempt = 0; attempt < kMaxTempAttempts; ++attempt) {
       path_ = parent / ("spring-vendor-bench-" + std::to_string(random()) +
                         "-" + std::to_string(attempt));
       std::error_code error;
@@ -507,16 +539,24 @@ public:
   }
   TemporaryStderr(const TemporaryStderr &) = delete;
   auto operator=(const TemporaryStderr &) -> TemporaryStderr & = delete;
+  TemporaryStderr(TemporaryStderr &&) = delete;
+  auto operator=(TemporaryStderr &&) -> TemporaryStderr & = delete;
   ~TemporaryStderr() {
-    std::error_code error;
-    fs::remove(file(), error);
-    if (error) {
-      std::cerr << "Cannot remove " << file() << ": " << error.message()
-                << '\n';
-    }
-    fs::remove(path_, error);
-    if (error) {
-      std::cerr << "Cannot remove " << path_ << ": " << error.message() << '\n';
+    try {
+      std::error_code error;
+      fs::remove(file(), error);
+      if (error) {
+        std::cerr << "Cannot remove " << file() << ": " << error.message()
+                  << '\n';
+      }
+      fs::remove(path_, error);
+      if (error) {
+        std::cerr << "Cannot remove " << path_ << ": " << error.message()
+                  << '\n';
+      }
+    } catch (...) {
+      static_cast<void>(
+          std::fputs("Cannot remove benchmark temporary files.\n", stderr));
     }
   }
   [[nodiscard]] auto file() const -> fs::path { return path_ / "stderr.txt"; }
@@ -567,23 +607,30 @@ void measure(const Options &options) {
   }
   const auto start = Clock::now();
   try {
-    TemporaryStderr stderr_file;
+    const TemporaryStderr stderr_file;
     for (const auto &library : options.libraries) {
       const double remaining = options.budget - elapsed(start);
       require(remaining > 0, "Total benchmark run budget exhausted.");
       const fs::path binary = SPRING_VENDOR_BENCH_EXECUTABLE;
-      std::cout << "Measuring " << library << " ..." << std::endl;
+      std::cout << "Measuring " << library << " ...\n" << std::flush;
       RunOptions run_options;
       run_options.echo = false;
       run_options.timeout_seconds = remaining;
       run_options.stderr_path = stderr_file.file();
       spring::bench::CommandMetrics completed;
       try {
-        completed = run_process({binary.string(), library, "--seconds",
-                                 precise_number(options.seconds), "--samples",
-                                 std::to_string(options.samples), "--size",
-                                 std::to_string(options.size)},
-                                run_options);
+        completed = run_process(
+            {
+                binary.string(),
+                library,
+                "--seconds",
+                precise_number(options.seconds),
+                "--samples",
+                std::to_string(options.samples),
+                "--size",
+                std::to_string(options.size),
+            },
+            run_options);
       } catch (const CommandError &error) {
         std::cerr << error.output();
         print_stderr(stderr_file.file());
@@ -638,7 +685,7 @@ void measure(const Options &options) {
   }
   if (options.update_baseline) {
     fs::create_directories(options.baseline.parent_path());
-    TemporaryStderr temporary(options.baseline.parent_path());
+    const TemporaryStderr temporary(options.baseline.parent_path());
     results.save(temporary.file(), kPrecision);
     fs::rename(temporary.file(), options.baseline);
     std::cout << "Updated baseline " << options.baseline.string() << '\n';

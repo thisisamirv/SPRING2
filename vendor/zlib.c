@@ -400,6 +400,8 @@ static unsigned long crc32_generic(unsigned long crc,
     z_crc_t endian = 0;
 
     endian = 1;
+    // Both branches are required on targets with different byte order.
+    // cppcheck-suppress knownConditionTrueFalse
     if (*((unsigned char *)(&endian))) {
       return crc32_little(crc, buf, len);
     }
@@ -1128,9 +1130,6 @@ static void inflate_fast(z_streamp strm, unsigned start) {
   code const FAR *dcode = 0;
   unsigned lmask = 0;
   unsigned dmask = 0;
-  code const *here;
-  unsigned op;
-
   unsigned len = 0;
   unsigned dist = 0;
 
@@ -1162,9 +1161,9 @@ static void inflate_fast(z_streamp strm, unsigned start) {
     hold |= inflate_load_le64(in) << bits;
     in += (INFLATE_BITS_MAX - bits) >> 3U;
     bits |= (unsigned)INFLATE_BITS_REFILLED;
-    here = lcode + (hold & lmask);
+    code const *here = lcode + (hold & lmask);
+    unsigned op = (unsigned)here->bits;
   dolen:
-    op = (unsigned)here->bits;
     hold >>= op;
     bits -= op;
     op = (unsigned)here->op;
@@ -1227,6 +1226,7 @@ static void inflate_fast(z_streamp strm, unsigned start) {
       }
     } else if ((op & INFLATE_OP_TERMINAL) == 0U) {
       here = lcode + here->val + (hold & ((1U << op) - 1));
+      op = (unsigned)here->bits;
       goto dolen;
     } else if (op & INFLATE_OP_END) {
       Tracevv((stderr, "inflate:         end of block\n"));

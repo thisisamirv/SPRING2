@@ -5,7 +5,9 @@
 #define NOMINMAX
 #endif
 #include <winsock2.h>
-#include <ws2tcpip.h>
+
+#include <inaddr.h>
+#include <minwindef.h>
 #else
 #include <arpa/inet.h>
 #include <pthread.h>
@@ -23,6 +25,7 @@
 #include "../../src/archive/inspection/sra_metadata.h"
 #include "../../src/archive/sha256.h"
 #include "../../src/common/bounded_access.h"
+#include "../../src/common/core_utils.h"
 #include "../../src/common/params.h"
 #include "../../src/decompression/archive_record_reconstruction.h"
 #include "../../src/decompression/workflow/archive_decompression_plan.h"
@@ -47,6 +50,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
+#include <iterator>
 #ifdef __linux__
 #include <memory>
 #endif
@@ -119,6 +123,19 @@ TEST_CASE("HTTP URL parser separates authority and request target") {
   CHECK_FALSE(
       httplib::detail::parse_url("https://user@example.org", components));
   CHECK_FALSE(httplib::detail::parse_url("https://[::1", components));
+}
+
+TEST_CASE("HTTP numeric parse results default to failure") {
+  const httplib::detail::from_chars_result<double> result;
+  CHECK(result.parsed_chars == 0);
+  CHECK(result.ec == std::errc::invalid_argument);
+}
+
+TEST_CASE("HTTP encoding selection rejects unsupported compression") {
+  httplib::Request request;
+  request.set_header("Accept-Encoding", "gzip, br;q=0.8");
+  CHECK(httplib::detail::encoding_type(request, "text/plain") ==
+        httplib::detail::EncodingType::None);
 }
 
 TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
@@ -332,12 +349,15 @@ TEST_CASE("SHA-256 matches NIST empty and abc digests") {
 TEST_CASE("SHA-256 accelerated and portable paths agree on split input") {
   constexpr size_t kPayloadBytes = 4099;
   constexpr uint32_t kXorshiftSeed = 2463534242U;
+  constexpr unsigned int kXorshiftFirst = 13;
+  constexpr unsigned int kXorshiftSecond = 17;
+  constexpr unsigned int kXorshiftThird = 5;
   std::string payload(kPayloadBytes, '\0');
   uint32_t state = kXorshiftSeed;
   for (char &value : payload) {
-    state ^= state << 13U;
-    state ^= state >> 17U;
-    state ^= state << 5U;
+    state ^= state << kXorshiftFirst;
+    state ^= state >> kXorshiftSecond;
+    state ^= state << kXorshiftThird;
     value = static_cast<char>(state);
   }
   // Lengths around the 55/56/64-byte padding and block boundaries.
@@ -479,7 +499,7 @@ TEST_CASE("Parallel integrity verification preserves serial results") {
   files[spring::kIntegrityManifestName] = spring::serialize_integrity_manifest(
       spring::build_integrity_manifest_from_memory(files));
 
-  const auto check_results = [&]() {
+  const auto check_results = [&] {
     const auto serial = spring::verify_archive_integrity(files, 1);
     const auto parallel = spring::verify_archive_integrity(files, 4);
     CHECK(parallel.status == serial.status);
@@ -521,6 +541,11 @@ constexpr int kSampleLongReadsPerBlock = 45;
 constexpr uint32_t kSampleNumReads = 100;
 constexpr uint32_t kSampleCleanReadsPerMate = 50;
 constexpr uint32_t kSampleMaxReadLength = 151;
+constexpr int kSampleCompressionLevel = 6;
+constexpr int kSamplePairedIdCode = 7;
+constexpr uint32_t kSampleSequenceCrc0 = 11;
+constexpr uint32_t kSampleSequenceCrc1 = 22;
+constexpr uint32_t kSampleQualityCrc0 = 33;
 constexpr uint32_t kSampleQualityCrc1 = 44;
 constexpr uint32_t kSampleIdCrc0 = 55;
 constexpr uint32_t kSampleIdCrc1 = 66;
@@ -545,7 +570,7 @@ auto make_sample_params() -> spring::compression_params {
   cp.encoding.preserve_id = true;
   cp.encoding.long_flag = false;
   cp.encoding.num_thr = 4;
-  cp.encoding.compression_level = 6;
+  cp.encoding.compression_level = kSampleCompressionLevel;
   cp.encoding.num_reads_per_block = kSampleReadsPerBlock;
   cp.encoding.num_reads_per_block_long = kSampleLongReadsPerBlock;
   cp.encoding.fasta_mode = false;
@@ -556,7 +581,7 @@ auto make_sample_params() -> spring::compression_params {
   cp.read_info.num_reads_clean[0] = kSampleCleanReadsPerMate;
   cp.read_info.num_reads_clean[1] = kSampleCleanReadsPerMate;
   cp.read_info.max_readlen = kSampleMaxReadLength;
-  cp.read_info.paired_id_code = 7;
+  cp.read_info.paired_id_code = kSamplePairedIdCode;
   cp.read_info.paired_id_match = true;
   cp.read_info.input_filename_1 = "reads_1.fastq.gz";
   cp.read_info.input_filename_2 = "reads_2.fastq.gz";
@@ -564,9 +589,9 @@ auto make_sample_params() -> spring::compression_params {
   cp.read_info.assay = "rna";
   cp.read_info.assay_confidence = "high";
   cp.read_info.compressor_version = "1.0.0-rc.2";
-  cp.read_info.sequence_crc[0] = 11;
-  cp.read_info.sequence_crc[1] = 22;
-  cp.read_info.quality_crc[0] = 33;
+  cp.read_info.sequence_crc[0] = kSampleSequenceCrc0;
+  cp.read_info.sequence_crc[1] = kSampleSequenceCrc1;
+  cp.read_info.quality_crc[0] = kSampleQualityCrc0;
   cp.read_info.quality_crc[1] = kSampleQualityCrc1;
   cp.read_info.id_crc[0] = kSampleIdCrc0;
   cp.read_info.id_crc[1] = kSampleIdCrc1;
@@ -778,10 +803,6 @@ auto serialize_legacy_spring_raw_cp() -> std::string {
   write_byte(1, 1);
   write_byte(2, 1);
   write_byte(3, 1);
-  write_byte(4, 0);
-  write_byte(5, 0);
-  write_byte(6, 0);
-  write_byte(7, 0);
 
   const double reserved_qvz_ratio = 1.0;
   write_trivial(kReservedQvzRatioOffset, reserved_qvz_ratio);
@@ -878,12 +899,13 @@ TEST_CASE("Replacing a note preserves archive metadata format and fields") {
 }
 
 TEST_CASE("Format v2 rejects truncated extension trailer") {
+  constexpr size_t kTruncatedBytes = 8;
   const spring::compression_params cp = make_sample_params();
   std::string bytes = serialize_current_archive_metadata(cp);
   REQUIRE(bytes.size() > 20);
   // Chop the last few trailer bytes while leaving a still-valid length prefix
   // that claims more data than remains.
-  bytes.resize(bytes.size() - 8);
+  bytes.resize(bytes.size() - kTruncatedBytes);
 
   std::istringstream input(bytes, std::ios::binary);
   spring::compression_params parsed{};
@@ -925,6 +947,8 @@ TEST_CASE("Versioned metadata rejects bytes after the extension trailer") {
 }
 
 TEST_CASE("Format v1 rejects truncated metadata core and optional groups") {
+  constexpr size_t kCoreFixedBytes = 24;
+  constexpr size_t kOptionalGroupBytes = 5;
   const spring::compression_params cp = make_sample_params();
   const std::string v2 = serialize_current_archive_metadata(cp);
   const auto trailer = find_v2_trailer(v2);
@@ -937,7 +961,8 @@ TEST_CASE("Format v1 rejects truncated metadata core and optional groups") {
   };
 
   std::istringstream fields(v1, std::ios::binary);
-  fields.seekg(static_cast<std::streamoff>(trailer.length_position + 24));
+  fields.seekg(
+      static_cast<std::streamoff>(trailer.length_position + kCoreFixedBytes));
   for (int i = 0; i < 3; ++i) {
     static_cast<void>(spring::read_string(fields));
   }
@@ -947,10 +972,11 @@ TEST_CASE("Format v1 rejects truncated metadata core and optional groups") {
   const size_t group13 = group9 + 8;
   for (const size_t start : {group5, group9}) {
     prefix_expectations.push_back({.length = start, .valid = true});
-    for (size_t length = 1; length < 5; ++length) {
+    for (size_t length = 1; length < kOptionalGroupBytes; ++length) {
       prefix_expectations.push_back({.length = start + length, .valid = false});
     }
-    prefix_expectations.push_back({.length = start + 5, .valid = true});
+    prefix_expectations.push_back(
+        {.length = start + kOptionalGroupBytes, .valid = true});
   }
   prefix_expectations.push_back({.length = group13, .valid = true});
   for (size_t length = 1; length < 4; ++length) {
@@ -1249,7 +1275,7 @@ constexpr int kHttpNotFound = 404;
 constexpr int kHttpExpectationFailed = 417;
 #endif
 constexpr int kMetadataListenBacklog = 8;
-constexpr long kMetadataSelectPollMicroseconds = 100000;
+constexpr auto kMetadataSelectPollMicroseconds = 100000L;
 constexpr std::size_t kMetadataRequestBufferBytes = 1024;
 constexpr std::size_t kMetadataRequestLimitBytes = 8192;
 
@@ -1266,6 +1292,10 @@ public:
     }
   }
   ~socket_runtime() { WSACleanup(); }
+  socket_runtime(const socket_runtime &) = delete;
+  auto operator=(const socket_runtime &) -> socket_runtime & = delete;
+  socket_runtime(socket_runtime &&) = delete;
+  auto operator=(socket_runtime &&) -> socket_runtime & = delete;
 };
 #else
 using socket_type = int;
@@ -1284,7 +1314,9 @@ public:
   }
   socket_handle(const socket_handle &) = delete;
   auto operator=(const socket_handle &) -> socket_handle & = delete;
-  auto get() const -> socket_type { return value_; }
+  socket_handle(socket_handle &&) = delete;
+  auto operator=(socket_handle &&) -> socket_handle & = delete;
+  [[nodiscard]] auto get() const -> socket_type { return value_; }
 
 private:
   socket_type value_;
@@ -1292,7 +1324,15 @@ private:
 
 class metadata_server {
 public:
-  metadata_server() : listener_(socket(AF_INET, SOCK_STREAM, 0)) {
+  metadata_server()
+#ifdef _WIN32
+      : listener_(WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
+                             WSA_FLAG_OVERLAPPED)) {
+#elif defined(SOCK_CLOEXEC)
+      : listener_(socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
+#else
+      : listener_(socket(AF_INET, SOCK_STREAM, 0)) {
+#endif
     if (listener_.get() == invalid_socket) {
       throw std::runtime_error("Cannot create metadata test listener");
     }
@@ -1304,6 +1344,8 @@ public:
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // Socket APIs require the generic address pointer for IPv4 addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     if (bind(listener_.get(), reinterpret_cast<sockaddr *>(&address),
              sizeof(address)) != 0 ||
         listen(listener_.get(), kMetadataListenBacklog) != 0) {
@@ -1314,6 +1356,7 @@ public:
 #else
     socklen_t size = sizeof(address);
 #endif
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     if (getsockname(listener_.get(), reinterpret_cast<sockaddr *>(&address),
                     &size) != 0) {
       throw std::runtime_error("Cannot inspect metadata test listener");
@@ -1325,7 +1368,9 @@ public:
   ~metadata_server() { stop(); }
   metadata_server(const metadata_server &) = delete;
   auto operator=(const metadata_server &) -> metadata_server & = delete;
-  auto port() const -> unsigned short { return port_; }
+  metadata_server(metadata_server &&) = delete;
+  auto operator=(metadata_server &&) -> metadata_server & = delete;
+  auto port() const -> std::uint16_t { return port_; }
   auto error() const -> const std::string & { return error_; }
   auto waiting() const -> bool { return waiting_; }
   void stop() {
@@ -1350,10 +1395,17 @@ private:
       fd_set readable;
       FD_ZERO(&readable);
       FD_SET(listener_.get(), &readable);
-      timeval timeout{0, kMetadataSelectPollMicroseconds};
 #ifdef _WIN32
+      const timeval timeout{
+          .tv_sec = 0,
+          .tv_usec = kMetadataSelectPollMicroseconds,
+      };
       const auto ready = select(0, &readable, nullptr, nullptr, &timeout);
 #else
+      timeval timeout{
+          .tv_sec = 0,
+          .tv_usec = kMetadataSelectPollMicroseconds,
+      };
       const auto ready =
           select(listener_.get() + 1, &readable, nullptr, nullptr, &timeout);
 #endif
@@ -1364,14 +1416,14 @@ private:
       if (ready == 0) {
         continue;
       }
-      socket_handle peer(accept(listener_.get(), nullptr, nullptr));
+      const socket_handle peer(accept(listener_.get(), nullptr, nullptr));
       if (peer.get() == invalid_socket) {
         error_ = "Cannot accept metadata test connection";
         return;
       }
 #ifdef _WIN32
-      const DWORD milliseconds = 5000;
-      const auto *timeout_value = reinterpret_cast<const char *>(&milliseconds);
+      constexpr std::uint32_t milliseconds = 5000;
+      const auto *timeout_value = spring::byte_ptr(&milliseconds);
       const auto timeout_size = sizeof(milliseconds);
 #else
       const timeval io_timeout{5, 0};
@@ -1385,27 +1437,29 @@ private:
         error_ = "Cannot set metadata test timeouts";
         return;
       }
-      respond(peer.get());
+      respond(peer.get(), *this);
     }
   }
 
-  void respond(socket_type peer) {
+  static void respond(socket_type peer,
+                      [[maybe_unused]] metadata_server &server) {
     std::string request;
-    char buffer[kMetadataRequestBufferBytes];
+    std::array<char, kMetadataRequestBufferBytes> buffer{};
     while (request.find("\r\n\r\n") == std::string::npos &&
            request.size() < kMetadataRequestLimitBytes) {
-      const auto count = recv(peer, buffer, sizeof(buffer), 0);
+      const auto count =
+          recv(peer, buffer.data(), static_cast<int>(buffer.size()), 0);
       if (count <= 0 ||
-          (request.empty() && buffer[0] != 'G' && buffer[0] != 'P')) {
+          (request.empty() && buffer.front() != 'G' && buffer.front() != 'P')) {
         return;
       }
-      request.append(buffer, static_cast<std::size_t>(count));
+      request.append(buffer.data(), static_cast<std::size_t>(count));
     }
 #ifdef __linux__
     if (request.starts_with("GET /cross-redirect ")) {
       (void)send_all(peer, "HTTP/1.1 302 Found\r\nLocation: http://"
                            "redirect.test:" +
-                               std::to_string(port_) +
+                               std::to_string(server.port_) +
                                "/cross-redirect-next\r\nContent-Length: 0\r\n"
                                "Connection: close\r\n\r\n");
       return;
@@ -1413,14 +1467,14 @@ private:
     if (request.starts_with("GET /cross-redirect-next ")) {
       (void)send_all(peer, "HTTP/1.1 302 Found\r\nLocation: http://"
                            "127.0.0.1:" +
-                               std::to_string(port_) +
+                               std::to_string(server.port_) +
                                "/wait\r\nContent-Length: 0\r\n"
                                "Connection: close\r\n\r\n");
       return;
     }
     if (request.starts_with("GET /wait ")) {
-      waiting_ = true;
-      (void)recv(peer, buffer, sizeof(buffer), 0);
+      server.waiting_ = true;
+      (void)recv(peer, buffer.data(), static_cast<int>(buffer.size()), 0);
       return;
     }
     if (request.starts_with("POST /continue ")) {
@@ -1429,11 +1483,12 @@ private:
       }
       const auto body_start = request.find("\r\n\r\n") + 4;
       while (request.size() - body_start < 7) {
-        const auto count = recv(peer, buffer, sizeof(buffer), 0);
+        const auto count =
+            recv(peer, buffer.data(), static_cast<int>(buffer.size()), 0);
         if (count <= 0) {
           return;
         }
-        request.append(buffer, static_cast<std::size_t>(count));
+        request.append(buffer.data(), static_cast<std::size_t>(count));
       }
       if (request.substr(body_start) != "payload") {
         return;
@@ -1454,10 +1509,12 @@ private:
     } else {
       body = "metadata";
     }
-    std::string response = redirect
-                               ? "HTTP/1.1 302 Found\r\nLocation: /normal\r\n"
-                           : missing ? "HTTP/1.1 404 Not Found\r\n"
-                                     : "HTTP/1.1 200 OK\r\n";
+    std::string response = "HTTP/1.1 200 OK\r\n";
+    if (redirect) {
+      response = "HTTP/1.1 302 Found\r\nLocation: /normal\r\n";
+    } else if (missing) {
+      response = "HTTP/1.1 404 Not Found\r\n";
+    }
     if (request.starts_with("GET /compressed ")) {
       response += "Content-Encoding: gzip\r\n";
     } else if (request.starts_with("GET /identity ")) {
@@ -1476,8 +1533,9 @@ private:
   static auto send_all(socket_type peer, std::string_view response) -> bool {
     std::size_t sent = 0;
     while (sent < response.size()) {
-      const auto count = send(peer, response.data() + sent,
-                              static_cast<int>(response.size() - sent), 0);
+      const auto remaining = response.substr(sent);
+      const auto count =
+          send(peer, remaining.data(), static_cast<int>(remaining.size()), 0);
       if (count <= 0) {
         return false;
       }
@@ -1488,7 +1546,7 @@ private:
 
   [[maybe_unused]] socket_runtime runtime_;
   socket_handle listener_;
-  unsigned short port_ = 0;
+  std::uint16_t port_ = 0;
   std::atomic<bool> stopping_{false};
   std::atomic<bool> waiting_{false};
   std::thread thread_;
@@ -1499,10 +1557,10 @@ private:
 
 TEST_CASE("Metadata HTTP backends enforce response and transport limits") {
   metadata_server server;
-#if defined(__linux__)
-  constexpr bool backends[] = {false, true};
+#ifdef __linux__
+  constexpr std::array backends{false, true};
 #else
-  constexpr bool backends[] = {false};
+  constexpr std::array backends{false};
 #endif
   for (const bool openssl : backends) {
     const auto normal = spring::metadata_http_get_for_test(
@@ -1586,7 +1644,7 @@ TEST_CASE("HTTP content providers send fixed bodies") {
   request.set_header("Expect", "100-continue");
   request.content_length_ = 7;
   request.content_provider_ = [](std::size_t offset, std::size_t length,
-                                 httplib::DataSink &sink) {
+                                 const httplib::DataSink &sink) {
     constexpr std::string_view body = "payload";
     return sink.write(body.substr(offset).data(), length);
   };
@@ -1637,17 +1695,20 @@ TEST_CASE("ENA metadata parser validates fields and the requested run") {
       "Homo sapiens\tILLUMINA\tGA IIx\tHS0798\tDescription\t\tStudy\tSRA039051";
   const auto record =
       spring::parse_sra_metadata(header + row + "\r\n", "SRR390728");
-  CHECK(record[0] == "SRR390728");
-  CHECK(record[5] == "A \"title\"");
-  CHECK(record[11].empty());
-  CHECK(record[13] == "SRA039051");
+  CHECK(record.at(0) == "SRR390728");
+  CHECK(record.at(5) == "A \"title\"");
+  CHECK(record.at(11).empty());
+  CHECK(record.at(13) == "SRA039051");
   CHECK_THROWS_AS(spring::parse_sra_metadata(header, "SRR390728"),
                   std::runtime_error);
   CHECK_THROWS_AS(spring::parse_sra_metadata(header + row, "SRR1"),
                   std::runtime_error);
-  CHECK_THROWS_AS(
-      spring::parse_sra_metadata(header + row + "\n" + row, "SRR390728"),
-      std::runtime_error);
+  std::string repeated_row = header;
+  repeated_row += row;
+  repeated_row += '\n';
+  repeated_row += row;
+  CHECK_THROWS_AS(spring::parse_sra_metadata(repeated_row, "SRR390728"),
+                  std::runtime_error);
   CHECK_THROWS_AS(spring::parse_sra_metadata("wrong\n" + row, "SRR390728"),
                   std::runtime_error);
   CHECK_THROWS_AS(spring::fetch_sra_metadata({}), std::runtime_error);

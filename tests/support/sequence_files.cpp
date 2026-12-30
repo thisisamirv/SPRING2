@@ -1,15 +1,19 @@
 #include "sequence_files.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <vector>
 #include <zlib.h>
 
 namespace test_support {
 namespace fs = std::filesystem;
 namespace {
 
-constexpr std::size_t kIoChunk = 1024 * 1024;
+constexpr std::size_t kIoChunk = std::size_t{1024} * 1024;
 
 // Reads plain or gzip-compressed files; zlib passes plain data through.
 class InputFile {
@@ -22,6 +26,8 @@ public:
   }
   InputFile(const InputFile &) = delete;
   auto operator=(const InputFile &) -> InputFile & = delete;
+  InputFile(InputFile &&) = delete;
+  auto operator=(InputFile &&) -> InputFile & = delete;
   ~InputFile() { gzclose(file_); }
 
   auto read(char *data, std::size_t size) -> std::size_t {
@@ -45,7 +51,7 @@ public:
         }
       }
       any = true;
-      const char current = buffer_[position_++];
+      const char current = buffer_.at(position_++);
       if (current == '\n') {
         break;
       }
@@ -98,11 +104,11 @@ auto fastq_match(const std::vector<fs::path> &inputs,
     return false;
   }
   for (std::size_t file = 0; file < inputs.size(); ++file) {
-    if (!fs::exists(outputs[file])) {
+    if (!fs::exists(outputs.at(file))) {
       return false;
     }
-    InputFile expected(inputs[file]);
-    InputFile actual(outputs[file]);
+    InputFile expected(inputs.at(file));
+    InputFile actual(outputs.at(file));
     std::string left;
     std::string right;
     for (std::size_t index = 0;; ++index) {
@@ -114,8 +120,8 @@ auto fastq_match(const std::vector<fs::path> &inputs,
         break;
       }
       const bool separators = index % 4 == 2 && !left.empty() &&
-                              !right.empty() && left[0] == '+' &&
-                              right[0] == '+';
+                              !right.empty() && left.front() == '+' &&
+                              right.front() == '+';
       if (!separators && left != right) {
         return false;
       }

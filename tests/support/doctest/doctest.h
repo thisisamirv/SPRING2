@@ -2174,6 +2174,10 @@ DOCTEST_DEFINE_DECORATOR(expected_failures, int, 0);
 #ifndef DOCTEST_PARTS_PUBLIC_EXCEPTION_TRANSLATOR
 #define DOCTEST_PARTS_PUBLIC_EXCEPTION_TRANSLATOR
 
+#if !defined(DOCTEST_CONFIG_DISABLE) && !defined(DOCTEST_CONFIG_NO_EXCEPTIONS)
+#include <exception>
+#endif
+
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 namespace doctest {
@@ -2193,8 +2197,11 @@ public:
 
   auto translate(String &res) const -> bool override {
 #ifndef DOCTEST_CONFIG_NO_EXCEPTIONS
+    const auto exception = std::current_exception();
+    if (!exception)
+      return false;
     try {
-      throw;
+      std::rethrow_exception(exception);
     } catch (const T &ex) {
       res = m_translateFunction(ex);
       return true;
@@ -6408,6 +6415,10 @@ std::vector<const IExceptionTranslator *> &getExceptionTranslators() noexcept {
 
 String translateActiveException() noexcept {
 #ifndef DOCTEST_CONFIG_NO_EXCEPTIONS
+  const auto exception = std::current_exception();
+  if (!exception)
+    return "no active exception";
+
   String res;
   auto &translators = getExceptionTranslators();
   if (std::any_of(translators.begin(), translators.end(),
@@ -6416,19 +6427,20 @@ String translateActiveException() noexcept {
 
   DOCTEST_GCC_SUPPRESS_WARNING_WITH_PUSH("-Wcatch-value")
   try {
-    throw;
+    std::rethrow_exception(exception);
   } catch (std::exception &ex) {
-    return ex.what();
+    res = ex.what();
   } catch (const std::string &msg) {
-    return msg.c_str();
+    res = msg.c_str();
   } catch (const char *msg) {
-    return msg ? msg : "(nullptr)";
+    res = msg ? msg : "(nullptr)";
   } catch (std::nullptr_t) {
-    return "(nullptr)";
+    res = "(nullptr)";
   } catch (...) {
-    return "unknown exception";
+    res = "unknown exception";
   }
   DOCTEST_GCC_SUPPRESS_WARNING_POP
+  return res;
 
 #else
   return "";

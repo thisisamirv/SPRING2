@@ -4,10 +4,13 @@
 #include "core_utils.h"
 #include "doctest/doctest.h"
 #include <array>
+#include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <zlib.h>
 

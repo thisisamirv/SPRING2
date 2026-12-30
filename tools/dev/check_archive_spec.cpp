@@ -1,18 +1,27 @@
 #include "archive_spec.h"
+#include "bounded_access.h"
 #include "json.h"
 #include "json_writer.h"
 #include "platform.h"
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -23,6 +32,7 @@ struct Options {
   std::vector<fs::path> inputs;
   std::string spring2;
   bool json = false;
+  bool help = false;
 };
 
 struct Entry {
@@ -73,25 +83,24 @@ auto representation(const std::optional<std::string> &value) -> std::string {
   return value ? representation(*value) : "None";
 }
 
-auto parse_args(int argc, char **argv) -> Options {
+auto parse_args(std::span<char *const> arguments) -> Options {
   Options options;
   bool positional = false;
-  for (int index = 1; index < argc; ++index) {
-    const std::string arg(argv[index]);
+  for (std::size_t index = 1; index < arguments.size(); ++index) {
+    const std::string arg(spring::at(arguments, index));
     if (!positional && (arg == "-h" || arg == "--help")) {
-      std::cout << "Usage: spring-check-archive-spec ARCHIVE_OR_DIR [...] "
-                   "[--spring2 PATH] [--json]\n";
-      std::exit(0);
+      options.help = true;
+      return options;
     }
     if (!positional && arg == "--") {
       positional = true;
     } else if (!positional && arg == "--json") {
       options.json = true;
     } else if (!positional && arg == "--spring2") {
-      if (++index >= argc) {
+      if (++index >= arguments.size()) {
         throw std::runtime_error("--spring2 requires a path");
       }
-      options.spring2 = argv[index];
+      options.spring2 = spring::at(arguments, index);
     } else if (!positional && arg.starts_with("--spring2=")) {
       options.spring2 = arg.substr(std::string("--spring2=").size());
     } else if (!positional && arg.starts_with('-')) {
@@ -120,7 +129,7 @@ auto expand(const std::vector<fs::path> &inputs) -> std::vector<fs::path> {
         directory.push_back(entry.path());
       }
     }
-    std::sort(directory.begin(), directory.end());
+    std::ranges::sort(directory);
     paths.insert(paths.end(), directory.begin(), directory.end());
   }
   if (paths.empty()) {
@@ -144,22 +153,27 @@ public:
   }
   Capture(const Capture &) = delete;
   auto operator=(const Capture &) -> Capture & = delete;
+  Capture(Capture &&) = delete;
+  auto operator=(Capture &&) -> Capture & = delete;
   ~Capture() {
     if (!directory_.empty()) {
       std::error_code error;
       fs::remove(path_, error);
       if (error) {
-        std::cerr << "Cannot remove preview capture: " << error.message()
-                  << '\n';
+        // Destructors must not throw while reporting cleanup failures.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+        static_cast<void>(std::fprintf(
+            stderr, "Cannot remove preview capture: %d\n", error.value()));
       }
       fs::remove(directory_, error);
       if (error) {
-        std::cerr << "Cannot remove preview directory: " << error.message()
-                  << '\n';
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+        static_cast<void>(std::fprintf(
+            stderr, "Cannot remove preview directory: %d\n", error.value()));
       }
     }
   }
-  auto path() const -> const fs::path & { return path_; }
+  [[nodiscard]] auto path() const -> const fs::path & { return path_; }
   void close() {
     fs::remove(path_);
     if (!fs::remove(directory_)) {
@@ -199,10 +213,10 @@ auto newer_assay(const archive_spec::Params &params) -> bool {
     const auto dot = version.find('.', pos);
     const auto token = version.substr(pos, dot - pos);
     unsigned int part = 0;
-    const auto parsed =
-        std::from_chars(token.data(), token.data() + token.size(), part);
-    if (token.empty() || parsed.ec != std::errc{} ||
-        parsed.ptr != token.data() + token.size()) {
+    const auto *const end =
+        std::next(token.data(), static_cast<std::ptrdiff_t>(token.size()));
+    const auto parsed = std::from_chars(token.data(), end, part);
+    if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != end) {
       return false;
     }
     parts.push_back(part);
@@ -237,13 +251,13 @@ auto cross_check(const std::string &spring2, const fs::path &path,
           return {};
         }
       } catch (const std::runtime_error &) {
-        // A non-JSON error is an unsuccessful preview, not a valid rejection.
+        return {"spring2 preview failed: " + output};
       } catch (const std::bad_variant_access &) {
-        // A malformed error object is not a valid rejection either.
+        return {"spring2 preview failed: " + output};
       } catch (const std::invalid_argument &) {
-        // Invalid JSON numbers are not a valid rejection.
+        return {"spring2 preview failed: " + output};
       } catch (const std::out_of_range &) {
-        // A non-JSON error is an unsuccessful preview, not a valid rejection.
+        return {"spring2 preview failed: " + output};
       }
     }
     return {"spring2 preview failed: " + output};
@@ -332,9 +346,17 @@ void report(const std::vector<Entry> &entries) {
 }
 } // namespace
 
+// The standard main signature requires mutable argv.
+// NOLINTNEXTLINE(misc-const-correctness)
 auto main(int argc, char **argv) -> int {
   try {
-    const auto options = parse_args(argc, argv);
+    const auto options =
+        parse_args(std::span(argv, static_cast<std::size_t>(argc)));
+    if (options.help) {
+      std::cout << "Usage: spring-check-archive-spec ARCHIVE_OR_DIR [...] "
+                   "[--spring2 PATH] [--json]\n";
+      return 0;
+    }
     const auto paths = expand(options.inputs);
     std::optional<Capture> capture;
     if (!options.spring2.empty()) {
@@ -348,11 +370,14 @@ auto main(int argc, char **argv) -> int {
       try {
         entry.results = archive_spec::check_archive(path);
         entry.parsed = true;
-        if (capture && entry.results.size() == 1 && entry.results[0].params) {
-          entry.differences = cross_check(
-              options.spring2, path, *entry.results[0].params, capture->path());
-          if (!entry.differences.empty()) {
-            entry.status = "mismatch";
+        if (capture && entry.results.size() == 1) {
+          const auto &params = entry.results.front().params;
+          if (params) {
+            entry.differences = cross_check(options.spring2, path,
+                                            params.value(), capture->path());
+            if (!entry.differences.empty()) {
+              entry.status = "mismatch";
+            }
           }
         }
       } catch (const std::exception &error) {
@@ -363,7 +388,8 @@ auto main(int argc, char **argv) -> int {
         failed = true;
       }
       if (!options.json) {
-        std::cout << std::left << std::setw(9) << entry.status << ' '
+        constexpr int kStatusWidth = 9;
+        std::cout << std::left << std::setw(kStatusWidth) << entry.status << ' '
                   << path.string();
         if (!entry.error.empty()) {
           std::cout << "  " << entry.error;
@@ -384,7 +410,12 @@ auto main(int argc, char **argv) -> int {
     }
     return failed ? 1 : 0;
   } catch (const std::exception &error) {
-    std::cerr << "Error: " << error.what() << '\n';
+    static_cast<void>(std::fputs("Error: ", stderr));
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("Error: unknown exception\n", stderr));
     return 1;
   }
 }

@@ -132,8 +132,8 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
         const bool warned =
             read_file_binary(log).find(
                 "restored records may not align across") != std::string::npos;
-        CHECK_MESSAGE(warned == (unordered && legacy), version, " ",
-                      read_file_binary(log));
+        CHECK_MESSAGE(warned == (unordered && legacy),
+                      (std::string(version) + " " + read_file_binary(log)));
         if (unordered && !legacy && !alias_only) {
           check_bytes_equal(read_file_binary(dir + "/out3.fastq"),
                             read_file_binary(index_original),

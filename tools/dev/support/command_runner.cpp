@@ -1,12 +1,17 @@
 #include "command_runner.h"
 #include "platform.h"
 
+#include <array>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
+#include <ios>
 #include <iterator>
 #include <stdexcept>
+#include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace spring::dev::tidy {
 namespace {
@@ -30,18 +35,33 @@ public:
   CaptureFiles(fs::path stdout_path, fs::path stderr_path)
       : stdout_path_(std::move(stdout_path)),
         stderr_path_(std::move(stderr_path)) {}
+  CaptureFiles(const CaptureFiles &) = delete;
+  auto operator=(const CaptureFiles &) -> CaptureFiles & = delete;
+  CaptureFiles(CaptureFiles &&) = delete;
+  auto operator=(CaptureFiles &&) -> CaptureFiles & = delete;
   ~CaptureFiles() {
-    for (const auto &path : {stdout_path_, stderr_path_}) {
+    const std::array paths{
+        std::pair{&stdout_path_, "stdout"},
+        std::pair{&stderr_path_, "stderr"},
+    };
+    for (const auto &[path, name] : paths) {
       std::error_code error;
-      fs::remove(path, error);
+      fs::remove(*path, error);
       if (error) {
-        std::cerr << "Cannot remove command capture " << path.string() << ": "
-                  << error.message() << '\n';
+        // Destructors must not throw while reporting cleanup failures.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+        static_cast<void>(std::fprintf(stderr,
+                                       "Cannot remove %s command capture: %d\n",
+                                       name, error.value()));
       }
     }
   }
-  auto stdout_path() const -> const fs::path & { return stdout_path_; }
-  auto stderr_path() const -> const fs::path & { return stderr_path_; }
+  [[nodiscard]] auto stdout_path() const -> const fs::path & {
+    return stdout_path_;
+  }
+  [[nodiscard]] auto stderr_path() const -> const fs::path & {
+    return stderr_path_;
+  }
 
 private:
   fs::path stdout_path_;
@@ -65,8 +85,10 @@ CommandRunner::~CommandRunner() {
     std::error_code error;
     fs::remove(directory_, error);
     if (error) {
-      std::cerr << "Cannot remove command capture directory: "
-                << error.message() << '\n';
+      static_cast<void>(
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+          std::fprintf(stderr, "Cannot remove command capture directory: %d\n",
+                       error.value()));
     }
   }
 }
@@ -77,13 +99,19 @@ auto CommandRunner::run(const std::vector<std::string> &command,
   const CaptureFiles files(directory_ / (id + ".stdout"),
                            directory_ / (id + ".stderr"));
   const auto result =
-      platform::run_process(command, {.stdout_path = &files.stdout_path(),
-                                      .stderr_path = &files.stderr_path(),
-                                      .null_stdin = null_stdin});
+      platform::run_process(command, {
+                                         .stdout_path = &files.stdout_path(),
+                                         .stderr_path = &files.stderr_path(),
+                                         .null_stdin = null_stdin,
+                                     });
   if (!result.launch_error.empty()) {
     throw std::runtime_error(result.launch_error);
   }
-  return {result.status, read(files.stdout_path()), read(files.stderr_path())};
+  return {
+      .status = result.status,
+      .stdout_text = read(files.stdout_path()),
+      .stderr_text = read(files.stderr_path()),
+  };
 }
 
 void CommandRunner::close() {

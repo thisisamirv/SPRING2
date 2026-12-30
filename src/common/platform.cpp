@@ -31,6 +31,7 @@
 #if __has_include(<consoleapi2.h>)
 #include <consoleapi2.h>
 #endif
+#include <basetsd.h>
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #include <corecrt_share.h>
@@ -129,6 +130,44 @@ struct WindowsProcessLaunch {
   std::wstring command_line;
 };
 
+struct WindowsRedirects {
+  HANDLE capture = INVALID_HANDLE_VALUE;
+  HANDLE stderr_handle = INVALID_HANDLE_VALUE;
+  HANDLE stdin_handle = INVALID_HANDLE_VALUE;
+  std::vector<HANDLE> duplicated;
+
+  void close() const {
+    if (capture != INVALID_HANDLE_VALUE) {
+      CloseHandle(capture);
+    }
+    if (stderr_handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(stderr_handle);
+    }
+    if (stdin_handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(stdin_handle);
+    }
+    for (auto *const handle : duplicated) {
+      CloseHandle(handle);
+    }
+  }
+
+  auto duplicate_standard_handle(DWORD identifier) -> HANDLE {
+    auto *const original = GetStdHandle(identifier);
+    if (original == nullptr || original == INVALID_HANDLE_VALUE) {
+      return nullptr;
+    }
+    HANDLE copy = nullptr;
+    if (DuplicateHandle(GetCurrentProcess(), original, GetCurrentProcess(),
+                        &copy, 0, TRUE, DUPLICATE_SAME_ACCESS) == 0) {
+      throw std::system_error(static_cast<int>(GetLastError()),
+                              std::system_category(),
+                              "Unable to duplicate standard handle");
+    }
+    duplicated.push_back(copy);
+    return copy;
+  }
+};
+
 auto launch_windows_process(const WindowsProcessLaunch &launch,
                             const ProcessOptions &options) -> ProcessResult {
   static std::mutex handle_inheritance_mutex;
@@ -143,24 +182,10 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
       .bInheritHandle = TRUE,
   };
 
-  HANDLE capture_handle = INVALID_HANDLE_VALUE;
-  HANDLE stderr_handle = INVALID_HANDLE_VALUE;
-  HANDLE stdin_handle = INVALID_HANDLE_VALUE;
-  std::vector<HANDLE> duplicated_handles;
-  const auto close_redirects = [&] {
-    if (capture_handle != INVALID_HANDLE_VALUE) {
-      CloseHandle(capture_handle);
-    }
-    if (stderr_handle != INVALID_HANDLE_VALUE) {
-      CloseHandle(stderr_handle);
-    }
-    if (stdin_handle != INVALID_HANDLE_VALUE) {
-      CloseHandle(stdin_handle);
-    }
-    for (const auto handle : duplicated_handles) {
-      CloseHandle(handle);
-    }
-  };
+  WindowsRedirects redirects;
+  HANDLE &capture_handle = redirects.capture;
+  HANDLE &stderr_handle = redirects.stderr_handle;
+  HANDLE &stdin_handle = redirects.stdin_handle;
   if (options.stdout_path != nullptr) {
     capture_handle =
         CreateFileW(options.stdout_path->c_str(), GENERIC_WRITE,
@@ -186,11 +211,13 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
         FILE_ATTRIBUTE_NORMAL, nullptr);
     if (stderr_handle == INVALID_HANDLE_VALUE) {
       const DWORD error = GetLastError();
-      close_redirects();
-      return {.status = -1,
-              .launch_error =
-                  "Unable to redirect process stderr: " +
-                  std::system_category().message(static_cast<int>(error))};
+      redirects.close();
+      return {
+          .status = -1,
+          .launch_error =
+              "Unable to redirect process stderr: " +
+              std::system_category().message(static_cast<int>(error)),
+      };
     }
   }
   if (options.null_stdin) {
@@ -199,11 +226,13 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
         &security_attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (stdin_handle == INVALID_HANDLE_VALUE) {
       const DWORD error = GetLastError();
-      close_redirects();
-      return {.status = -1,
-              .launch_error =
-                  "Unable to redirect process stdin: " +
-                  std::system_category().message(static_cast<int>(error))};
+      redirects.close();
+      return {
+          .status = -1,
+          .launch_error =
+              "Unable to redirect process stdin: " +
+              std::system_category().message(static_cast<int>(error)),
+      };
     }
   }
 
@@ -215,42 +244,30 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
   std::vector<unsigned char> attribute_storage;
   std::vector<HANDLE> inherited_handles;
   if (redirected) {
-    const auto duplicate_standard_handle = [&](DWORD identifier) -> HANDLE {
-      const auto original = GetStdHandle(identifier);
-      if (original == nullptr || original == INVALID_HANDLE_VALUE) {
-        return nullptr;
-      }
-      HANDLE copy = nullptr;
-      if (DuplicateHandle(GetCurrentProcess(), original, GetCurrentProcess(),
-                          &copy, 0, TRUE, DUPLICATE_SAME_ACCESS) == 0) {
-        throw std::system_error(static_cast<int>(GetLastError()),
-                                std::system_category(),
-                                "Unable to duplicate standard handle");
-      }
-      duplicated_handles.push_back(copy);
-      return copy;
-    };
     try {
       auto &info = startup_info.StartupInfo;
       info.cb = sizeof(startup_info);
       info.dwFlags |= STARTF_USESTDHANDLES;
-      info.hStdInput = options.null_stdin
-                           ? stdin_handle
-                           : duplicate_standard_handle(STD_INPUT_HANDLE);
-      info.hStdOutput = capture_handle != INVALID_HANDLE_VALUE
-                            ? capture_handle
-                            : duplicate_standard_handle(STD_OUTPUT_HANDLE);
-      info.hStdError =
-          stderr_handle != INVALID_HANDLE_VALUE
-              ? stderr_handle
-              : (capture_handle != INVALID_HANDLE_VALUE
-                     ? capture_handle
-                     : duplicate_standard_handle(STD_ERROR_HANDLE));
-      for (const auto handle :
+      info.hStdInput =
+          options.null_stdin
+              ? stdin_handle
+              : redirects.duplicate_standard_handle(STD_INPUT_HANDLE);
+      info.hStdOutput =
+          capture_handle != INVALID_HANDLE_VALUE
+              ? capture_handle
+              : redirects.duplicate_standard_handle(STD_OUTPUT_HANDLE);
+      if (stderr_handle != INVALID_HANDLE_VALUE) {
+        info.hStdError = stderr_handle;
+      } else if (capture_handle != INVALID_HANDLE_VALUE) {
+        info.hStdError = capture_handle;
+      } else {
+        info.hStdError = redirects.duplicate_standard_handle(STD_ERROR_HANDLE);
+      }
+      for (auto *const handle :
            {info.hStdInput, info.hStdOutput, info.hStdError}) {
         if (handle != nullptr && handle != INVALID_HANDLE_VALUE &&
-            std::find(inherited_handles.begin(), inherited_handles.end(),
-                      handle) == inherited_handles.end()) {
+            std::ranges::find(inherited_handles, handle) ==
+                inherited_handles.end()) {
           inherited_handles.push_back(handle);
         }
       }
@@ -258,6 +275,8 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
       InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
       attribute_storage.resize(bytes);
       startup_info.lpAttributeList =
+          // Win32 treats this allocated buffer as an opaque attribute list.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
           reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
               attribute_storage.data());
       if (InitializeProcThreadAttributeList(startup_info.lpAttributeList, 1, 0,
@@ -266,11 +285,12 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
                                 std::system_category(),
                                 "Unable to initialize process attributes");
       }
-      if (UpdateProcThreadAttribute(startup_info.lpAttributeList, 0,
-                                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                    inherited_handles.data(),
-                                    inherited_handles.size() * sizeof(HANDLE),
-                                    nullptr, nullptr) == 0) {
+      if (UpdateProcThreadAttribute(
+              startup_info.lpAttributeList, 0,
+              PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+              static_cast<void *>(inherited_handles.data()),
+              inherited_handles.size() * sizeof(HANDLE), nullptr,
+              nullptr) == 0) {
         const auto error = GetLastError();
         DeleteProcThreadAttributeList(startup_info.lpAttributeList);
         startup_info.lpAttributeList = nullptr;
@@ -278,7 +298,7 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
                                 "Unable to restrict inherited handles");
       }
     } catch (const std::system_error &error) {
-      close_redirects();
+      redirects.close();
       return {.status = -1, .launch_error = error.what()};
     }
   }
@@ -295,7 +315,7 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
   }
 
   if (created == 0) {
-    close_redirects();
+    redirects.close();
     return {
         .status = static_cast<int>(create_error),
         .launch_error =
@@ -303,7 +323,7 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
             std::system_category().message(static_cast<int>(create_error)),
     };
   }
-  close_redirects();
+  redirects.close();
   handle_lock.unlock();
 
   const DWORD wait_result =
@@ -620,8 +640,10 @@ auto normalize_process_status(int status) -> int {
 auto run_process(const std::vector<std::string> &command_args,
                  const std::filesystem::path *capture_path, bool capture_stderr)
     -> ProcessResult {
-  return run_process_impl(command_args, {.stdout_path = capture_path,
-                                         .capture_stderr = capture_stderr});
+  return run_process_impl(command_args, {
+                                            .stdout_path = capture_path,
+                                            .capture_stderr = capture_stderr,
+                                        });
 }
 
 auto run_process(const std::vector<std::string> &command_args,

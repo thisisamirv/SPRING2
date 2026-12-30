@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -12,62 +15,107 @@
 #include <optional>
 #include <regex>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
 namespace fs = std::filesystem;
+constexpr std::size_t kLaneCount = 5;
 
 struct MintCase {
   const char *suffix = nullptr;
   const char *assay = nullptr;
-  std::array<const char *, 5> lanes{};
+  std::array<const char *, kLaneCount> lanes{};
   bool gzip = false;
   const char *checks = nullptr;
 };
 
-constexpr std::array<MintCase, 7> kCases{{
-    {"dna_se_fastq",
-     "dna",
-     {"fixture_4.fastq", "", "", "", ""},
-     false,
-     "decompress,preview,audit,reader"},
-    {"dna_pe_fastq",
-     "dna",
-     {"fixture_4.fastq", "fixture_8.fastq", "", "", ""},
-     false,
-     "decompress,preview,audit"},
-    {"dna_se_fasta",
-     "dna",
-     {"fixture_2.fasta", "", "", "", ""},
-     false,
-     "decompress,preview,audit"},
-    {"bisulfite_pe_fastq",
-     "bisulfite",
-     {"fixture_10_R1.fastq.gz", "fixture_10_R2.fastq.gz", "", "", ""},
-     true,
-     "decompress,preview,audit,reader"},
-    {"sc_atac",
-     "sc-atac",
-     {"fixture_11_R1.fastq.gz", "fixture_11_R2.fastq.gz",
-      "fixture_11_R3.fastq.gz", "fixture_11_I1.fastq.gz", ""},
-     true,
-     "decompress,preview,audit"},
-    {"sc_rna",
-     "sc-rna",
-     {"fixture_12_R1.fastq.gz", "fixture_12_R2.fastq.gz", "",
-      "fixture_12_I1.fastq.gz", "fixture_12_I2.fastq.gz"},
-     true,
-     "decompress,preview,audit"},
-    {"sc_bisulfite_pe_fastq",
-     "sc-bisulfite",
-     {"fixture_13_R1.fastq.gz", "fixture_13_R2.fastq.gz", "", "", ""},
-     true,
-     "decompress,preview,audit"},
-}};
+constexpr std::array<MintCase, 7> kCases{
+    {
+        {
+            .suffix = "dna_se_fastq",
+            .assay = "dna",
+            .lanes = {"fixture_4.fastq", "", "", "", ""},
+            .gzip = false,
+            .checks = "decompress,preview,audit,reader",
+        },
+        {
+            .suffix = "dna_pe_fastq",
+            .assay = "dna",
+            .lanes = {"fixture_4.fastq", "fixture_8.fastq", "", "", ""},
+            .gzip = false,
+            .checks = "decompress,preview,audit",
+        },
+        {
+            .suffix = "dna_se_fasta",
+            .assay = "dna",
+            .lanes = {"fixture_2.fasta", "", "", "", ""},
+            .gzip = false,
+            .checks = "decompress,preview,audit",
+        },
+        {
+            .suffix = "bisulfite_pe_fastq",
+            .assay = "bisulfite",
+            .lanes =
+                {
+                    "fixture_10_R1.fastq.gz",
+                    "fixture_10_R2.fastq.gz",
+                    "",
+                    "",
+                    "",
+                },
+            .gzip = true,
+            .checks = "decompress,preview,audit,reader",
+        },
+        {
+            .suffix = "sc_atac",
+            .assay = "sc-atac",
+            .lanes =
+                {
+                    "fixture_11_R1.fastq.gz",
+                    "fixture_11_R2.fastq.gz",
+                    "fixture_11_R3.fastq.gz",
+                    "fixture_11_I1.fastq.gz",
+                    "",
+                },
+            .gzip = true,
+            .checks = "decompress,preview,audit",
+        },
+        {
+            .suffix = "sc_rna",
+            .assay = "sc-rna",
+            .lanes =
+                {
+                    "fixture_12_R1.fastq.gz",
+                    "fixture_12_R2.fastq.gz",
+                    "",
+                    "fixture_12_I1.fastq.gz",
+                    "fixture_12_I2.fastq.gz",
+                },
+            .gzip = true,
+            .checks = "decompress,preview,audit",
+        },
+        {
+            .suffix = "sc_bisulfite_pe_fastq",
+            .assay = "sc-bisulfite",
+            .lanes =
+                {
+                    "fixture_13_R1.fastq.gz",
+                    "fixture_13_R2.fastq.gz",
+                    "",
+                    "",
+                    "",
+                },
+            .gzip = true,
+            .checks = "decompress,preview,audit",
+        },
+    },
+};
 constexpr std::array kRoles{"R1", "R2", "R3", "I1", "I2"};
 constexpr std::array kLegacyRows{
     "legacy_spring_se_fastq\tlegacy_spring\tlegacy/se_fastq.spring\t"
@@ -85,7 +133,8 @@ constexpr std::string_view kManifestHeader =
 class ProcessCapture {
 public:
   ProcessCapture() {
-    for (unsigned index = 0; index < 100; ++index) {
+    constexpr unsigned kMaxAttempts = 100;
+    for (unsigned index = 0; index < kMaxAttempts; ++index) {
       directory_ =
           fs::temp_directory_path() /
           ("spring-mint-" + std::to_string(spring::platform::process_id()) +
@@ -105,19 +154,27 @@ public:
   }
   ProcessCapture(const ProcessCapture &) = delete;
   auto operator=(const ProcessCapture &) -> ProcessCapture & = delete;
+  ProcessCapture(ProcessCapture &&) = delete;
+  auto operator=(ProcessCapture &&) -> ProcessCapture & = delete;
   ~ProcessCapture() {
-    std::error_code file_error;
-    std::error_code dir_error;
-    fs::remove(path(), file_error);
-    fs::remove(directory_, dir_error);
-    if (file_error || dir_error) {
-      std::cerr << "Cannot remove mint capture files: "
-                << (file_error ? file_error.message() : dir_error.message())
-                << '\n';
+    try {
+      std::error_code file_error;
+      std::error_code dir_error;
+      fs::remove(path(), file_error);
+      fs::remove(directory_, dir_error);
+      if (file_error || dir_error) {
+        std::cerr << "Cannot remove mint capture files: "
+                  << (file_error ? file_error.message() : dir_error.message())
+                  << '\n';
+      }
+    } catch (...) {
+      static_cast<void>(
+          std::fputs("Cannot remove mint capture files.\n", stderr));
     }
   }
 
-  auto run(const std::vector<std::string> &command) const -> std::string {
+  [[nodiscard]] auto run(const std::vector<std::string> &command) const
+      -> std::string {
     const auto capture = path();
     const auto result = spring::platform::run_process(command, &capture);
     std::ifstream input(capture, std::ios::binary);
@@ -157,9 +214,9 @@ auto validate_version(const std::string &version) -> std::string {
 
 auto wsl_path(const fs::path &path) -> std::string {
   std::string result = fs::weakly_canonical(path).generic_string();
-  if (result.size() >= 2 && result[1] == ':') {
-    const char drive =
-        static_cast<char>(std::tolower(static_cast<unsigned char>(result[0])));
+  if (result.size() >= 2 && result.at(1) == ':') {
+    const char drive = static_cast<char>(
+        std::tolower(static_cast<unsigned char>(result.front())));
     return std::string("/mnt/") + drive + result.substr(2);
   }
   if (result.starts_with("//")) {
@@ -173,8 +230,10 @@ auto command_for(const fs::path &spring, const std::vector<std::string> &args,
     -> std::vector<std::string> {
   std::vector<std::string> command;
   if (wsl) {
-    command = {wsl->string(), "-e", "env", "APPIMAGE_EXTRACT_AND_RUN=1",
-               wsl_path(spring)};
+    command = {
+        wsl->string(),    "-e", "env", "APPIMAGE_EXTRACT_AND_RUN=1",
+        wsl_path(spring),
+    };
   } else {
     command.push_back(spring.string());
   }
@@ -229,11 +288,13 @@ void save_rows(const fs::path &path,
   std::array<std::vector<std::string>, 3> groups;
   for (const auto &[id, row] : rows) {
     static_cast<void>(id);
-    const std::size_t group =
-        row.find("\tlegacy_spring\t") != std::string::npos ? 0
-        : row.find("\tspring2\t") != std::string::npos     ? 1
-                                                           : 2;
-    groups[group].push_back(row);
+    std::size_t group = 2;
+    if (row.find("\tlegacy_spring\t") != std::string::npos) {
+      group = 0;
+    } else if (row.find("\tspring2\t") != std::string::npos) {
+      group = 1;
+    }
+    groups.at(group).push_back(row);
   }
   std::ofstream output(path, std::ios::trunc);
   if (!output) {
@@ -241,7 +302,7 @@ void save_rows(const fs::path &path,
   }
   output << kManifestHeader;
   for (auto &group : groups) {
-    std::sort(group.begin(), group.end());
+    std::ranges::sort(group);
     for (const auto &row : group) {
       output << row << '\n';
     }
@@ -252,9 +313,9 @@ void save_rows(const fs::path &path,
   }
 }
 
-void mint(const fs::path &root, const fs::path &spring,
-          const std::optional<fs::path> &wsl, const std::string &version,
-          const std::string &expected, const ProcessCapture &capture) {
+void mint(const fs::path &root, const std::optional<fs::path> &wsl,
+          const fs::path &spring, const std::string &version,
+          const ProcessCapture &capture, const std::string &expected) {
   const fs::path fixtures = root / "data" / "fixtures";
   const fs::path mint_dir = root / "data" / "mint";
   const fs::path output_dir = mint_dir / version;
@@ -266,36 +327,43 @@ void mint(const fs::path &root, const fs::path &spring,
     const fs::path archive = mint_dir / fs::path(relative);
     std::vector<std::string> args{"-c"};
     for (std::size_t index = 0; index < item.lanes.size(); ++index) {
-      if (*item.lanes[index] == '\0') {
+      if (*item.lanes.at(index) == '\0') {
         continue;
       }
-      const fs::path input = fixtures / item.lanes[index];
+      const fs::path input = fixtures / item.lanes.at(index);
       if (!fs::exists(input)) {
         throw std::runtime_error("Missing mint input: " + input.string());
       }
-      args.push_back(std::string("--") + kRoles[index]);
+      args.push_back(std::string("--") + kRoles.at(index));
       args.push_back(wsl ? wsl_path(input) : input.string());
     }
-    args.insert(args.end(),
-                {"-y", item.assay, "-o",
-                 wsl ? wsl_path(archive) : archive.string(), "-t", "1"});
+    args.insert(args.end(), {
+                                "-y",
+                                item.assay,
+                                "-o",
+                                wsl ? wsl_path(archive) : archive.string(),
+                                "-t",
+                                "1",
+                            });
     const auto command = command_for(spring, args, wsl);
     std::cout << "mint:";
     for (const auto &argument : command) {
       std::cout << ' ' << argument;
     }
-    std::cout << std::endl;
+    std::cout << '\n' << std::flush;
     static_cast<void>(capture.run(command));
     if (!fs::is_regular_file(archive) || fs::file_size(archive) == 0) {
       throw std::runtime_error("Mint failed to produce " + archive.string());
     }
     produced.insert(fs::canonical(archive));
     std::string id_version = version;
-    std::replace_if(
-        id_version.begin(), id_version.end(),
-        [](char ch) { return ch == '.' || ch == '-'; }, '_');
-    std::string row = "spring2_" + id_version + "_" + item.suffix +
-                      "\tspring2\t" + relative + "\t" + expected;
+    std::ranges::replace_if(
+        id_version, [](char ch) { return ch == '.' || ch == '-'; }, '_');
+    std::string row = "spring2_" + id_version + "_" + item.suffix;
+    row += "\tspring2\t";
+    row += relative;
+    row += '\t';
+    row += expected;
     for (const char *lane : item.lanes) {
       row += '\t';
       row += lane;
@@ -330,14 +398,22 @@ void mint(const fs::path &root, const fs::path &spring,
 }
 } // namespace
 
+// The standard main signature requires mutable argv; exceptions are caught
+// below.
+// NOLINTNEXTLINE(bugprone-exception-escape,misc-const-correctness)
 auto main(int argc, char **argv) -> int {
   try {
     fs::path spring;
     std::string version;
     std::string expected;
     bool use_wsl = false;
-    for (int index = 1; index < argc; ++index) {
-      const std::string arg(argv[index]);
+    const auto arguments = std::span(argv, static_cast<std::size_t>(argc));
+    auto current = arguments.begin();
+    if (current != arguments.end()) {
+      ++current;
+    }
+    while (current != arguments.end()) {
+      const std::string arg(*current++);
       if (arg == "--help" || arg == "-h") {
         std::cout
             << "Usage: spring-mint-fixtures --spring2 PATH "
@@ -356,8 +432,8 @@ auto main(int argc, char **argv) -> int {
         std::string value;
         if (equal != std::string::npos) {
           value = arg.substr(equal + 1);
-        } else if (index + 1 < argc) {
-          value = argv[++index];
+        } else if (current != arguments.end()) {
+          value = *current++;
         } else {
           throw std::runtime_error("Missing value for " + option);
         }
@@ -385,12 +461,12 @@ auto main(int argc, char **argv) -> int {
             "--wsl requires the Windows 'wsl' command on PATH");
       }
     }
-    ProcessCapture capture;
+    const ProcessCapture capture;
     version = validate_version(
         version.empty() ? detect_version(spring, wsl, capture) : version);
     expected = validate_version(expected.empty() ? version : expected);
-    mint(fs::path(SPRING_DEV_ROOT_DIR), spring, wsl, version, expected,
-         capture);
+    mint(fs::path(SPRING_DEV_ROOT_DIR), wsl, spring, version, capture,
+         expected);
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

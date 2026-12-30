@@ -6,21 +6,29 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace assay_reference {
 namespace {
-constexpr std::size_t kChunkSize = 4U * 1024U * 1024U;
+constexpr std::size_t kChunkSize = std::size_t{4} * 1024U * 1024U;
+constexpr unsigned int kGzipBufferBytes = 1024U * 1024U;
+constexpr std::size_t kGzipReadBytes = 65536;
 constexpr std::size_t kKmerLength = 31;
 constexpr std::size_t kPrefixLength = 16;
 
@@ -38,7 +46,7 @@ public:
     if (file_ == nullptr) {
       throw std::runtime_error("Cannot open " + path_);
     }
-    if (gzbuffer(file_, 1024U * 1024U) != 0) {
+    if (gzbuffer(file_, kGzipBufferBytes) != 0) {
       gzclose(file_);
       file_ = nullptr;
       throw std::runtime_error("Cannot configure gzip input: " + path_);
@@ -46,6 +54,8 @@ public:
   }
   GzipInput(const GzipInput &) = delete;
   auto operator=(const GzipInput &) -> GzipInput & = delete;
+  GzipInput(GzipInput &&) = delete;
+  auto operator=(GzipInput &&) -> GzipInput & = delete;
   ~GzipInput() {
     if (file_ != nullptr) {
       gzclose(file_);
@@ -65,7 +75,7 @@ public:
         return true;
       }
       line.append(buffer_, offset_, std::string::npos);
-      std::array<char, 65536> bytes{};
+      std::array<char, kGzipReadBytes> bytes{};
       const int count =
           gzread(file_, bytes.data(), static_cast<unsigned int>(bytes.size()));
       int error = 0;
@@ -95,9 +105,12 @@ private:
 
 auto number(std::string_view text) -> std::size_t {
   std::size_t value = 0;
-  const auto result =
-      std::from_chars(text.data(), text.data() + text.size(), value);
-  if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) {
+  const auto *const end =
+      std::next(text.data(), static_cast<std::ptrdiff_t>(text.size()));
+  // from_chars consumes the explicit bounded range, not a C string.
+  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end) {
     throw std::runtime_error("Invalid coordinate: " + std::string(text));
   }
   return value;
@@ -109,10 +122,10 @@ auto reverse_complement(std::string sequence) -> std::string {
   for (char &base : sequence) {
     const auto index = bases.find(base);
     if (index != std::string_view::npos) {
-      base = complements[index];
+      base = complements.at(index);
     }
   }
-  std::reverse(sequence.begin(), sequence.end());
+  std::ranges::reverse(sequence);
   return sequence;
 }
 
@@ -127,9 +140,9 @@ auto region_interval(const std::string &name) -> Interval {
   }
   std::size_t end = name.size();
   bool reverse = false;
-  if (end >= 3 && name[end - 3] == '(' && name[end - 1] == ')' &&
-      (name[end - 2] == '+' || name[end - 2] == '-')) {
-    reverse = name[end - 2] == '-';
+  if (end >= 3 && name.at(end - 3) == '(' && name.at(end - 1) == ')' &&
+      (name.at(end - 2) == '+' || name.at(end - 2) == '-')) {
+    reverse = name.at(end - 2) == '-';
     end -= 3;
   }
   const auto start =
@@ -139,8 +152,12 @@ auto region_interval(const std::string &name) -> Interval {
   if (stop < start) {
     throw std::runtime_error("Invalid reference region: " + name);
   }
-  return {name.substr(separator + 2, colon - separator - 2), start, stop,
-          reverse};
+  return {
+      .chrom = name.substr(separator + 2, colon - separator - 2),
+      .start = start,
+      .end = stop,
+      .reverse = reverse,
+  };
 }
 
 auto read_exons(const std::filesystem::path &path,
@@ -169,44 +186,49 @@ auto read_exons(const std::filesystem::path &path,
     if (wanted == exons.end()) {
       continue;
     }
-    std::array<std::string_view, 9> fields{};
+    constexpr std::size_t kGtfFieldCount = 9;
+    constexpr std::size_t kStrandField = 6;
+    std::array<std::string_view, kGtfFieldCount> fields{};
     std::size_t offset = 0;
     for (std::size_t index = 0; index < fields.size(); ++index) {
       const auto tab = line.find('\t', offset);
       if (index < fields.size() - 1 && tab == std::string::npos) {
         throw std::runtime_error("Invalid exon in GENCODE annotation");
       }
-      fields[index] = std::string_view(line).substr(
+      fields.at(index) = std::string_view(line).substr(
           offset, tab == std::string::npos ? std::string::npos : tab - offset);
       offset = tab == std::string::npos ? line.size() : tab + 1;
     }
-    if (fields[6] != "+" && fields[6] != "-") {
+    if (fields.at(kStrandField) != "+" && fields.at(kStrandField) != "-") {
       throw std::runtime_error("Invalid exon in GENCODE annotation");
     }
-    const auto first = number(fields[3]);
-    const auto last = number(fields[4]);
+    const auto first = number(fields.at(3));
+    const auto last = number(fields.at(4));
     if (first == 0 || last < first) {
       throw std::runtime_error("Invalid exon in GENCODE annotation");
     }
-    wanted->second.push_back(
-        {std::string(fields[0]), first - 1, last, fields[6] == "-"});
+    wanted->second.push_back({
+        .chrom = std::string(fields.at(0)),
+        .start = first - 1,
+        .end = last,
+        .reverse = fields.at(kStrandField) == "-",
+    });
   }
   for (auto &[name, entries] : exons) {
     if (entries.empty()) {
       throw std::runtime_error("Missing exons for " + name);
     }
-    if (std::any_of(entries.begin(), entries.end(),
-                    [&entries](const auto &entry) {
-                      return entry.chrom != entries.front().chrom ||
-                             entry.reverse != entries.front().reverse;
-                    })) {
+    if (std::ranges::any_of(entries, [&entries](const auto &entry) {
+          return entry.chrom != entries.front().chrom ||
+                 entry.reverse != entries.front().reverse;
+        })) {
       throw std::runtime_error("Inconsistent exon location for " + name);
     }
     const bool reverse = entries.front().reverse;
-    std::stable_sort(entries.begin(), entries.end(),
-                     [reverse](const Interval &a, const Interval &b) {
-                       return reverse ? a.start > b.start : a.start < b.start;
-                     });
+    std::ranges::stable_sort(
+        entries, [reverse](const Interval &lhs, const Interval &rhs) {
+          return reverse ? lhs.start > rhs.start : lhs.start < rhs.start;
+        });
   }
   return exons;
 }
@@ -280,9 +302,9 @@ auto extract(const std::filesystem::path &genome,
 }
 
 auto uppercase(std::string sequence) -> std::string {
-  std::transform(
-      sequence.begin(), sequence.end(), sequence.begin(),
-      [](unsigned char base) { return static_cast<char>(std::toupper(base)); });
+  std::ranges::transform(sequence, sequence.begin(), [](unsigned char base) {
+    return static_cast<char>(std::toupper(base));
+  });
   return sequence;
 }
 
@@ -292,12 +314,12 @@ auto candidates(const Config &config,
     -> std::map<std::string, std::size_t> {
   std::map<std::string, std::set<std::size_t>> owners;
   for (std::size_t index = 0; index < config.transcripts.size(); ++index) {
-    const auto &name = config.transcripts[index];
+    const auto &name = config.transcripts.at(index);
     const auto sequence = uppercase(transcripts.at(name));
     const auto &entries = exons.at(name);
     std::size_t boundary = 0;
     for (std::size_t exon = 0; exon + 1 < entries.size(); ++exon) {
-      boundary += entries[exon].end - entries[exon].start;
+      boundary += entries.at(exon).end - entries.at(exon).start;
       for (std::size_t left = 1; left < kKmerLength; ++left) {
         if (boundary < left ||
             boundary - left + kKmerLength > sequence.size()) {
@@ -366,14 +388,14 @@ auto screen(const std::filesystem::path &genome,
     }
     auto rolling = prefix(std::string_view(sequence).substr(0, kPrefixLength));
     for (std::size_t pos = 0; pos + kKmerLength <= sequence.size(); ++pos) {
-      if (prefixes.count(rolling) != 0) {
+      if (prefixes.contains(rolling)) {
         const auto match = oriented.find(sequence.substr(pos, kKmerLength));
         if (match != oriented.end()) {
           found.insert(match->second);
         }
       }
       if (pos + kKmerLength < sequence.size()) {
-        const char base = sequence[pos + kPrefixLength];
+        const char base = sequence.at(pos + kPrefixLength);
         rolling <<= 2U;
         switch (base) {
         case 'C':
@@ -429,6 +451,8 @@ auto screen(const std::filesystem::path &genome,
 }
 } // namespace
 
+// The paths are distinct inputs in the existing reference-building API.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto build(const std::filesystem::path &genome,
            const std::filesystem::path &annotation, const Config &config,
            unsigned int threads) -> std::string {
@@ -442,7 +466,7 @@ auto build(const std::filesystem::path &genome,
   });
   for (const auto &[name, entries] : exons) {
     for (std::size_t index = 0; index < entries.size(); ++index) {
-      intervals.emplace(name + ":" + std::to_string(index), entries[index]);
+      intervals.emplace(name + ":" + std::to_string(index), entries.at(index));
     }
   }
   std::cerr << "Extracting reference regions from the genome...\n";
@@ -474,7 +498,7 @@ auto build(const std::filesystem::path &genome,
   }
   std::size_t index = 0;
   for (const auto &[kmer, owner] : candidate_map) {
-    if (genomic.count(kmer) == 0) {
+    if (!genomic.contains(kmer)) {
       auto suffix = std::to_string(index++);
       if (suffix.size() < 4) {
         suffix.insert(0, 4 - suffix.size(), '0');
@@ -486,7 +510,9 @@ auto build(const std::filesystem::path &genome,
 }
 
 auto default_config() -> Config {
-  return {{
+  return {
+      .transcripts =
+          {
               "ENST00000229239.10",
               "ENST00000298556.8",
               "ENST00000309268.11",
@@ -499,6 +525,7 @@ auto default_config() -> Config {
               "ENST00000648006.3",
               "ENST00000850956.1",
           },
+      .regions =
           {
               "ATAC_PROMOTER_RPS18::chr6:33271075-33273075(+)",
               "ATAC_PROMOTER_EEF1A1::chr6:73520575-73522575(-)",
@@ -532,6 +559,7 @@ auto default_config() -> Config {
               "GENOME_BACKBONE_chr12::chr12:15000000-15400000",
               "GENOME_BACKBONE_chr17::chr17:30000000-30400000",
               "GENOME_BACKBONE_chr19::chr19:42000000-42400000",
-          }};
+          },
+  };
 }
 } // namespace assay_reference

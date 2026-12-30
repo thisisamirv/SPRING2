@@ -86,7 +86,7 @@ auto normalized_path_key(const std::string &path) -> std::string {
   }
   std::string key = normalized.lexically_normal().generic_string();
 #ifdef _WIN32
-  std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) {
+  std::ranges::transform(key, key.begin(), [](unsigned char ch) {
     return static_cast<char>(std::tolower(ch));
   });
 #endif

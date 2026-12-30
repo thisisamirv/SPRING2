@@ -3,14 +3,24 @@
 #include "json.h"
 
 #include "json_writer.h"
+#include "stream_modes.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <limits>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace test_support {
 
@@ -36,13 +46,13 @@ struct JsonAccess {
   static void emit(json_writer &writer, const Json::Object &object) {
     std::vector<std::size_t> order(object.keys.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
-    std::sort(order.begin(), order.end(), [&object](auto left, auto right) {
-      return object.keys[left] < object.keys[right];
+    std::ranges::sort(order, [&object](auto left, auto right) {
+      return object.keys.at(left) < object.keys.at(right);
     });
     writer.begin_object();
     for (const std::size_t index : order) {
-      writer.key(object.keys[index]);
-      write(writer, object.values[index]);
+      writer.key(object.keys.at(index));
+      write(writer, object.values.at(index));
     }
     writer.end_object();
   }
@@ -53,6 +63,24 @@ struct JsonAccess {
 };
 
 namespace {
+
+constexpr int kHexLetterOffset = 10;
+constexpr std::uint32_t kUtf8AsciiLimit = 0x80U;
+constexpr std::uint32_t kUtf8TwoByteLimit = 0x800U;
+constexpr std::uint32_t kSupplementaryPlane = 0x10000U;
+constexpr std::uint32_t kUtf8TwoBytePrefix = 0xc0U;
+constexpr std::uint32_t kUtf8ThreeBytePrefix = 0xe0U;
+constexpr std::uint32_t kUtf8FourBytePrefix = 0xf0U;
+constexpr std::uint32_t kUtf8ContinuationPrefix = 0x80U;
+constexpr std::uint32_t kUtf8ContinuationMask = 0x3fU;
+constexpr unsigned int kUtf8BitsPerContinuation = 6U;
+constexpr unsigned int kUtf8TwoContinuationBits = 12U;
+constexpr unsigned int kUtf8ThreeContinuationBits = 18U;
+constexpr std::uint32_t kHighSurrogateFirst = 0xd800U;
+constexpr std::uint32_t kHighSurrogateLast = 0xdbffU;
+constexpr std::uint32_t kLowSurrogateFirst = 0xdc00U;
+constexpr std::uint32_t kLowSurrogateLast = 0xdfffU;
+constexpr unsigned int kSurrogatePayloadBits = 10U;
 
 class Parser {
 public:
@@ -74,14 +102,14 @@ private:
 
   void skip_space() {
     while (position_ < text_.size() &&
-           std::isspace(static_cast<unsigned char>(text_[position_])) != 0) {
+           std::isspace(static_cast<unsigned char>(text_.at(position_))) != 0) {
       ++position_;
     }
   }
 
   auto consume(char expected) -> bool {
     skip_space();
-    if (position_ < text_.size() && text_[position_] == expected) {
+    if (position_ < text_.size() && text_.at(position_) == expected) {
       ++position_;
       return true;
     }
@@ -108,14 +136,16 @@ private:
       if (position_ >= text_.size()) {
         fail();
       }
-      const auto digit = text_[position_++];
+      const auto digit = text_.at(position_++);
       code_point <<= 4U;
       if (digit >= '0' && digit <= '9') {
         code_point |= static_cast<std::uint32_t>(digit - '0');
       } else if (digit >= 'a' && digit <= 'f') {
-        code_point |= static_cast<std::uint32_t>(digit - 'a' + 10);
+        code_point |=
+            static_cast<std::uint32_t>(digit - 'a' + kHexLetterOffset);
       } else if (digit >= 'A' && digit <= 'F') {
-        code_point |= static_cast<std::uint32_t>(digit - 'A' + 10);
+        code_point |=
+            static_cast<std::uint32_t>(digit - 'A' + kHexLetterOffset);
       } else {
         fail();
       }
@@ -124,46 +154,61 @@ private:
   }
 
   static void append_utf8(std::string &result, std::uint32_t point) {
-    if (point < 0x80U) {
+    if (point < kUtf8AsciiLimit) {
       result += static_cast<char>(point);
-    } else if (point < 0x800U) {
-      result += static_cast<char>(0xc0U | (point >> 6U));
-      result += static_cast<char>(0x80U | (point & 0x3fU));
-    } else if (point < 0x10000U) {
-      result += static_cast<char>(0xe0U | (point >> 12U));
-      result += static_cast<char>(0x80U | ((point >> 6U) & 0x3fU));
-      result += static_cast<char>(0x80U | (point & 0x3fU));
+    } else if (point < kUtf8TwoByteLimit) {
+      result += static_cast<char>(kUtf8TwoBytePrefix |
+                                  (point >> kUtf8BitsPerContinuation));
+      result += static_cast<char>(kUtf8ContinuationPrefix |
+                                  (point & kUtf8ContinuationMask));
+    } else if (point < kSupplementaryPlane) {
+      result += static_cast<char>(kUtf8ThreeBytePrefix |
+                                  (point >> kUtf8TwoContinuationBits));
+      result += static_cast<char>(
+          kUtf8ContinuationPrefix |
+          ((point >> kUtf8BitsPerContinuation) & kUtf8ContinuationMask));
+      result += static_cast<char>(kUtf8ContinuationPrefix |
+                                  (point & kUtf8ContinuationMask));
     } else {
-      result += static_cast<char>(0xf0U | (point >> 18U));
-      result += static_cast<char>(0x80U | ((point >> 12U) & 0x3fU));
-      result += static_cast<char>(0x80U | ((point >> 6U) & 0x3fU));
-      result += static_cast<char>(0x80U | (point & 0x3fU));
+      result += static_cast<char>(kUtf8FourBytePrefix |
+                                  (point >> kUtf8ThreeContinuationBits));
+      result += static_cast<char>(
+          kUtf8ContinuationPrefix |
+          ((point >> kUtf8TwoContinuationBits) & kUtf8ContinuationMask));
+      result += static_cast<char>(
+          kUtf8ContinuationPrefix |
+          ((point >> kUtf8BitsPerContinuation) & kUtf8ContinuationMask));
+      result += static_cast<char>(kUtf8ContinuationPrefix |
+                                  (point & kUtf8ContinuationMask));
     }
   }
 
   auto string() -> std::string {
     expect('"');
     std::string result;
-    while (position_ < text_.size() && text_[position_] != '"') {
-      char current = text_[position_++];
+    while (position_ < text_.size() && text_.at(position_) != '"') {
+      char current = text_.at(position_++);
       if (current == '\\') {
         if (position_ >= text_.size()) {
           fail();
         }
-        current = text_[position_++];
+        current = text_.at(position_++);
         if (current == 'u') {
           auto point = hex_quad();
-          if (point >= 0xd800U && point <= 0xdbffU) {
+          if (point >= kHighSurrogateFirst && point <= kHighSurrogateLast) {
             if (text_.substr(position_, 2) != "\\u") {
               fail();
             }
             position_ += 2;
             const auto low = hex_quad();
-            if (low < 0xdc00U || low > 0xdfffU) {
+            if (low < kLowSurrogateFirst || low > kLowSurrogateLast) {
               fail();
             }
-            point = 0x10000U + ((point - 0xd800U) << 10U) + low - 0xdc00U;
-          } else if (point >= 0xdc00U && point <= 0xdfffU) {
+            point = kSupplementaryPlane +
+                    ((point - kHighSurrogateFirst) << kSurrogatePayloadBits) +
+                    low - kLowSurrogateFirst;
+          } else if (point >= kLowSurrogateFirst &&
+                     point <= kLowSurrogateLast) {
             fail();
           }
           append_utf8(result, point);
@@ -192,7 +237,7 @@ private:
   auto number() -> Json {
     const std::size_t begin = position_;
     while (position_ < text_.size() &&
-           std::string_view("+-.eE0123456789").find(text_[position_]) !=
+           std::string_view("+-.eE0123456789").find(text_.at(position_)) !=
                std::string_view::npos) {
       ++position_;
     }
@@ -202,16 +247,16 @@ private:
     }
     if (token.find_first_of(".eE") == std::string::npos) {
       if (token.front() == '-') {
-        return {static_cast<std::int64_t>(std::stoll(token))};
+        return Json(static_cast<std::int64_t>(std::stoll(token)));
       }
       const auto integer = static_cast<std::uint64_t>(std::stoull(token));
       if (integer <= static_cast<std::uint64_t>(
                          std::numeric_limits<std::int64_t>::max())) {
-        return {static_cast<std::int64_t>(integer)};
+        return Json(static_cast<std::int64_t>(integer));
       }
-      return {integer};
+      return Json(integer);
     }
-    return {std::stod(token)};
+    return Json(std::stod(token));
   }
 
   auto value() -> Json {
@@ -219,37 +264,43 @@ private:
     if (position_ >= text_.size()) {
       fail();
     }
-    if (text_[position_] == '"') {
-      return {string()};
+    if (text_.at(position_) == '"') {
+      return Json(string());
     }
     if (consume('[')) {
       Json::Array items;
       if (!consume(']')) {
-        do {
+        while (true) {
           items.push_back(value());
-        } while (consume(','));
+          if (!consume(',')) {
+            break;
+          }
+        }
         expect(']');
       }
-      return {std::move(items)};
+      return Json(std::move(items));
     }
     if (consume('{')) {
       Json result = Json::object();
       if (!consume('}')) {
-        do {
+        while (true) {
           skip_space();
           const std::string key = string();
           expect(':');
           result.set(key, value());
-        } while (consume(','));
+          if (!consume(',')) {
+            break;
+          }
+        }
         expect('}');
       }
       return result;
     }
     if (literal("true")) {
-      return {true};
+      return Json(true);
     }
     if (literal("false")) {
-      return {false};
+      return Json(false);
     }
     if (literal("null")) {
       return {};
@@ -275,12 +326,12 @@ auto Json::parse(std::string_view text) -> Json {
 
 auto Json::set(const std::string &key, Json value) -> Json & {
   auto &fields = std::get<Object>(data_);
-  const auto found = std::find(fields.keys.begin(), fields.keys.end(), key);
+  const auto found = std::ranges::find(fields.keys, key);
   if (found == fields.keys.end()) {
     fields.keys.push_back(key);
     fields.values.push_back(std::move(value));
   } else {
-    fields.values[static_cast<std::size_t>(found - fields.keys.begin())] =
+    fields.values.at(static_cast<std::size_t>(found - fields.keys.begin())) =
         std::move(value);
   }
   return *this;
@@ -288,7 +339,7 @@ auto Json::set(const std::string &key, Json value) -> Json & {
 
 auto Json::erase(const std::string &key) -> bool {
   auto &fields = std::get<Object>(data_);
-  const auto found = std::find(fields.keys.begin(), fields.keys.end(), key);
+  const auto found = std::ranges::find(fields.keys, key);
   if (found == fields.keys.end()) {
     return false;
   }
@@ -301,10 +352,11 @@ auto Json::erase(const std::string &key) -> bool {
 
 auto Json::find(const std::string &key) const -> const Json * {
   const auto &fields = std::get<Object>(data_);
-  const auto found = std::find(fields.keys.begin(), fields.keys.end(), key);
-  return found == fields.keys.end() ? nullptr
-                                    : &fields.values[static_cast<std::size_t>(
-                                          found - fields.keys.begin())];
+  const auto found = std::ranges::find(fields.keys, key);
+  return found == fields.keys.end()
+             ? nullptr
+             : &fields.values.at(
+                   static_cast<std::size_t>(found - fields.keys.begin()));
 }
 
 auto Json::at(const std::string &key) const -> const Json & {
@@ -372,7 +424,7 @@ auto Json::dump(int precision) const -> std::string {
 
 void Json::save(const fs::path &path, int precision) const {
   fs::create_directories(path.parent_path());
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  std::ofstream out(path, spring::binary_open_mode(std::ios::trunc));
   json_writer writer(out, precision);
   JsonAccess::write(writer, *this);
   writer.finish();

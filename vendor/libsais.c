@@ -360,7 +360,6 @@ static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
     }
 
     fast_uint_t f0 = c0 >= c1;
-    fast_uint_t f1;
 
     for (index = serial_block_start + serial_block_size - 2,
         other_index = serial_block_start + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
@@ -368,7 +367,7 @@ static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
       libsais_prefetchr(&text[index - prefetch_distance]);
 
       c1 = text[index - 0];
-      f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
+      fast_uint_t f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
       SA[suffix_cursor] = (sa_sint_t)(index + 1);
       suffix_cursor -= (fast_sint_t)(f1 & ~f0);
       c0 = text[index - 1];
@@ -389,7 +388,7 @@ static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
          index -= 1) {
       c1 = c0;
       c0 = text[index];
-      f1 = f0;
+      fast_uint_t f1 = f0;
       f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)f1));
       SA[suffix_cursor] = (sa_sint_t)(index + 1);
       suffix_cursor -= (fast_sint_t)(f0 & ~f1);
@@ -425,16 +424,14 @@ static sa_sint_t libsais_gather_lms_suffixes_32s(const sa_sint_t *RESTRICT text,
   sa_sint_t index = length - 2;
   sa_sint_t suffix_position = length - 1;
   fast_uint_t f0 = 1;
-  fast_uint_t f1;
   fast_sint_t c0 = text[length - 1];
-  fast_sint_t c1;
 
   for (; index >= (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index -= LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchr(&text[index - prefetch_distance]);
 
-    c1 = text[index - 0];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
+    fast_sint_t c1 = text[index - 0];
+    fast_uint_t f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
     SA[suffix_position] = index + 1;
     suffix_position -= (sa_sint_t)(f1 & ~f0);
     c0 = text[index - 1];
@@ -452,9 +449,9 @@ static sa_sint_t libsais_gather_lms_suffixes_32s(const sa_sint_t *RESTRICT text,
   }
 
   for (; index >= 0; index -= 1) {
-    c1 = c0;
+    fast_sint_t c1 = c0;
     c0 = text[index];
-    f1 = f0;
+    fast_uint_t f1 = f0;
     f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)f1));
     SA[suffix_position] = index + 1;
     suffix_position -= (sa_sint_t)(f0 & ~f1);
@@ -470,16 +467,14 @@ static sa_sint_t libsais_gather_compacted_lms_suffixes_32s(
   sa_sint_t index = length - 2;
   sa_sint_t suffix_position = length - 1;
   fast_uint_t f0 = 1;
-  fast_uint_t f1;
   fast_sint_t c0 = text[length - 1];
-  fast_sint_t c1;
 
   for (; index >= (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index -= LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchr(&text[index - prefetch_distance]);
 
-    c1 = text[index - 0];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
+    fast_sint_t c1 = text[index - 0];
+    fast_uint_t f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
     SA[suffix_position] = index + 1;
     suffix_position -= (sa_sint_t)(f1 & ~f0 & (fast_uint_t)(c0 >= 0));
     c0 = text[index - 1];
@@ -497,9 +492,9 @@ static sa_sint_t libsais_gather_compacted_lms_suffixes_32s(
   }
 
   for (; index >= 0; index -= 1) {
-    c1 = c0;
+    fast_sint_t c1 = c0;
     c0 = text[index];
-    f1 = f0;
+    fast_uint_t f1 = f0;
     f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)f1));
     SA[suffix_position] = index + 1;
     suffix_position -= (sa_sint_t)(f0 & ~f1 & (fast_uint_t)(c1 >= 0));
@@ -521,9 +516,7 @@ static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
 
   sa_sint_t index = length - 2;
   fast_uint_t f0 = 1;
-  fast_uint_t f1;
   fast_sint_t c0 = text[length - 1];
-  fast_sint_t c1;
 
   for (; index >= prefetch_distance + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index -= LIBSAIS_UNROLLED_QUAD_ITEMS) {
@@ -538,8 +531,8 @@ static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
     libsais_prefetchw(
         &buckets[BUCKETS_INDEX2(text[index - prefetch_distance - 3], 0)]);
 
-    c1 = text[index - 0];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
+    fast_sint_t c1 = text[index - 0];
+    fast_uint_t f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
     buckets[BUCKETS_INDEX2((fast_uint_t)c0, (f1 & ~f0))]++;
 
     c0 = text[index - 1];
@@ -556,9 +549,9 @@ static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
   }
 
   for (; index >= 0; index -= 1) {
-    c1 = c0;
+    fast_sint_t c1 = c0;
     c0 = text[index];
-    f1 = f0;
+    fast_uint_t f1 = f0;
     f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)f1));
     buckets[BUCKETS_INDEX2((fast_uint_t)c1, (f0 & ~f1))]++;
   }
@@ -1468,9 +1461,7 @@ libsais_radix_sort_lms_suffixes_32s_1k(const sa_sint_t *RESTRICT text,
   sa_sint_t index = length - 2;
   sa_sint_t suffix_count = 0;
   fast_uint_t f0 = 1;
-  fast_uint_t f1;
   fast_sint_t c0 = text[length - 1];
-  fast_sint_t c1;
   fast_sint_t c2 = 0;
 
   for (; index >= prefetch_distance + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
@@ -1482,8 +1473,8 @@ libsais_radix_sort_lms_suffixes_32s_1k(const sa_sint_t *RESTRICT text,
     libsais_prefetchw(&buckets[text[index - prefetch_distance - 2]]);
     libsais_prefetchw(&buckets[text[index - prefetch_distance - 3]]);
 
-    c1 = text[index - 0];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
+    fast_sint_t c1 = text[index - 0];
+    fast_uint_t f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)f0));
     if (f1 & ~f0) {
       SA[--buckets[c2 = c0]] = index + 1;
       suffix_count++;
@@ -1512,9 +1503,9 @@ libsais_radix_sort_lms_suffixes_32s_1k(const sa_sint_t *RESTRICT text,
   }
 
   for (; index >= 0; index -= 1) {
-    c1 = c0;
+    fast_sint_t c1 = c0;
     c0 = text[index];
-    f1 = f0;
+    fast_uint_t f1 = f0;
     f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)f1));
     if (f0 & ~f1) {
       SA[--buckets[c2 = c1]] = index + 1;
@@ -5477,6 +5468,8 @@ libsais_main_32s_entry(sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
                        sa_sint_t length, sa_sint_t alphabet_size,
                        LIBSAIS_PARALLEL_WORKSPACE workspace,
                        LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
+  // Scratch buckets are initialized by the selected counting routine.
+  // cppcheck-suppress unassignedVariable
   sa_sint_t local_buffer[2 * LIBSAIS_LOCAL_BUFFER_SIZE];
 
   const LIBSAIS_SORT_CONTEXT context = {

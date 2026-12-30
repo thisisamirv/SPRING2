@@ -70,14 +70,13 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
   };
 
   std::string aligned_template(kChunkOrderReadLength, 'A');
-  std::generate(aligned_template.begin(), aligned_template.end(),
-                [&] { return random_base(template_rng); });
+  std::ranges::generate(aligned_template,
+                        [&] { return random_base(template_rng); });
 
   std::ofstream output(path, std::ios::binary);
   for (int record = 0; record < num_records; ++record) {
     std::string sequence(kChunkOrderReadLength, 'A');
-    std::generate(sequence.begin(), sequence.end(),
-                  [&] { return random_base(rng); });
+    std::ranges::generate(sequence, [&] { return random_base(rng); });
 
     if (fixture == ChunkOrderFixture::Aligned) {
       sequence = aligned_template;

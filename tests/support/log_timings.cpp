@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <optional>
+#include <ranges>
 #include <regex>
 #include <sstream>
+#include <string>
 
 namespace test_support {
 namespace {
@@ -13,9 +15,9 @@ auto trim(const std::string &text) -> std::string {
   const auto is_space = [](char current) {
     return std::isspace(static_cast<unsigned char>(current)) != 0;
   };
-  const auto begin = std::find_if_not(text.begin(), text.end(), is_space);
+  const auto begin = std::ranges::find_if_not(text, is_space);
   const auto end =
-      std::find_if_not(text.rbegin(), text.rend(), is_space).base();
+      std::ranges::find_if_not(text | std::views::reverse, is_space).base();
   return begin < end ? std::string(begin, end) : std::string();
 }
 
@@ -44,25 +46,26 @@ auto parse_step_timings(const std::string &output) -> StepTimings {
     std::smatch match;
     // "Compression done!" is the overall banner, not a timed step.
     if (std::regex_match(line, match, done) &&
-        line.rfind("Compression done", 0) != 0) {
-      pending = trim(match[1].str());
+        !line.starts_with("Compression done")) {
+      pending = trim(match.str(1));
     } else if (std::regex_match(line, match, substage)) {
-      steps.emplace_back(match[1].str(), std::stod(match[2].str()));
+      steps.emplace_back(match.str(1), std::stod(match.str(2)));
     } else if (std::regex_match(line, match, step)) {
-      std::string lower = match[1].str();
-      std::transform(lower.begin(), lower.end(), lower.begin(), [](char c) {
-        return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      std::string lower = match.str(1);
+      std::ranges::transform(lower, lower.begin(), [](char current) {
+        return static_cast<char>(
+            std::tolower(static_cast<unsigned char>(current)));
       });
       std::optional<std::string> name = pending;
       if (lower == "total time for compression") {
         name = "TOTAL compression";
       } else if (lower == "total time for decompression") {
         name = "TOTAL decompression";
-      } else if (lower.rfind("staging done", 0) == 0) {
+      } else if (lower.starts_with("staging done")) {
         name = "Staging preprocess members";
       }
       if (name) {
-        steps.emplace_back(*name, std::stod(match[2].str()));
+        steps.emplace_back(*name, std::stod(match.str(2)));
         pending.reset();
       }
     }

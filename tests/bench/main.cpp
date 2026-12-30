@@ -2,10 +2,14 @@
 
 #include "benchmark_commands.h"
 
+#include <cstddef>
 #include <exception>
 #include <iostream>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace spring::bench {
 
@@ -60,17 +64,24 @@ auto dispatch(const std::string &command, const std::vector<std::string> &args)
 } // namespace
 } // namespace spring::bench
 
+// All exceptions from dispatch are caught at this program boundary.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 auto main(int argc, char **argv) -> int {
   try {
-    const std::vector<std::string> args(argv + 1, argv + argc);
-    if (args.empty()) {
+    if (argc <= 1) {
       std::cerr << spring::bench::kUsage << '\n';
       return 2;
     }
-    return spring::bench::dispatch(args.front(),
-                                   {args.begin() + 1, args.end()});
+    const auto arguments =
+        std::span(argv, static_cast<std::size_t>(argc)).subspan(1);
+    const auto remaining = arguments.subspan(1);
+    const std::vector<std::string> args(remaining.begin(), remaining.end());
+    return spring::bench::dispatch(arguments.front(), args);
   } catch (const std::exception &error) {
     std::cerr << "spring-bench: " << error.what() << '\n';
+    return 1;
+  } catch (...) {
+    std::cerr << "spring-bench: unknown error\n";
     return 1;
   }
 }

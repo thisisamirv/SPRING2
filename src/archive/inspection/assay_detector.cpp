@@ -659,8 +659,12 @@ auto AssayDetector::load_reference() -> void {
   // Adding 16 selects the gzip wrapper, the only one CMake can generate.
   int zlib_rc = inflateInit2(&stream, 16 + MAX_WBITS);
   if (zlib_rc == Z_OK) {
+    // zlib's legacy stream API does not express its read-only input.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
     stream.next_in = const_cast<Bytef *>(compressed.data());
     stream.avail_in = static_cast<uInt>(compressed.size());
+    // zlib writes bytes into the string's contiguous character buffer.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     stream.next_out = reinterpret_cast<Bytef *>(raw.data());
     stream.avail_out = static_cast<uInt>(raw.size());
     zlib_rc = inflate(&stream, Z_FINISH);

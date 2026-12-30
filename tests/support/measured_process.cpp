@@ -2,24 +2,47 @@
 
 #include "measured_process.h"
 
+#include "common/environment.h"
+#include "common/stream_modes.h"
 #include "display_format.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <functional>
+#include <ios>
 #include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
 // windows.h must precede psapi.h.
+#include <errhandlingapi.h>
+#include <fileapi.h>
+#include <handleapi.h>
+#include <minwinbase.h>
+#include <minwindef.h>
+#include <namedpipeapi.h>
+#include <processenv.h>
+#include <processthreadsapi.h>
 #include <psapi.h>
+#include <synchapi.h>
+#include <winbase.h>
+#include <winnt.h>
 #else
 #include <cerrno>
 #include <csignal>
@@ -48,7 +71,7 @@ public:
       : echo_(options.echo), captured_(captured) {
     if (!options.log_path.empty()) {
       fs::create_directories(options.log_path.parent_path());
-      log_.open(options.log_path, std::ios::binary | std::ios::trunc);
+      log_.open(options.log_path, spring::binary_open_mode(std::ios::trunc));
       if (!log_) {
         throw std::runtime_error("Cannot write log " +
                                  options.log_path.string());
@@ -80,7 +103,7 @@ public:
 private:
   void emit() {
     pending_ += '\n';
-    captured_ += pending_;
+    captured_.get() += pending_;
     if (echo_) {
       std::cout << pending_ << std::flush;
     }
@@ -92,7 +115,7 @@ private:
 
   bool echo_;
   bool previous_cr_ = false;
-  std::string &captured_;
+  std::reference_wrapper<std::string> captured_;
   std::string pending_;
   std::ofstream log_;
 };
@@ -119,7 +142,7 @@ auto quote_argument(const std::wstring &argument) -> std::wstring {
       continue;
     }
     if (current == L'"') {
-      quoted.append(backslashes * 2 + 1, L'\\');
+      quoted.append((backslashes * 2) + 1, L'\\');
     } else {
       quoted.append(backslashes, L'\\');
     }
@@ -136,6 +159,8 @@ struct Handle {
   Handle() = default;
   Handle(const Handle &) = delete;
   auto operator=(const Handle &) -> Handle & = delete;
+  Handle(Handle &&) = delete;
+  auto operator=(Handle &&) -> Handle & = delete;
   ~Handle() { reset(); }
   void reset() {
     if (value != nullptr) {
@@ -168,11 +193,16 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   // which would inflate its measured time.
   constexpr DWORD kPipeBuffer = 1024 * 1024;
   constexpr DWORD kWaitMilliseconds = 10;
-  SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+  SECURITY_ATTRIBUTES inherit{
+      .nLength = sizeof(SECURITY_ATTRIBUTES),
+      .lpSecurityDescriptor = nullptr,
+      .bInheritHandle = TRUE,
+  };
   Handle read_end;
   Handle write_end;
-  if (!CreatePipe(&read_end.value, &write_end.value, &inherit, kPipeBuffer) ||
-      !SetHandleInformation(read_end.value, HANDLE_FLAG_INHERIT, 0)) {
+  if (CreatePipe(&read_end.value, &write_end.value, &inherit, kPipeBuffer) ==
+          0 ||
+      SetHandleInformation(read_end.value, HANDLE_FLAG_INHERIT, 0) == 0) {
     throw std::runtime_error("Cannot create an output pipe.");
   }
   Handle stderr_file;
@@ -196,9 +226,9 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   PROCESS_INFORMATION info{};
   const Clock::time_point start = Clock::now();
   const std::wstring directory = options.working_directory.wstring();
-  if (!CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, TRUE, 0,
-                      nullptr, directory.empty() ? nullptr : directory.c_str(),
-                      &startup, &info)) {
+  if (CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, TRUE, 0,
+                     nullptr, directory.empty() ? nullptr : directory.c_str(),
+                     &startup, &info) == 0) {
     throw std::runtime_error("Cannot start " + command.front() + " (error " +
                              std::to_string(GetLastError()) + ").");
   }
@@ -210,7 +240,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   stderr_file.reset();
 
   std::array<char, kReadChunk> buffer{};
-  auto drain = [&]() -> bool {
+  const auto drain = [&]() -> bool {
     DWORD available = 0;
     DWORD count = 0;
     if (!PeekNamedPipe(read_end.value, nullptr, 0, nullptr, &available,
@@ -254,14 +284,15 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   FILETIME exited{};
   FILETIME kernel{};
   FILETIME user{};
-  if (GetProcessTimes(process.value, &created, &exited, &kernel, &user)) {
+  if (GetProcessTimes(process.value, &created, &exited, &kernel, &user) != 0) {
     metrics.user_seconds = filetime_seconds(user);
     metrics.system_seconds = filetime_seconds(kernel);
   }
   PROCESS_MEMORY_COUNTERS counters{};
   if (GetProcessMemoryInfo(process.value, &counters, sizeof(counters))) {
-    metrics.max_rss_kb =
-        static_cast<std::int64_t>(counters.PeakWorkingSetSize / 1024);
+    constexpr std::size_t kBytesPerKibibyte = 1024;
+    metrics.max_rss_kb = static_cast<std::int64_t>(counters.PeakWorkingSetSize /
+                                                   kBytesPerKibibyte);
   }
   return timed_out;
 }
@@ -394,7 +425,9 @@ auto CommandMetrics::cpu_percent() const -> std::optional<std::string> {
   if (!user_seconds || !system_seconds || elapsed_seconds <= 0) {
     return std::nullopt;
   }
-  return format_fixed((*user_seconds + *system_seconds) / elapsed_seconds * 100,
+  constexpr double kPercent = 100;
+  return format_fixed((*user_seconds + *system_seconds) / elapsed_seconds *
+                          kPercent,
                       0) +
          "%";
 }
@@ -432,8 +465,8 @@ auto find_executable(const std::string &name) -> std::optional<fs::path> {
   constexpr char kSeparator = ':';
   const std::array<std::string, 1> suffixes{""};
 #endif
-  const char *path = std::getenv("PATH");
-  const std::string search = path == nullptr ? "" : path;
+  const std::string search =
+      spring::read_environment_variable("PATH").value_or("");
   std::size_t begin = 0;
   while (begin <= search.size()) {
     const std::size_t end =
@@ -441,7 +474,7 @@ auto find_executable(const std::string &name) -> std::optional<fs::path> {
     const fs::path directory = search.substr(begin, end - begin);
     for (const std::string &suffix : suffixes) {
       std::error_code error;
-      const fs::path candidate = directory / (name + suffix);
+      fs::path candidate = directory / (name + suffix);
       if (!directory.empty() && fs::is_regular_file(candidate, error)) {
         return candidate;
       }

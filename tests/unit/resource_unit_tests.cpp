@@ -55,6 +55,14 @@
 #include <winnt.h>
 #endif
 
+namespace {
+auto is_aligned(void *block, std::size_t alignment) -> bool {
+  void *candidate = block;
+  std::size_t space = 1;
+  return std::align(alignment, 1, candidate, space) == block;
+}
+} // namespace
+
 TEST_CASE("temporary disk reserve scales conservatively with filesystem size") {
   constexpr uint64_t mebibyte = 1024ULL * 1024ULL;
   CHECK(spring::disk_space_safety_reserve_bytes(100 * mebibyte) ==
@@ -118,14 +126,11 @@ TEST_CASE("tracked operator new honors the default new alignment") {
   constexpr std::size_t kAllocationStep = 8;
   std::array<void *, kBlockCount> blocks{};
   for (std::size_t i = 0; i < blocks.size(); ++i) {
-    blocks[i] = ::operator new(i * kAllocationStep + 1);
+    blocks.at(i) = ::operator new((i * kAllocationStep) + 1);
   }
-  const bool all_aligned =
-      std::ranges::all_of(blocks, [](const void *const block) {
-        return reinterpret_cast<uintptr_t>(block) %
-                   __STDCPP_DEFAULT_NEW_ALIGNMENT__ ==
-               0;
-      });
+  const bool all_aligned = std::ranges::all_of(blocks, [](void *const block) {
+    return is_aligned(block, __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+  });
   for (void *const block : blocks) {
     ::operator delete(block);
   }
@@ -140,7 +145,7 @@ TEST_CASE("tracked aligned allocations preserve alignment and accounting") {
     void *const allocation =
         spring_memory_budget_aligned_malloc(kOddAllocationBytes, alignment);
     REQUIRE(allocation != nullptr);
-    CHECK(reinterpret_cast<uintptr_t>(allocation) % alignment == 0);
+    CHECK(is_aligned(allocation, alignment));
     CHECK(spring::memory_budget_used_bytes() > baseline);
     spring_memory_budget_free(allocation);
     CHECK(spring::memory_budget_used_bytes() == baseline);

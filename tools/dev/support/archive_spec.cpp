@@ -5,19 +5,57 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
+#include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 namespace archive_spec {
 namespace {
 constexpr std::size_t kBlock = 512;
-constexpr std::size_t kMaxString = 16U * 1024U * 1024U;
+constexpr std::size_t kMaxString = std::size_t{16} * 1024U * 1024U;
 constexpr std::uint32_t kMagic = 0x32505343;
+constexpr int kOctalBase = 8;
+constexpr int kDecimalBase = 10;
+constexpr unsigned char kAsciiLimit = 0x80U;
+constexpr unsigned char kUtf8TwoByteFirst = 0xc2U;
+constexpr unsigned char kUtf8TwoByteLast = 0xdfU;
+constexpr unsigned char kUtf8ThreeByteFirst = 0xe0U;
+constexpr unsigned char kUtf8ThreeByteLast = 0xefU;
+constexpr unsigned char kUtf8FourByteFirst = 0xf0U;
+constexpr unsigned char kUtf8FourByteLast = 0xf4U;
+constexpr unsigned char kUtf8ContinuationLast = 0xbfU;
+constexpr unsigned char kUtf8ThreeByteMinimumSecond = 0xa0U;
+constexpr unsigned char kUtf8SurrogateLead = 0xedU;
+constexpr unsigned char kUtf8SurrogateMaximumSecond = 0x9fU;
+constexpr unsigned char kUtf8FourByteMinimumSecond = 0x90U;
+constexpr unsigned char kUtf8MaximumSecond = 0x8fU;
+constexpr std::size_t kTarChecksumOffset = 148;
+constexpr std::size_t kTarChecksumBytes = 8;
+constexpr std::size_t kTarSizeOffset = 124;
+constexpr std::size_t kTarSizeBytes = 12;
+constexpr std::size_t kTarTypeOffset = kTarChecksumOffset + kTarChecksumBytes;
+constexpr std::uint64_t kTarChecksumSpace = 0x20U;
+constexpr std::size_t kLegacyHeaderFieldsBytes =
+    8 + 12 + 4 + 8 + 4 + 2 + 4 + 4 + 4;
+constexpr std::size_t kQualityTableBytes = std::size_t{8} * 1024 * 2;
+constexpr std::size_t kLegacyReadFieldsBytes = 2 + 2 + 8 + 2 + 2;
+constexpr std::size_t kLegacyReadNamesBytes = 2 + 4 + 16 + 16 + 8;
+constexpr std::size_t kDigestBytes = 24;
+constexpr std::size_t kLegacyEmptyCpBytes = 64;
+constexpr std::size_t kMaxArchiveDepth = 100;
+constexpr unsigned int kBitsPerByte = 8;
 using Members = std::map<std::string, std::string_view>;
 
 [[noreturn]] void fail(const std::string &message) {
@@ -37,11 +75,16 @@ auto trim(std::string_view text) -> std::string_view {
 }
 
 auto integer(std::string_view text, int base) -> std::uint64_t {
+  if (text.empty()) {
+    fail("Invalid integer in archive metadata");
+  }
   std::uint64_t result = 0;
-  const auto parsed =
-      std::from_chars(text.data(), text.data() + text.size(), result, base);
-  if (text.empty() || parsed.ec != std::errc{} ||
-      parsed.ptr != text.data() + text.size()) {
+  const auto *const end =
+      std::next(text.data(), static_cast<std::ptrdiff_t>(text.size()));
+  // from_chars consumes the explicit [begin, end) range, not a C string.
+  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
+  const auto parsed = std::from_chars(text.data(), end, result, base);
+  if (parsed.ec != std::errc{} || parsed.ptr != end) {
     fail("Invalid integer in archive metadata");
   }
   return result;
@@ -50,25 +93,28 @@ auto integer(std::string_view text, int base) -> std::uint64_t {
 auto utf8(std::string_view text, bool replace_invalid) -> std::string {
   std::string result;
   for (std::size_t pos = 0; pos < text.size();) {
-    const auto lead = static_cast<unsigned char>(text[pos]);
+    const auto lead = static_cast<unsigned char>(text.at(pos));
     std::size_t length = 0;
-    if (lead < 0x80U) {
+    if (lead < kAsciiLimit) {
       length = 1;
-    } else if (lead >= 0xc2U && lead <= 0xdfU) {
+    } else if (lead >= kUtf8TwoByteFirst && lead <= kUtf8TwoByteLast) {
       length = 2;
-    } else if (lead >= 0xe0U && lead <= 0xefU) {
+    } else if (lead >= kUtf8ThreeByteFirst && lead <= kUtf8ThreeByteLast) {
       length = 3;
-    } else if (lead >= 0xf0U && lead <= 0xf4U) {
+    } else if (lead >= kUtf8FourByteFirst && lead <= kUtf8FourByteLast) {
       length = 4;
     }
     std::size_t valid = length == 0 ? 0 : 1;
     while (valid < length && pos + valid < text.size()) {
-      const auto next = static_cast<unsigned char>(text[pos + valid]);
-      if (next < 0x80U || next > 0xbfU ||
-          (valid == 1 && ((lead == 0xe0U && next < 0xa0U) ||
-                          (lead == 0xedU && next > 0x9fU) ||
-                          (lead == 0xf0U && next < 0x90U) ||
-                          (lead == 0xf4U && next > 0x8fU)))) {
+      const auto next = static_cast<unsigned char>(text.at(pos + valid));
+      if (next < kAsciiLimit || next > kUtf8ContinuationLast ||
+          (valid == 1 &&
+           ((lead == kUtf8ThreeByteFirst &&
+             next < kUtf8ThreeByteMinimumSecond) ||
+            (lead == kUtf8SurrogateLead &&
+             next > kUtf8SurrogateMaximumSecond) ||
+            (lead == kUtf8FourByteFirst && next < kUtf8FourByteMinimumSecond) ||
+            (lead == kUtf8FourByteLast && next > kUtf8MaximumSecond)))) {
         break;
       }
       ++valid;
@@ -90,7 +136,7 @@ auto utf8(std::string_view text, bool replace_invalid) -> std::string {
 auto octal(std::string_view field) -> std::uint64_t {
   field = field.substr(0, field.find('\0'));
   field = trim(field);
-  return field.empty() ? 0 : integer(field, 8);
+  return field.empty() ? 0 : integer(field, kOctalBase);
 }
 
 auto pax_records(std::string_view payload)
@@ -102,7 +148,7 @@ auto pax_records(std::string_view payload)
     if (space == std::string_view::npos) {
       fail("malformed pax record");
     }
-    const auto length = integer(payload.substr(pos, space - pos), 10);
+    const auto length = integer(payload.substr(pos, space - pos), kDecimalBase);
     if (length <= space - pos + 1 || length > payload.size() - pos) {
       fail("malformed pax record");
     }
@@ -130,19 +176,20 @@ auto read_tar(std::string_view data) -> Members {
     if (header.find_first_not_of('\0') == std::string_view::npos) {
       return members;
     }
-    std::uint64_t checksum = 8U * 0x20U;
+    std::uint64_t checksum = kTarChecksumBytes * kTarChecksumSpace;
     for (std::size_t index = 0; index < header.size(); ++index) {
-      if (index < 148 || index >= 156) {
-        checksum += static_cast<unsigned char>(header[index]);
+      if (index < kTarChecksumOffset || index >= kTarTypeOffset) {
+        checksum += static_cast<unsigned char>(header.at(index));
       }
     }
-    if (octal(header.substr(148, 8)) != checksum) {
+    if (octal(header.substr(kTarChecksumOffset, kTarChecksumBytes)) !=
+        checksum) {
       fail("tar header checksum mismatch at offset " + std::to_string(pos));
     }
     const auto name_field = header.substr(0, 100);
     std::string name = utf8(name_field.substr(0, name_field.find('\0')), false);
-    auto size = octal(header.substr(124, 12));
-    const char type = header[156];
+    auto size = octal(header.substr(kTarSizeOffset, kTarSizeBytes));
+    const char type = header.at(kTarTypeOffset);
     pos += kBlock;
     if (type == 'x' || type == 'g') {
       if (size > data.size() - pos) {
@@ -152,10 +199,10 @@ auto read_tar(std::string_view data) -> Members {
         pax = pax_records(data.substr(pos, static_cast<std::size_t>(size)));
       }
     } else {
-      if (pax.count("size") != 0) {
-        size = integer(pax.at("size"), 10);
+      if (pax.contains("size")) {
+        size = integer(pax.at("size"), kDecimalBase);
       }
-      if (pax.count("path") != 0) {
+      if (pax.contains("path")) {
         name = pax.at("path");
       }
       pax.clear();
@@ -180,7 +227,7 @@ auto read_tar(std::string_view data) -> Members {
     if (size > data.size() - pos) {
       fail("truncated tar member");
     }
-    const auto padding = (kBlock - size % kBlock) % kBlock;
+    const auto padding = (kBlock - (size % kBlock)) % kBlock;
     if (padding > data.size() - pos - size) {
       fail("truncated tar member padding");
     }
@@ -208,27 +255,27 @@ auto lines(std::string_view text) -> std::vector<std::string_view> {
 
 void check_integrity(const Members &members) {
   const auto content = members.at("integrity.meta");
-  if (std::any_of(content.begin(), content.end(), [](char byte) {
-        return static_cast<unsigned char>(byte) >= 0x80U;
+  if (std::ranges::any_of(content, [](char byte) {
+        return static_cast<unsigned char>(byte) >= kAsciiLimit;
       })) {
     fail("integrity.meta is not ASCII");
   }
   const auto meta = lines(content);
-  if (meta.empty() || meta[0] != "version=SPRING2_INTEGRITY_V1") {
+  if (meta.empty() || meta.front() != "version=SPRING2_INTEGRITY_V1") {
     fail("integrity.meta has an unknown version line");
   }
-  if (meta.size() < 2 || !meta[1].starts_with("root=")) {
+  if (meta.size() < 2 || !meta.at(1).starts_with("root=")) {
     fail("integrity.meta lacks a root line");
   }
-  const auto root = meta[1].substr(5);
+  const auto root = meta.at(1).substr(5);
   std::map<std::string, std::string> declared;
   std::string previous;
   for (std::size_t index = 2; index < meta.size(); ++index) {
-    auto line = meta[index];
+    auto line = meta.at(index);
     if (!line.starts_with("member=")) {
       fail("unexpected integrity.meta line");
     }
-    line.remove_prefix(7);
+    line.remove_prefix(std::string_view("member=").size());
     const auto tab = line.find('\t');
     const std::string name(line.substr(0, tab));
     const std::string digest(
@@ -246,8 +293,8 @@ void check_integrity(const Members &members) {
   }
   std::string combined;
   for (const auto &[name, digest] : declared) {
-    if (std::any_of(name.begin(), name.end(), [](char byte) {
-          return static_cast<unsigned char>(byte) >= 0x80U;
+    if (std::ranges::any_of(name, [](char byte) {
+          return static_cast<unsigned char>(byte) >= kAsciiLimit;
         })) {
       fail("integrity member name is not ASCII");
     }
@@ -258,7 +305,10 @@ void check_integrity(const Members &members) {
     if (sha256(member->second) != digest) {
       fail("SHA-256 mismatch for " + name);
     }
-    combined += name + "\n" + digest + "\n";
+    combined += name;
+    combined += '\n';
+    combined += digest;
+    combined += '\n';
   }
   if (sha256(combined) != root) {
     fail("integrity root digest mismatch");
@@ -293,17 +343,19 @@ auto check_bundle(const Members &members)
   if (!alias.empty() && alias != "R1" && alias != "R2") {
     fail("bundle.meta read3_alias_source must be R1 or R2");
   }
-  const std::array<std::string, 3> crcs = {value("read3_alias_sequence_crc"),
-                                           value("read3_alias_quality_crc"),
-                                           value("read3_alias_id_crc")};
+  const std::array<std::string, 3> crcs = {
+      value("read3_alias_sequence_crc"),
+      value("read3_alias_quality_crc"),
+      value("read3_alias_id_crc"),
+  };
   if (flag("read3_alias_digests") ||
-      std::any_of(crcs.begin(), crcs.end(),
-                  [](const auto &crc) { return !crc.empty(); })) {
+      std::ranges::any_of(crcs, [](const auto &crc) { return !crc.empty(); })) {
     for (const auto &crc : crcs) {
       if (crc.empty()) {
         fail("bundle.meta alias digests need all three CRCs");
       }
-      if (integer(crc, 10) >= (std::uint64_t{1} << 32U)) {
+      if (integer(crc, kDecimalBase) >
+          std::numeric_limits<std::uint32_t>::max()) {
         fail("bundle.meta alias CRCs must be uint32 decimals");
       }
     }
@@ -337,7 +389,7 @@ auto check_bundle(const Members &members)
     referenced.push_back(value("index_archive"));
   }
   for (const auto &name : referenced) {
-    if (members.count(name) == 0) {
+    if (!members.contains(name)) {
       fail("bundle.meta references missing member " + name);
     }
   }
@@ -347,17 +399,19 @@ auto check_bundle(const Members &members)
 class Cursor {
 public:
   explicit Cursor(std::string_view bytes) : bytes_(bytes) {}
-  auto remaining() const -> std::size_t { return bytes_.size() - pos_; }
+  [[nodiscard]] auto remaining() const -> std::size_t {
+    return bytes_.size() - pos_;
+  }
   auto take(std::size_t count) -> std::string_view {
     if (count > remaining()) {
       fail("cp.bin is truncated");
     }
-    auto result = bytes_.substr(pos_, count);
+    const auto result = bytes_.substr(pos_, count);
     pos_ += count;
     return result;
   }
   auto byte() -> unsigned char {
-    return static_cast<unsigned char>(take(1)[0]);
+    return static_cast<unsigned char>(take(1).front());
   }
   auto boolean() -> bool { return byte() != 0; }
   auto u32() -> std::uint32_t {
@@ -365,8 +419,8 @@ public:
     std::uint32_t result = 0;
     for (std::size_t index = 0; index < 4; ++index) {
       result |=
-          static_cast<std::uint32_t>(static_cast<unsigned char>(data[index]))
-          << (index * 8U);
+          static_cast<std::uint32_t>(static_cast<unsigned char>(data.at(index)))
+          << (index * kBitsPerByte);
     }
     return result;
   }
@@ -403,18 +457,18 @@ auto parse_cp(std::string_view data) -> Params {
   params.preserve_id = cursor.boolean();
   params.long_flag = cursor.boolean();
   cursor.take(3);
-  cursor.take(8 + 12 + 4 + 8 + 4 + 2 + 4 + 4 + 4);
+  cursor.take(kLegacyHeaderFieldsBytes);
   params.compression_level = static_cast<std::int32_t>(cursor.u32());
-  cursor.take(8 * 1024 * 2);
+  cursor.take(kQualityTableBytes);
   cursor.take(1);
   cursor.text();
   cursor.text();
   params.note = cursor.text();
   params.fasta_mode = cursor.boolean();
-  cursor.take(2 + 2 + 8 + 2 + 2);
+  cursor.take(kLegacyReadFieldsBytes);
   cursor.text();
   cursor.text();
-  cursor.take(2 + 4 + 16 + 16 + 8);
+  cursor.take(kLegacyReadNamesBytes);
 
   if (params.format_version >= 2) {
     const auto length = cursor.u32();
@@ -426,7 +480,7 @@ auto parse_cp(std::string_view data) -> Params {
       fail("bytes follow the v2 extension trailer");
     }
     if (trailer.boolean()) {
-      trailer.take(24);
+      trailer.take(kDigestBytes);
       params.digests_present = true;
     }
     params.assay = trailer.text();
@@ -447,17 +501,21 @@ auto parse_cp(std::string_view data) -> Params {
       fail("extension trailer has trailing junk");
     }
   } else if (cursor.remaining() != 0) {
-    cursor.take(24);
+    cursor.take(kDigestBytes);
     params.digests_present = true;
-    if (cursor.remaining() != 0)
+    if (cursor.remaining() != 0) {
       params.assay = cursor.text();
-    if (cursor.remaining() != 0)
+    }
+    if (cursor.remaining() != 0) {
       cursor.text();
-    if (cursor.remaining() != 0)
+    }
+    if (cursor.remaining() != 0) {
       params.compressor_version = cursor.text();
+    }
     for (const auto size : {5U, 1U, 1U, 1U, 5U, 1U, 1U, 1U, 4U}) {
-      if (cursor.remaining() == 0)
+      if (cursor.remaining() == 0) {
         return params;
+      }
       cursor.take(size);
     }
     if (cursor.remaining() != 0) {
@@ -467,15 +525,17 @@ auto parse_cp(std::string_view data) -> Params {
   return params;
 }
 
+// Nested bundles are traversed recursively with a depth limit.
+// NOLINTNEXTLINE(misc-no-recursion)
 void check_members(std::string_view data, const std::string &label,
                    std::vector<Result> &results, std::size_t depth) {
-  if (depth > 100) {
+  if (depth > kMaxArchiveDepth) {
     fail("archive nesting is too deep");
   }
   const auto members = read_tar(data);
-  if (members.count("bundle.meta") != 0) {
+  if (members.contains("bundle.meta")) {
     const auto bundle = check_bundle(members);
-    if (members.count("integrity.meta") != 0) {
+    if (members.contains("integrity.meta")) {
       check_integrity(members);
     }
     for (const auto *key : {"read_archive", "read3_archive", "index_archive"}) {
@@ -494,12 +554,15 @@ void check_members(std::string_view data, const std::string &label,
   if (cp == members.end()) {
     fail(label + ": no cp.bin member");
   }
-  if (members.count("integrity.meta") != 0) {
+  if (members.contains("integrity.meta")) {
     check_integrity(members);
   }
-  results.push_back({label, cp->second.size() == 64
-                                ? std::nullopt
-                                : std::optional<Params>(parse_cp(cp->second))});
+  results.push_back({
+      .label = label,
+      .params = cp->second.size() == kLegacyEmptyCpBytes
+                    ? std::nullopt
+                    : std::optional<Params>(parse_cp(cp->second)),
+  });
 }
 } // namespace
 

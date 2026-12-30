@@ -72,6 +72,7 @@ target_sources(unit-tests
 	PRIVATE
 		tests/support/test_main.cpp
 		tests/support/test_environment.cpp
+		tests/support/json.cpp
 )
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})

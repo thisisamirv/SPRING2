@@ -5,21 +5,28 @@
 
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
+
+#include <errhandlingapi.h>
+#include <winbase.h>
 #endif
 
 namespace spring::dev::tidy {
@@ -78,15 +85,15 @@ auto parse_dependency_file(std::string_view text) -> std::vector<fs::path> {
     }
   };
   for (std::size_t index = 0; index < text.size();) {
-    const char ch = text[index];
-    const char following = index + 1 < text.size() ? text[index + 1] : '\0';
+    const char ch = text.at(index);
+    const char following = index + 1 < text.size() ? text.at(index + 1) : '\0';
     if (ch == '\\' && following == ' ') {
       token += ' ';
       index += 2;
     } else if (ch == '\\' && (following == '\n' || following == '\r')) {
       finish();
       index += following == '\r' && index + 2 < text.size() &&
-                       text[index + 2] == '\n'
+                       text.at(index + 2) == '\n'
                    ? 3
                    : 2;
     } else if (ch == '$' && following == '$') {
@@ -103,23 +110,27 @@ auto parse_dependency_file(std::string_view text) -> std::vector<fs::path> {
   finish();
   std::vector<fs::path> dependencies;
   for (std::size_t index = 1; index < tokens.size(); ++index) {
-    dependencies.emplace_back(tokens[index]);
+    dependencies.emplace_back(tokens.at(index));
   }
   return dependencies;
 }
 
-auto dependency_tracking_args(const fs::path &path, bool clang_cl)
+auto dependency_tracking_args(const fs::path &path, bool msvc_driver)
     -> std::vector<std::string> {
-  if (clang_cl) {
-    return {"--extra-arg=-Xclang", "--extra-arg=-MT",
-            "--extra-arg=-Xclang", "--extra-arg=spring-tidy",
-            "--extra-arg=-Xclang", "--extra-arg=-sys-header-deps",
-            "--extra-arg=-Xclang", "--extra-arg=-dependency-file",
-            "--extra-arg=-Xclang", "--extra-arg=" + path.string()};
+  if (msvc_driver) {
+    return {
+        "--extra-arg=-Xclang", "--extra-arg=-MT",
+        "--extra-arg=-Xclang", "--extra-arg=spring-tidy",
+        "--extra-arg=-Xclang", "--extra-arg=-sys-header-deps",
+        "--extra-arg=-Xclang", "--extra-arg=-dependency-file",
+        "--extra-arg=-Xclang", "--extra-arg=" + path.string(),
+    };
   }
-  return {"--extra-arg=-Wp,-MD,spring-tidy.d", "--extra-arg=-Xclang",
-          "--extra-arg=-dependency-file", "--extra-arg=-Xclang",
-          "--extra-arg=" + path.string()};
+  return {
+      "--extra-arg=-Wp,-MD,spring-tidy.d", "--extra-arg=-Xclang",
+      "--extra-arg=-dependency-file",      "--extra-arg=-Xclang",
+      "--extra-arg=" + path.string(),
+  };
 }
 
 LintCache::LintCache(fs::path directory, std::string fingerprint)
@@ -163,8 +174,7 @@ auto LintCache::is_fresh(const std::string &key) const -> bool {
       const fs::path path(dependency.at("path").string());
       const auto size = fs::file_size(path);
       const auto mtime = timestamp(path);
-      if (size ==
-              static_cast<std::uintmax_t>(dependency.at("size").integer()) &&
+      if (std::cmp_equal(size, dependency.at("size").integer()) &&
           mtime == dependency.at("mtime_ns").integer()) {
         continue;
       }

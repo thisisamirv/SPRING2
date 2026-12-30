@@ -903,9 +903,11 @@ TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
   const std::string text = "@first\r\nACGT\r\n+description\r\n!!!!\r\n"
                            "@second\nTGCA\n+\n####";
   std::ofstream(input, std::ios::binary) << text;
-  create_gzip_copy({.input_path = input,
-                    .output_path = gzip,
-                    .level = kGzipCompressionLevel});
+  create_gzip_copy({
+      .input_path = input,
+      .output_path = gzip,
+      .level = kGzipCompressionLevel,
+  });
   run_spring(spring_exe() + " -c --R1 " + q(gzip) + " -o " + q(source) +
              " -t 1 -n original-note");
   spring::UpgradeOptions options;

@@ -3,14 +3,22 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstdio>
-#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
+
+#ifdef _MSC_VER
+#include <corecrt_wstdio.h>
+#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -25,21 +33,27 @@ struct Options {
   fs::path genome;
   fs::path annotation;
   fs::path output;
+  bool help = false;
   unsigned int threads =
       std::max(1U, std::thread::hardware_concurrency() > 1
                        ? std::thread::hardware_concurrency() - 1
                        : 1U);
 };
 
-auto parse_args(int argc, char **argv) -> Options {
+auto parse_args(std::span<char *const> arguments) -> Options {
   Options options;
-  for (int index = 1; index < argc; ++index) {
-    const std::string arg(argv[index]);
+  auto current = arguments.begin();
+  if (current != arguments.end()) {
+    ++current;
+  }
+  while (current != arguments.end()) {
+    const std::string arg(*current++);
     if (arg == "--help" || arg == "-h") {
       std::cout << "Usage: spring-build-assay-reference --genome hg38.fa.gz "
                    "--annotation gencode.v49.annotation.gtf.gz --output PATH "
                    "[--threads N]\n";
-      std::exit(0);
+      options.help = true;
+      return options;
     }
     const auto equals = arg.find('=');
     const auto name = arg.substr(0, equals);
@@ -50,8 +64,8 @@ auto parse_args(int argc, char **argv) -> Options {
     std::string value;
     if (equals != std::string::npos) {
       value = arg.substr(equals + 1);
-    } else if (index + 1 < argc) {
-      value = argv[++index];
+    } else if (current != arguments.end()) {
+      value = *current++;
     } else {
       throw std::runtime_error("Missing value for " + name);
     }
@@ -62,10 +76,12 @@ auto parse_args(int argc, char **argv) -> Options {
     } else if (name == "--output") {
       options.output = value;
     } else {
-      const auto result = std::from_chars(
-          value.data(), value.data() + value.size(), options.threads);
-      if (result.ec != std::errc{} ||
-          result.ptr != value.data() + value.size() || options.threads == 0) {
+      const auto *const begin = value.data();
+      const auto *const end =
+          std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
+      const auto result = std::from_chars(begin, end, options.threads);
+      if (result.ec != std::errc{} || result.ptr != end ||
+          options.threads == 0) {
         throw std::runtime_error("--threads must be at least 1");
       }
     }
@@ -88,10 +104,12 @@ void verify(const fs::path &path, std::string_view expected) {
 
 void write_new(const fs::path &path, const std::string &contents) {
   std::FILE *output = nullptr;
-#if defined(_MSC_VER)
+#ifdef _MSC_VER
   if (_wfopen_s(&output, path.c_str(), L"wbx") != 0) {
-    if (output != nullptr) {
-      std::fclose(output);
+    // The CRT out-parameter transfers ownership of the opened stream.
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+    if (output != nullptr && std::fclose(output) != 0) {
+      throw std::runtime_error("Cannot close output: " + path.string());
     }
     throw std::runtime_error("Cannot create output: " + path.string());
   }
@@ -105,6 +123,8 @@ void write_new(const fs::path &path, const std::string &contents) {
   }
   const bool written = std::fwrite(contents.data(), 1, contents.size(),
                                    output) == contents.size();
+  // The stream was opened exclusively above and is owned by this function.
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
   const bool closed = std::fclose(output) == 0;
   if (!written || !closed) {
     throw std::runtime_error("Cannot write output: " + path.string());
@@ -114,7 +134,11 @@ void write_new(const fs::path &path, const std::string &contents) {
 
 auto main(int argc, char **argv) -> int {
   try {
-    const auto options = parse_args(argc, argv);
+    const auto options =
+        parse_args(std::span(argv, static_cast<std::size_t>(argc)));
+    if (options.help) {
+      return 0;
+    }
     if (fs::exists(options.output)) {
       throw std::runtime_error("Output already exists: " +
                                options.output.string());
@@ -135,7 +159,9 @@ auto main(int argc, char **argv) -> int {
               << ")\n";
     return 0;
   } catch (const std::exception &error) {
-    std::cerr << "Error: " << error.what() << '\n';
+    static_cast<void>(std::fputs("Error: ", stderr));
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
     return 1;
   }
 }

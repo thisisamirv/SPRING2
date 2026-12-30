@@ -445,9 +445,8 @@ void run_disk_path_variant(const std::string &test_dir,
 
   if (!variant.expected_log_fragments.empty()) {
     const std::string log_contents = read_file_binary(log_file);
-    const bool found_expected_fragment = std::any_of(
-        variant.expected_log_fragments.begin(),
-        variant.expected_log_fragments.end(),
+    const bool found_expected_fragment = std::ranges::any_of(
+        variant.expected_log_fragments,
         [&log_contents](const std::string &expected_fragment) {
           return log_contents.find(expected_fragment) != std::string::npos;
         });

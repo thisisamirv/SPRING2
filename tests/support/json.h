@@ -1,12 +1,14 @@
 #ifndef SPRING_TESTS_SUPPORT_JSON_H_
 #define SPRING_TESTS_SUPPORT_JSON_H_
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -22,15 +24,15 @@ public:
   };
 
   Json() = default;
-  Json(bool value) : data_(value) {}
-  Json(int value) : data_(static_cast<std::int64_t>(value)) {}
-  Json(std::int64_t value) : data_(value) {}
-  Json(std::uint64_t value) : data_(value) {}
-  Json(double value) : data_(value) {}
-  Json(const char *value) : data_(std::string(value)) {}
-  Json(std::string value) : data_(std::move(value)) {}
-  Json(Array value) : data_(std::move(value)) {}
-  template <typename T> Json(const std::optional<T> &value) {
+  explicit Json(bool value) : data_(value) {}
+  explicit Json(int value) : data_(static_cast<std::int64_t>(value)) {}
+  explicit Json(std::int64_t value) : data_(value) {}
+  explicit Json(std::uint64_t value) : data_(value) {}
+  explicit Json(double value) : data_(value) {}
+  explicit Json(const char *value) : data_(std::string(value)) {}
+  explicit Json(std::string value) : data_(std::move(value)) {}
+  explicit Json(Array value) : data_(std::move(value)) {}
+  template <typename T> explicit Json(const std::optional<T> &value) {
     if (value) {
       *this = Json(*value);
     }
@@ -40,6 +42,12 @@ public:
   static auto parse(std::string_view text) -> Json;
 
   auto set(const std::string &key, Json value) -> Json &;
+  template <typename T>
+    requires(!std::same_as<std::remove_cvref_t<T>, Json> &&
+             std::constructible_from<Json, T &&>)
+  auto set(const std::string &key, T &&value) -> Json & {
+    return set(key, Json(std::forward<T>(value)));
+  }
   auto erase(const std::string &key) -> bool;
   [[nodiscard]] auto find(const std::string &key) const -> const Json *;
   [[nodiscard]] auto at(const std::string &key) const -> const Json &;

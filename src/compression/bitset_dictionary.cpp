@@ -72,10 +72,6 @@ auto read_ids_of(const bbhashdict &dictionary) -> std::span<const uint32_t> {
   return dictionary.read_ids();
 }
 
-auto mutable_read_ids_of(bbhashdict &dictionary) -> std::span<uint32_t> {
-  return dictionary.read_id;
-}
-
 auto bucket_starts_of(const bbhashdict &dictionary)
     -> std::span<const uint32_t> {
   return dictionary.startpos;
@@ -117,15 +113,14 @@ void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
   if (bin_size == 1) {
     // Only empty the bin when its single entry really is the read being
     // removed; a miss must not drop an unrelated read (as in the >=2 path).
-    if (std::cmp_equal(spring::at(mutable_read_ids_of(*this),
-                                  static_cast<std::size_t>(bin_begin)),
+    if (std::cmp_equal(read_id.at(static_cast<std::size_t>(bin_begin)),
                        read_id_to_remove)) {
       mark_empty_bin(startposidx);
     }
     return;
   }
 
-  const std::span<uint32_t> bucket_read_ids = mutable_read_ids_of(*this);
+  const std::span<uint32_t> bucket_read_ids = read_id;
   const std::span<uint32_t> bin = bucket_read_ids.subspan(
       static_cast<std::size_t>(bin_begin), static_cast<std::size_t>(bin_size));
   const auto remove_it = std::ranges::lower_bound(

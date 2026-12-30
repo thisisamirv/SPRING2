@@ -1,21 +1,32 @@
 #include "compile_database.h"
+#include "json.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
+
 // shellapi.h uses types declared by windows.h.
 #include <shellapi.h>
+#include <stringapiset.h>
+#include <winbase.h>
+#include <winnls.h>
 #endif
 
 namespace spring::dev::tidy {
@@ -24,7 +35,7 @@ namespace fs = std::filesystem;
 using test_support::Json;
 
 auto lowercase(std::string text) -> std::string {
-  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) {
+  std::ranges::transform(text, text.begin(), [](unsigned char ch) {
     return static_cast<char>(std::tolower(ch));
   });
   return text;
@@ -116,12 +127,15 @@ auto split_command(const std::string &command) -> std::vector<std::string> {
   if (arguments == nullptr) {
     throw std::runtime_error("Cannot split Windows compile command.");
   }
-  const auto release = [](LPWSTR *value) { LocalFree(value); };
-  std::unique_ptr<LPWSTR, decltype(release)> guard(arguments, release);
+  const auto release = [](wchar_t **value) {
+    LocalFree(static_cast<void *>(value));
+  };
+  const std::unique_ptr<wchar_t *, decltype(release)> guard(arguments, release);
   std::vector<std::string> result;
-  for (int index = 0; index < count; ++index) {
-    result.push_back(narrow(arguments[index]));
-  }
+  const auto args = std::span(arguments, static_cast<std::size_t>(count));
+  result.reserve(args.size());
+  std::ranges::transform(args, std::back_inserter(result),
+                         [](const auto *argument) { return narrow(argument); });
   return result;
 #else
   std::vector<std::string> result;
@@ -129,7 +143,7 @@ auto split_command(const std::string &command) -> std::vector<std::string> {
   char quote = '\0';
   bool started = false;
   for (std::size_t index = 0; index < command.size(); ++index) {
-    const char ch = command[index];
+    const char ch = command.at(index);
     if (quote == '\0' && std::isspace(static_cast<unsigned char>(ch)) != 0) {
       if (started) {
         result.push_back(std::move(current));
@@ -145,7 +159,7 @@ auto split_command(const std::string &command) -> std::vector<std::string> {
       if (++index >= command.size()) {
         throw std::runtime_error("No escaped character");
       }
-      const char next = command[index];
+      const char next = command.at(index);
       if (quote == '"' && next != '"' && next != '\\') {
         current += '\\';
       }
@@ -170,7 +184,7 @@ auto sanitize_arguments(const std::vector<std::string> &arguments)
     -> std::vector<std::string> {
   std::vector<std::string> result;
   for (std::size_t index = 0; index < arguments.size();) {
-    const auto &argument = arguments[index];
+    const auto &argument = arguments.at(index);
     if (argument == "-fmodules-ts" ||
         argument == "-fno-keep-inline-dllexport" ||
         argument.starts_with("-fmodule-mapper=") ||
@@ -179,15 +193,16 @@ auto sanitize_arguments(const std::vector<std::string> &arguments)
       continue;
     }
     if ((argument == "-include" || argument == "-include-pch") &&
-        index + 1 < arguments.size() && is_pch_path(arguments[index + 1])) {
+        index + 1 < arguments.size() && is_pch_path(arguments.at(index + 1))) {
       index += 2;
       continue;
     }
     if (argument == "-Xclang" && index + 1 < arguments.size()) {
-      const auto &next = arguments[index + 1];
+      const auto &next = arguments.at(index + 1);
       if (next == "-include" || next == "-include-pch") {
-        if (index + 3 < arguments.size() && arguments[index + 2] == "-Xclang" &&
-            is_pch_path(arguments[index + 3])) {
+        if (index + 3 < arguments.size() &&
+            arguments.at(index + 2) == "-Xclang" &&
+            is_pch_path(arguments.at(index + 3))) {
           index += 4;
         } else {
           index += 2;
@@ -243,7 +258,7 @@ auto read_compile_database(const fs::path &source) -> Json {
   return entries;
 }
 
-auto compile_database_uses_clang_cl(const Json &entries) -> bool {
+auto compile_database_uses_msvc_driver(const Json &entries) -> bool {
   if (!entries.is_array()) {
     throw std::runtime_error("Compile database is not an array.");
   }
@@ -271,8 +286,10 @@ auto compile_database_uses_clang_cl(const Json &entries) -> bool {
   if (arguments.empty()) {
     throw std::runtime_error("Missing compiler command in compile database.");
   }
-  return lowercase(fs::path(arguments.front()).filename().string())
-             .find("clang-cl") != std::string::npos;
+  const auto compiler =
+      lowercase(fs::path(arguments.front()).filename().string());
+  return compiler == "cl" || compiler == "cl.exe" || compiler == "clang-cl" ||
+         compiler == "clang-cl.exe";
 }
 
 auto sanitize_compile_database(Json entries) -> CompileDatabase {
@@ -293,7 +310,8 @@ auto sanitize_compile_database(Json entries) -> CompileDatabase {
     if (command != nullptr && command->is_string() &&
         !command->string().empty()) {
       try {
-        auto arguments = sanitize_arguments(split_command(command->string()));
+        const auto arguments =
+            sanitize_arguments(split_command(command->string()));
         entry.erase("command");
         entry.set("arguments", argument_array(arguments));
       } catch (const std::runtime_error &error) {
@@ -305,6 +323,7 @@ auto sanitize_compile_database(Json entries) -> CompileDatabase {
     }
   }
   std::map<std::string, std::string> fingerprints;
+  std::map<std::string, std::size_t> command_counts;
   for (const auto &entry : entries.items()) {
     const auto file = text_field(entry, "file");
     if (file.empty()) {
@@ -315,13 +334,19 @@ auto sanitize_compile_database(Json entries) -> CompileDatabase {
     if (!path.is_absolute() && !directory.empty()) {
       path = fs::path(directory) / path;
     }
-    auto &fingerprint = fingerprints[normalize_path(path)];
+    const auto normalized = normalize_path(path);
+    ++command_counts[normalized];
+    auto &fingerprint = fingerprints[normalized];
     if (!fingerprint.empty()) {
       fingerprint += '\n';
     }
     fingerprint += entry.dump();
   }
-  return {std::move(entries), std::move(fingerprints)};
+  return {
+      .entries = std::move(entries),
+      .fingerprints = std::move(fingerprints),
+      .command_counts = std::move(command_counts),
+  };
 }
 
 } // namespace spring::dev::tidy

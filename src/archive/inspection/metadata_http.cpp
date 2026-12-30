@@ -74,6 +74,9 @@ extern "C" auto spring2_metadata_openssl_get_v1(
 #include <errhandlingapi.h>
 #include <minwindef.h>
 #include <winhttp.h>
+#ifdef _MSC_VER
+#include <corecrt_wstring.h>
+#endif
 
 #include <array>
 #include <cstddef>

@@ -1,10 +1,13 @@
+#include "environment.h"
 #include "json_writer.h"
 #include "sha256.h"
+#include "stream_modes.h"
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
+#include <cstddef>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -13,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <regex>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -23,9 +27,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
 // windows.h defines types required by bcrypt.h.
+#include <windows.h> // IWYU pragma: keep
+
 #include <bcrypt.h>
+#include <minwindef.h>
 #elif defined(__APPLE__)
 #include <CommonCrypto/CommonDigest.h>
 #else
@@ -46,25 +52,66 @@ struct Component {
   const char *version;
 };
 
-constexpr std::array<Component, 6> kComponents{{
-    {"libbsc", "libbsc", "Apache-2.0", "https://github.com/IlyaGrebnov/libbsc",
-     "vendor/libbsc.cpp, vendor/libbsc.h",
-     "Block-sorting compression library (BWT/entropy coding)", ""},
-    {"libsais", "libsais", "Apache-2.0",
-     "https://github.com/IlyaGrebnov/libsais",
-     "vendor/libsais.c, vendor/libsais.h", "Suffix array construction", ""},
-    {"libdeflate", "libdeflate", "MIT",
-     "https://github.com/ebiggers/libdeflate",
-     "vendor/libdeflate.c, vendor/libdeflate.h",
-     "DEFLATE/gzip/CRC-32 implementation", "1.25"},
-    {"Cloudflare zlib", "cloudflare-zlib", "Zlib",
-     "https://github.com/cloudflare/zlib", "vendor/zlib.c, vendor/zlib.h",
-     "zlib with Cloudflare performance patches (gzip I/O)", "1.2.8"},
-    {"xxHash", "xxhash", "BSD-2-Clause", "https://github.com/Cyan4973/xxHash",
-     "vendor/xxhash.h", "Non-cryptographic hash functions", ""},
-    {"PTHash", "pthash", "MIT", "https://github.com/jermp/pthash",
-     "vendor/pthash.hpp", "Minimal perfect hash function library", ""},
-}};
+constexpr std::array<Component, 6> kComponents{
+    {
+        {
+            .name = "libbsc",
+            .slug = "libbsc",
+            .license = "Apache-2.0",
+            .upstream = "https://github.com/IlyaGrebnov/libbsc",
+            .files = "vendor/libbsc.cpp, vendor/libbsc.h",
+            .description =
+                "Block-sorting compression library (BWT/entropy coding)",
+            .version = "",
+        },
+        {
+            .name = "libsais",
+            .slug = "libsais",
+            .license = "Apache-2.0",
+            .upstream = "https://github.com/IlyaGrebnov/libsais",
+            .files = "vendor/libsais.c, vendor/libsais.h",
+            .description = "Suffix array construction",
+            .version = "",
+        },
+        {
+            .name = "libdeflate",
+            .slug = "libdeflate",
+            .license = "MIT",
+            .upstream = "https://github.com/ebiggers/libdeflate",
+            .files = "vendor/libdeflate.c, vendor/libdeflate.h",
+            .description = "DEFLATE/gzip/CRC-32 implementation",
+            .version = "1.25",
+        },
+        {
+            .name = "Cloudflare zlib",
+            .slug = "cloudflare-zlib",
+            .license = "Zlib",
+            .upstream = "https://github.com/cloudflare/zlib",
+            .files = "vendor/zlib.c, vendor/zlib.h",
+            .description =
+                "zlib with Cloudflare performance patches (gzip I/O)",
+            .version = "1.2.8",
+        },
+        {
+            .name = "xxHash",
+            .slug = "xxhash",
+            .license = "BSD-2-Clause",
+            .upstream = "https://github.com/Cyan4973/xxHash",
+            .files = "vendor/xxhash.h",
+            .description = "Non-cryptographic hash functions",
+            .version = "",
+        },
+        {
+            .name = "PTHash",
+            .slug = "pthash",
+            .license = "MIT",
+            .upstream = "https://github.com/jermp/pthash",
+            .files = "vendor/pthash.hpp",
+            .description = "Minimal perfect hash function library",
+            .version = "",
+        },
+    },
+};
 constexpr std::string_view kReference =
     "data/assay-reference/ref_hg38_gencode49.fa";
 constexpr std::string_view kLicense =
@@ -79,17 +126,23 @@ struct Options {
   std::string commit;
   std::string repository = "thisisamirv/SPRING2";
   std::string timestamp;
+  bool help = false;
 };
 
-auto parse_args(int argc, char **argv) -> Options {
+auto parse_args(std::span<char *> arguments) -> Options {
   Options options;
-  for (int index = 1; index < argc; ++index) {
-    const std::string arg(argv[index]);
+  auto current = arguments.begin();
+  if (current != arguments.end()) {
+    ++current;
+  }
+  while (current != arguments.end()) {
+    const std::string arg(*current++);
     if (arg == "--help" || arg == "-h") {
       std::cout << "Usage: spring-generate-sbom --output PATH [--version V] "
                    "[--tag TAG] [--commit SHA] [--repository OWNER/REPO] "
                    "[--artifacts DIR] [--timestamp UTC]\n";
-      std::exit(0);
+      options.help = true;
+      return options;
     }
     const auto equal = arg.find('=');
     const std::string name = arg.substr(0, equal);
@@ -101,8 +154,8 @@ auto parse_args(int argc, char **argv) -> Options {
     std::string value;
     if (equal != std::string::npos) {
       value = arg.substr(equal + 1);
-    } else if (index + 1 < argc) {
-      value = argv[++index];
+    } else if (current != arguments.end()) {
+      value = *current++;
     } else {
       throw std::runtime_error("Missing value for " + name);
     }
@@ -128,9 +181,10 @@ auto parse_args(int argc, char **argv) -> Options {
   return options;
 }
 
+constexpr std::size_t kSha1Bytes = 20;
 auto sha1(const std::vector<unsigned char> &input)
-    -> std::array<unsigned char, 20> {
-  std::array<unsigned char, 20> digest{};
+    -> std::array<unsigned char, kSha1Bytes> {
+  std::array<unsigned char, kSha1Bytes> digest{};
 #ifdef _WIN32
   if (input.size() > std::numeric_limits<ULONG>::max()) {
     throw std::runtime_error("UUID name is too long.");
@@ -147,9 +201,12 @@ auto sha1(const std::vector<unsigned char> &input)
       algorithm, close_algorithm);
   ULONG object_size = 0;
   ULONG returned = 0;
-  const auto property_status = BCryptGetProperty(
-      algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&object_size),
-      static_cast<ULONG>(sizeof(object_size)), &returned, 0);
+  // BCrypt's property API writes the native integer through a byte pointer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  auto *object_size_bytes = reinterpret_cast<PUCHAR>(&object_size);
+  const auto property_status =
+      BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, object_size_bytes,
+                        static_cast<ULONG>(sizeof(object_size)), &returned, 0);
   if (property_status < 0 || returned != sizeof(object_size)) {
     throw std::runtime_error("Cannot initialize UUID digest.");
   }
@@ -204,31 +261,46 @@ auto sha1(const std::vector<unsigned char> &input)
 auto serial_number(const std::string &name) -> std::string {
   constexpr std::array<unsigned char, 16> kUrlNamespace{
       0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1,
-      0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8};
+      0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+  };
+  constexpr std::size_t kVersionByte = 6;
+  constexpr std::size_t kVariantByte = 8;
+  constexpr unsigned int kVersionMask = 0x0fU;
+  constexpr unsigned int kVersionFive = 0x50U;
+  constexpr unsigned int kVariantMask = 0x3fU;
+  constexpr unsigned int kVariantRfc4122 = 0x80U;
+  constexpr std::size_t kFirstHyphen = 4;
+  constexpr std::size_t kLastHyphen = 10;
   std::vector<unsigned char> bytes(kUrlNamespace.begin(), kUrlNamespace.end());
   bytes.insert(bytes.end(), name.begin(), name.end());
   auto digest = sha1(bytes);
-  digest[6] = static_cast<unsigned char>((digest[6] & 0x0fU) | 0x50U);
-  digest[8] = static_cast<unsigned char>((digest[8] & 0x3fU) | 0x80U);
+  digest.at(kVersionByte) = static_cast<unsigned char>(
+      (static_cast<unsigned int>(digest.at(kVersionByte)) & kVersionMask) |
+      kVersionFive);
+  digest.at(kVariantByte) = static_cast<unsigned char>(
+      (static_cast<unsigned int>(digest.at(kVariantByte)) & kVariantMask) |
+      kVariantRfc4122);
   std::ostringstream result;
   result << "urn:uuid:" << std::hex << std::setfill('0');
-  for (std::size_t index = 0; index < 16; ++index) {
-    if (index == 4 || index == 6 || index == 8 || index == 10) {
+  for (std::size_t index = 0; index < kUrlNamespace.size(); ++index) {
+    if (index == kFirstHyphen || index == kVersionByte ||
+        index == kVariantByte || index == kLastHyphen) {
       result << '-';
     }
-    result << std::setw(2) << static_cast<unsigned>(digest[index]);
+    result << std::setw(2) << static_cast<unsigned>(digest.at(index));
   }
   return result.str();
 }
 
 auto timestamp_now() -> std::string {
   std::time_t value = std::time(nullptr);
-  if (const char *epoch = std::getenv("SOURCE_DATE_EPOCH");
-      epoch != nullptr && *epoch != '\0') {
+  if (const auto epoch = spring::read_environment_variable("SOURCE_DATE_EPOCH");
+      epoch && !epoch->empty()) {
     std::size_t consumed = 0;
-    const auto parsed = std::stoll(epoch, &consumed);
-    if (consumed != std::string(epoch).size() ||
-        static_cast<long long>(static_cast<std::time_t>(parsed)) != parsed) {
+    const auto parsed = std::stoll(*epoch, &consumed);
+    if (consumed != epoch->size() ||
+        static_cast<decltype(parsed)>(static_cast<std::time_t>(parsed)) !=
+            parsed) {
       throw std::runtime_error("Invalid SOURCE_DATE_EPOCH.");
     }
     value = static_cast<std::time_t>(parsed);
@@ -241,7 +313,8 @@ auto timestamp_now() -> std::string {
 #endif
     throw std::runtime_error("Cannot obtain UTC timestamp.");
   }
-  std::array<char, 32> output{};
+  constexpr std::size_t kTimestampBufferSize = 32;
+  std::array<char, kTimestampBufferSize> output{};
   if (std::strftime(output.data(), output.size(), "%Y-%m-%dT%H:%M:%SZ", &utc) ==
       0) {
     throw std::runtime_error("Cannot format UTC timestamp.");
@@ -465,7 +538,8 @@ void write_sbom(const Options &options, const fs::path &root,
   writer.end_array();
   writer.end_object();
   writer.finish();
-  std::ofstream output(options.output, std::ios::binary | std::ios::trunc);
+  std::ofstream output(options.output,
+                       spring::binary_open_mode(std::ios::trunc));
   if (!output) {
     throw std::runtime_error("Cannot write SBOM: " + options.output.string());
   }
@@ -519,9 +593,16 @@ void validate_components(const fs::path &root) {
 }
 } // namespace
 
+// The standard main signature requires mutable argv; exceptions are caught
+// below.
+// NOLINTNEXTLINE(bugprone-exception-escape,misc-const-correctness)
 auto main(int argc, char **argv) -> int {
   try {
-    Options options = parse_args(argc, argv);
+    Options options =
+        parse_args(std::span(argv, static_cast<std::size_t>(argc)));
+    if (options.help) {
+      return 0;
+    }
     const fs::path root(SPRING_DEV_ROOT_DIR);
     if (options.version.empty()) {
       options.version = read_version(root);
@@ -538,7 +619,7 @@ auto main(int argc, char **argv) -> int {
           artifacts.push_back(entry.path());
         }
       }
-      std::sort(artifacts.begin(), artifacts.end());
+      std::ranges::sort(artifacts);
       if (artifacts.empty()) {
         throw std::runtime_error("no spring2-* artifacts found in " +
                                  options.artifacts.string());

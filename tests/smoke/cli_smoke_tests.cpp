@@ -474,9 +474,18 @@ TEST_CASE("Smoke audit honors the thread count in each CLI mode") {
   const TestWorkspace workspace("audit_threads");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("restored.fastq");
-  const auto compression =
-      run_spring_capture({"-c", "--R1", asset_path("fixture_4.fastq"), "-o",
-                          archive, "-a", "-t", "3", "-v", "debug"});
+  const auto compression = run_spring_capture({
+      "-c",
+      "--R1",
+      asset_path("fixture_4.fastq"),
+      "-o",
+      archive,
+      "-a",
+      "-t",
+      "3",
+      "-v",
+      "debug",
+  });
   REQUIRE(compression.status == 0);
   CHECK(compression.output.find("Audit decode thread limit: 3") !=
         std::string::npos);
@@ -505,17 +514,40 @@ TEST_CASE("Smoke audit honors the thread count in each CLI mode") {
   expect_text_match(
       {.actual = output, .expected = asset_path("fixture_4.fastq")});
 
-  const auto capped = run_spring_capture({"-d", "-a", "-i", archive, "-o",
-                                          workspace.path("capped.fastq"), "-t",
-                                          "3", "-m", "1", "-v", "debug"});
+  const auto capped = run_spring_capture({
+      "-d",
+      "-a",
+      "-i",
+      archive,
+      "-o",
+      workspace.path("capped.fastq"),
+      "-t",
+      "3",
+      "-m",
+      "1",
+      "-v",
+      "debug",
+  });
   REQUIRE(capped.status == 0);
   CHECK(capped.output.find("Audit decode thread limit: 1") !=
         std::string::npos);
 
-  const auto grouped = run_spring_capture(
-      {"-c", "--R1", asset_path("fixture_4.fastq"), "--R2",
-       asset_path("fixture_4.fastq"), "--R3", asset_path("fixture_4.fastq"),
-       "-o", workspace.path("grouped.sp"), "-a", "-t", "2", "-v", "debug"});
+  const auto grouped = run_spring_capture({
+      "-c",
+      "--R1",
+      asset_path("fixture_4.fastq"),
+      "--R2",
+      asset_path("fixture_4.fastq"),
+      "--R3",
+      asset_path("fixture_4.fastq"),
+      "-o",
+      workspace.path("grouped.sp"),
+      "-a",
+      "-t",
+      "2",
+      "-v",
+      "debug",
+  });
   REQUIRE(grouped.status == 0);
   CHECK(grouped.output.find("Audit decode thread limit: 2") !=
         std::string::npos);
@@ -710,7 +742,8 @@ TEST_CASE("Smoke grouped preview combines SRR metadata across lanes") {
   for (const auto &entry : std::vector<std::pair<std::string, std::string>>{
            {r1, "@SRR100.1 1/1"},
            {r2, "@SRR100.1 1/2"},
-           {r3, "@SRR200.1 1/3"}}) {
+           {r3, "@SRR200.1 1/3"},
+       }) {
     std::ofstream out(entry.first, std::ios::binary);
     REQUIRE(out.is_open());
     out << entry.second << "\nACGTACGT\n+\nIIIIIIII\n";
@@ -798,14 +831,16 @@ TEST_CASE("Smoke update changes notes and compression settings") {
   const auto preview = run_spring_capture({"--preview", "-i", archive});
   CHECK(preview.status == 0);
   CHECK(preview.output.find("new note") != std::string::npos);
-  run_spring({"--update",  "-i",        archive,
-              "-o",        output,      "--level",
-              "3",         "--strip",   "o",
-              "--qmod",    "binary",    "20",
-              "30",        "5",         "--compression-route",
-              "disk",      "--tmp-dir", workspace.path("work"),
-              "--threads", "1",         "--memory",
-              "2",         "--verbose"});
+  run_spring({
+      "--update",  "-i",        archive,
+      "-o",        output,      "--level",
+      "3",         "--strip",   "o",
+      "--qmod",    "binary",    "20",
+      "30",        "5",         "--compression-route",
+      "disk",      "--tmp-dir", workspace.path("work"),
+      "--threads", "1",         "--memory",
+      "2",         "--verbose",
+  });
 }
 
 TEST_CASE("Smoke update rejects redundant format and applies other changes") {
@@ -830,7 +865,8 @@ TEST_CASE("Smoke update rejects redundant format and applies other changes") {
   for (const auto &args : std::vector<std::vector<std::string>>{
            {"--update", "--format", "-i", source, "--note", "original"},
            {"--update", "--format", "-i", source, "--qmod", "lossless"},
-           {"--update", "--format", "-i", source, "--level", "6"}}) {
+           {"--update", "--format", "-i", source, "--level", "6"},
+       }) {
     const auto result = run_spring_capture(args);
     CHECK(result.status != 0);
     CHECK(result.output.find("already in the latest appropriate format") !=
@@ -854,9 +890,18 @@ TEST_CASE("Smoke update rejects redundant format and applies other changes") {
   expect_files_identical(unordered, unordered_backup);
 
   const auto stripped = workspace.path("stripped.sp");
-  const auto update =
-      run_spring_capture({"--update", "--format", "-i", source, "-o", stripped,
-                          "--strip", "i", "-t", "1"});
+  const auto update = run_spring_capture({
+      "--update",
+      "--format",
+      "-i",
+      source,
+      "-o",
+      stripped,
+      "--strip",
+      "i",
+      "-t",
+      "1",
+  });
   REQUIRE(update.status == 0);
   CHECK(update.output.find("its format will not be updated") !=
         std::string::npos);
@@ -871,18 +916,36 @@ TEST_CASE("Smoke update rejects redundant format and applies other changes") {
   expect_files_identical(source, backup);
 
   const auto unchanged = workspace.path("unchanged.sp");
-  const auto redundant =
-      run_spring_capture({"--update", "--format", "-i", stripped, "-o",
-                          unchanged, "--strip", "i", "-t", "1"});
+  const auto redundant = run_spring_capture({
+      "--update",
+      "--format",
+      "-i",
+      stripped,
+      "-o",
+      unchanged,
+      "--strip",
+      "i",
+      "-t",
+      "1",
+  });
   CHECK(redundant.status != 0);
   CHECK(redundant.output.find("already in the latest appropriate format") !=
         std::string::npos);
   CHECK_FALSE(std::filesystem::exists(unchanged));
 
   const auto noted = workspace.path("noted.sp");
-  const auto note_update =
-      run_spring_capture({"--update", "--format", "-i", source, "-o", noted,
-                          "--note", "new note", "-t", "1"});
+  const auto note_update = run_spring_capture({
+      "--update",
+      "--format",
+      "-i",
+      source,
+      "-o",
+      noted,
+      "--note",
+      "new note",
+      "-t",
+      "1",
+  });
   REQUIRE(note_update.status == 0);
   CHECK(note_update.output.find("its format will not be updated") !=
         std::string::npos);
@@ -911,9 +974,18 @@ TEST_CASE("Smoke format update preserves current format three and upgrades old "
   CHECK(redundant.status != 0);
   CHECK(redundant.output.find("already in the latest appropriate format") !=
         std::string::npos);
-  const auto result =
-      run_spring_capture({"--update", "--format", "-i", current, "-o", stripped,
-                          "--strip", "i", "-t", "1"});
+  const auto result = run_spring_capture({
+      "--update",
+      "--format",
+      "-i",
+      current,
+      "-o",
+      stripped,
+      "--strip",
+      "i",
+      "-t",
+      "1",
+  });
   REQUIRE(result.status == 0);
   CHECK(result.output.find("its format will not be updated") !=
         std::string::npos);
@@ -939,12 +1011,31 @@ TEST_CASE("Smoke format update applies other changes to grouped archives") {
   const TestWorkspace workspace("update_format_grouped");
   const auto source = workspace.path("source.sp");
   const auto output = workspace.path("output.sp");
-  run_spring({"-c", "--R1", asset_path("fixture_11_R1.fastq.gz"), "--R2",
-              asset_path("fixture_11_R2.fastq.gz"), "--I1",
-              asset_path("fixture_11_I1.fastq.gz"), "-o", source, "-t", "1"});
-  const auto result =
-      run_spring_capture({"--update", "--format", "-i", source, "-o", output,
-                          "--strip", "i", "-t", "1"});
+  run_spring({
+      "-c",
+      "--R1",
+      asset_path("fixture_11_R1.fastq.gz"),
+      "--R2",
+      asset_path("fixture_11_R2.fastq.gz"),
+      "--I1",
+      asset_path("fixture_11_I1.fastq.gz"),
+      "-o",
+      source,
+      "-t",
+      "1",
+  });
+  const auto result = run_spring_capture({
+      "--update",
+      "--format",
+      "-i",
+      source,
+      "-o",
+      output,
+      "--strip",
+      "i",
+      "-t",
+      "1",
+  });
   REQUIRE(result.status == 0);
   CHECK(result.output.find("its format will not be updated") !=
         std::string::npos);
@@ -965,15 +1056,28 @@ TEST_CASE("Smoke CLI limits assay detection to preview") {
   for (const auto *flag : {"--assay", "-y"}) {
     const auto target =
         std::string(flag) == "--assay" ? archive : workspace.path("short.sp");
-    const auto compression =
-        run_spring_capture({"-c", "--R1", asset_path("fixture_4.fastq"), "-o",
-                            target, "-t", "1", flag});
+    const auto compression = run_spring_capture({
+        "-c",
+        "--R1",
+        asset_path("fixture_4.fastq"),
+        "-o",
+        target,
+        "-t",
+        "1",
+        flag,
+    });
     REQUIRE(compression.status == 0);
     CHECK(compression.output.find(warning) != std::string::npos);
   }
-  const auto normal =
-      run_spring_capture({"-c", "--R1", asset_path("fixture_4.fastq"), "-o",
-                          workspace.path("normal.sp"), "-t", "1"});
+  const auto normal = run_spring_capture({
+      "-c",
+      "--R1",
+      asset_path("fixture_4.fastq"),
+      "-o",
+      workspace.path("normal.sp"),
+      "-t",
+      "1",
+  });
   REQUIRE(normal.status == 0);
   CHECK(normal.output.find(warning) == std::string::npos);
   expect_files_identical(archive, workspace.path("normal.sp"));

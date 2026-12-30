@@ -174,7 +174,7 @@ auto open_binary_output_cloexec(const char *path) -> std::FILE * {
 auto bsc_adler32(const unsigned char *input, int length) -> unsigned int;
 
 auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
-                    int *sample_indexes) -> int;
+                    std::span<int> sample_indexes) -> int;
 
 struct BwtDecodeIndexes {
   int primary_index;
@@ -981,7 +981,7 @@ template <typename Fn> void run_indexed(const int count, Fn &fn) {
 }
 
 auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
-                    int *sample_indexes) -> int {
+                    std::span<int> sample_indexes) -> int {
   if ((data == nullptr) || (length < 1)) {
     return LIBBSC_BAD_PARAMETER;
   }
@@ -991,25 +991,26 @@ auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
   const std::unique_ptr<int, decltype(&bsc_free)> workspace(
       static_cast<int *>(bsc_malloc(workspace_size)), &bsc_free);
   if (workspace) {
-    int index;
-    if (index_count != nullptr && sample_indexes != nullptr) {
+    const int index = [&] {
+      if (index_count == nullptr || sample_indexes.empty()) {
+        return libsais_bwt(data, data, workspace.get(), length);
+      }
       std::array<int, kBscSampleIndexCapacity> indexes{};
       const int stride = sampling_stride(length);
 
-      index = libsais_bwt_aux(data, data, workspace.get(), length, stride,
-                              indexes.data());
+      int result = libsais_bwt_aux(data, data, workspace.get(), length, stride,
+                                   indexes.data());
 
-      if (index == 0) {
+      if (result == 0) {
         *index_count = static_cast<unsigned char>((length - 1) / stride);
-        index = indexes.front();
+        result = indexes.front();
         for (int sample = 0; std::cmp_less(sample, *index_count); ++sample) {
-          *std::next(sample_indexes, sample) =
+          *std::next(sample_indexes.begin(), sample) =
               *std::next(indexes.begin(), sample + 1) - 1;
         }
       }
-    } else {
-      index = libsais_bwt(data, data, workspace.get(), length);
-    }
+      return result;
+    }();
 
     switch (index) {
     case -1:
@@ -1101,7 +1102,8 @@ INLINE auto bsc_num_blocks_for_length(int length) -> int {
 }
 
 void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
-                            int *blockStart, int *blockSize) {
+                            std::span<int> blockStart,
+                            std::span<int> blockSize) {
   constexpr int kRankSampleStride = 32;
   int rankSize = 0;
   for (int i = 1; i < length; i += kRankSampleStride) {
@@ -1113,7 +1115,7 @@ void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
   if (rankSize > nBlocks) {
     int const blockRankSize = rankSize / nBlocks;
 
-    *blockStart = 0;
+    blockStart.front() = 0;
     rankSize = 0;
     for (int id = 0, i = 1; i < length; i += kRankSampleStride) {
       if (*std::next(input, i) != *std::next(input, i - 1)) {
@@ -1121,9 +1123,10 @@ void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
         if (rankSize == blockRankSize) {
           rankSize = 0;
 
-          *std::next(blockSize, id) = i - *std::next(blockStart, id);
+          *std::next(blockSize.begin(), id) =
+              i - *std::next(blockStart.begin(), id);
           id++;
-          *std::next(blockStart, id) = i;
+          *std::next(blockStart.begin(), id) = i;
 
           if (id == nBlocks - 1) {
             break;
@@ -1131,12 +1134,12 @@ void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
         }
       }
     }
-    *std::next(blockSize, nBlocks - 1) =
-        length - *std::next(blockStart, nBlocks - 1);
+    *std::next(blockSize.begin(), nBlocks - 1) =
+        length - *std::next(blockStart.begin(), nBlocks - 1);
   } else {
     for (int p = 0; p < nBlocks; ++p) {
-      *std::next(blockStart, p) = (length / nBlocks) * p;
-      *std::next(blockSize, p) =
+      *std::next(blockStart.begin(), p) = (length / nBlocks) * p;
+      *std::next(blockSize.begin(), p) =
           (p != nBlocks - 1) ? length / nBlocks
                              : length - ((length / nBlocks) * (nBlocks - 1));
     }
@@ -1163,8 +1166,8 @@ auto bsc_coder_compress_serial(const unsigned char *input,
   int const nBlocks = bsc_num_blocks_for_length(length);
   int outputPtr = kBlockTableHeaderBytes + (kBlockTableEntryBytes * nBlocks);
 
-  bsc_coder_split_blocks(input, length, nBlocks, compressedStart.data(),
-                         compressedSize.data());
+  bsc_coder_split_blocks(input, length, nBlocks, compressedStart,
+                         compressedSize);
 
   *output = static_cast<unsigned char>(nBlocks);
 
@@ -1491,7 +1494,7 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
     bsc_free(buffer);
   }
 
-  const int index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes.data());
+  const int index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes);
 
   if (length < kBscSampleIndexMinimumInputBytes) {
     num_indexes = 0;
@@ -1589,7 +1592,7 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
   }
 
   const int index =
-      bsc_bwt_encode(output, lzSize, &num_indexes, indexes.data());
+      bsc_bwt_encode(output, lzSize, &num_indexes, indexes);
 
   if (length < kBscSampleIndexMinimumInputBytes) {
     num_indexes = 0;
@@ -3186,6 +3189,7 @@ private:
   static constexpr unsigned int kRangeChunkBits = 16U;
   static constexpr unsigned int kRangeWordBits = 32U;
   static constexpr unsigned int kProbabilityBits = 12U;
+  static_assert(kProbabilityBits > 0U && kProbabilityBits < kRangeWordBits);
   static constexpr unsigned int kRangeMinimum = 1U << kRangeChunkBits;
   static constexpr int kEncoderOutputMargin = 16;
 
@@ -4927,15 +4931,10 @@ struct QlfcOutputCursor {
   int index;
 };
 
-auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
+auto update_mtf_table(std::span<unsigned char, ALPHABET_SIZE> MTFTableSpan,
                       QlfcDecodedSymbol symbol) -> void {
   int const currentChar = symbol.currentChar;
   int const rank = symbol.rank;
-#if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
-     LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
-  std::span<unsigned char, ALPHABET_SIZE> const MTFTableSpan{MTFTable};
-#endif
-
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41
   std::size_t const rankBlock =
       static_cast<std::size_t>(rank) & ~(kQlfcSimdBlockBytes - 1);
@@ -4982,9 +4981,9 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
   }
 #else
   for (int r = 0; r < rank; ++r) {
-    MTFTable.at(r) = MTFTable.at(r + 1);
+    checked_index(MTFTableSpan, r) = checked_index(MTFTableSpan, r + 1);
   }
-  MTFTable.at(rank) = currentChar;
+  checked_index(MTFTableSpan, rank) = currentChar;
 #endif
 }
 

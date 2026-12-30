@@ -46,6 +46,7 @@ add_executable(spring-generate-sbom EXCLUDE_FROM_ALL
 	tools/dev/generate_sbom.cpp
 	${source_dir}/archive/sha256.cpp
 )
+target_link_libraries(spring-generate-sbom PRIVATE spring_platform)
 target_compile_definitions(spring-generate-sbom
 	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_SOURCE_DIR}"
 )

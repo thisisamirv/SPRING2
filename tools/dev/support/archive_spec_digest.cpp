@@ -6,15 +6,19 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
 // windows.h supplies types required by bcrypt.h.
+#include <windows.h> // IWYU pragma: keep
+
 #include <bcrypt.h>
+#include <minwindef.h>
 #elif defined(__APPLE__)
 #include <CommonCrypto/CommonDigest.h>
 #else
@@ -24,7 +28,8 @@
 namespace archive_spec {
 
 auto sha256(std::string_view input) -> std::string {
-  std::array<unsigned char, 32> digest{};
+  constexpr std::size_t kSha256Bytes = 32;
+  std::array<unsigned char, kSha256Bytes> digest{};
 #ifdef _WIN32
   BCRYPT_ALG_HANDLE algorithm = nullptr;
   if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr,
@@ -38,8 +43,10 @@ auto sha256(std::string_view input) -> std::string {
       algorithm, close_algorithm);
   ULONG object_size = 0;
   ULONG returned = 0;
-  if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH,
-                        reinterpret_cast<PUCHAR>(&object_size),
+  // BCrypt writes the native property value through a byte pointer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  auto *object_size_bytes = reinterpret_cast<PUCHAR>(&object_size);
+  if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, object_size_bytes,
                         static_cast<ULONG>(sizeof(object_size)), &returned,
                         0) < 0 ||
       returned != sizeof(object_size)) {
@@ -56,9 +63,12 @@ auto sha256(std::string_view input) -> std::string {
   while (!input.empty()) {
     const auto length = static_cast<ULONG>(
         std::min<std::size_t>(input.size(), std::numeric_limits<ULONG>::max()));
-    if (BCryptHashData(
-            hash, reinterpret_cast<PUCHAR>(const_cast<char *>(input.data())),
-            length, 0) < 0) {
+    // BCryptHashData reads the input despite its non-const byte pointer API.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+    auto *mutable_data = const_cast<char *>(input.data());
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    auto *bytes = reinterpret_cast<PUCHAR>(mutable_data);
+    if (BCryptHashData(hash, bytes, length, 0) < 0) {
       throw std::runtime_error("Cannot compute SHA-256.");
     }
     input.remove_prefix(length);
@@ -98,11 +108,13 @@ auto sha256(std::string_view input) -> std::string {
   }
 #endif
   constexpr std::string_view digits = "0123456789abcdef";
+  constexpr unsigned int kNibbleBits = 4;
+  constexpr unsigned int kNibbleMask = 0x0fU;
   std::string result;
   result.reserve(digest.size() * 2);
   for (const auto byte : digest) {
-    result.push_back(digits[byte >> 4U]);
-    result.push_back(digits[byte & 15U]);
+    result.push_back(digits.at(byte >> kNibbleBits));
+    result.push_back(digits.at(byte & kNibbleMask));
   }
   return result;
 }

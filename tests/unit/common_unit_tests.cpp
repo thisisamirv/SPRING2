@@ -1,6 +1,7 @@
 // Parsing and diagnostics unit tests.
 #include "../../src/common/json_writer.h"
 #include "../support/doctest/doctest.h"
+#include "../support/json.h"
 #include "core_utils.h"
 #include "environment.h"
 #include "parse_utils.h"
@@ -18,6 +19,7 @@
 #include <ios>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -46,6 +48,8 @@ TEST_CASE("Binary read streams preserve bytes and report missing files") {
   }
   const std::string filename = path.string();
   const auto close_stream = [](std::FILE *file) {
+    // The unique_ptr deleter receives ownership of this stream.
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
     CHECK(std::fclose(file) == 0);
   };
   std::unique_ptr<std::FILE, decltype(close_stream)> stream(
@@ -150,6 +154,27 @@ TEST_CASE("doctest formats long double NaN matchers") {
       doctest::String("IsNaN( ") + doctest::toString(matcher.value) + " )";
   CHECK(doctest::toString(matcher) == formatted);
   CHECK(doctest::toString(!matcher) == doctest::String("! ") + formatted);
+}
+
+TEST_CASE("JSON object setters preserve value conversions") {
+  constexpr int kCount = 42;
+  constexpr int kPresentValue = 7;
+  auto object = test_support::Json::object();
+  object.set("count", kCount);
+  object.set("name", "sample");
+  object.set("enabled", true);
+  object.set("present", std::optional<int>{kPresentValue});
+  object.set("missing", std::optional<int>{});
+  object.set("items", test_support::Json::Array{test_support::Json(3)});
+
+  const auto parsed = test_support::Json::parse(object.dump());
+  CHECK(parsed.at("count").integer() == kCount);
+  CHECK(parsed.at("name").string() == "sample");
+  CHECK(parsed.at("enabled").boolean());
+  CHECK(parsed.at("present").integer() == kPresentValue);
+  CHECK(parsed.at("missing").is_null());
+  REQUIRE(parsed.at("items").items().size() == 1);
+  CHECK(parsed.at("items").items().front().integer() == 3);
 }
 
 TEST_CASE("SRA run accessions are extracted only from valid record headers") {

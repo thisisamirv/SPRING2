@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -33,6 +34,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+namespace {
 
 namespace vendor_libbsc {
 
@@ -92,6 +95,8 @@ auto prepare_dataset(const benchmark::Options &options, const char *pattern)
                                       original_size) == LIBBSC_NO_ERROR,
                        "libbsc decompression failed");
     benchmark::require(restored == dataset.input, "libbsc round trip mismatch");
+    // Verify that the external decoder did not modify its input buffer.
+    // cppcheck-suppress knownConditionTrueFalse
     benchmark::require(block == original_block,
                        "libbsc decompression modified its input");
     benchmark::require(dataset.input ==
@@ -111,10 +116,10 @@ auto run_benchmarks(const benchmark::Options &options) -> void {
 
   std::vector<Dataset> datasets;
   datasets.reserve(patterns.size());
-  std::transform(patterns.begin(), patterns.end(), std::back_inserter(datasets),
-                 [&options](const char *pattern) {
-                   return prepare_dataset(options, pattern);
-                 });
+  std::ranges::transform(patterns, std::back_inserter(datasets),
+                         [&options](const char *pattern) {
+                           return prepare_dataset(options, pattern);
+                         });
 
   const int original_size = static_cast<int>(options.size);
   const double mib = static_cast<double>(options.size) / kBytesPerMebibyte;
@@ -949,8 +954,8 @@ auto run_benchmarks(const benchmark::Options &options) -> void {
       std::max<std::size_t>(kMinKeyCount, options.size / sizeof(std::uint64_t));
   std::vector<std::uint64_t> keys(count);
   std::uint64_t state = UINT64_C(0x535052494e473200);
-  std::generate(keys.begin(), keys.end(),
-                [&state] { return benchmark::random_u64(state); });
+  std::ranges::generate(keys,
+                        [&state] { return benchmark::random_u64(state); });
   auto sorted_keys = keys;
   std::ranges::sort(sorted_keys);
   benchmark::require(std::ranges::adjacent_find(sorted_keys) ==
@@ -1063,8 +1068,8 @@ auto make_values(ValueOptions options) -> std::vector<std::uint64_t> {
       (static_cast<std::uint64_t>(1) << options.width) - 1;
   std::vector<std::uint64_t> values(options.count);
   std::uint64_t state = UINT64_C(0x4249545342454e43);
-  std::generate(values.begin(), values.end(),
-                [&state, mask] { return benchmark::random_u64(state) & mask; });
+  std::ranges::generate(
+      values, [&state, mask] { return benchmark::random_u64(state) & mask; });
   // Ensure compact_vector::build infers the requested fixed width.
   values.back() = mask;
   return values;
@@ -1072,7 +1077,7 @@ auto make_values(ValueOptions options) -> std::vector<std::uint64_t> {
 
 auto make_random_indices(IndexOptions options) -> std::vector<std::size_t> {
   std::vector<std::size_t> indices(options.count);
-  std::generate(indices.begin(), indices.end(), [&options] {
+  std::ranges::generate(indices, [&options] {
     return static_cast<std::size_t>(benchmark::random_u64(options.seed) %
                                     options.dataset_size);
   });
@@ -1357,40 +1362,54 @@ auto run(int argc, char **argv) -> int {
 
 } // namespace vendor_xxhash
 
+} // namespace
+
+// The standard main signature requires mutable argv.
+// NOLINTNEXTLINE(misc-const-correctness)
 auto main(int argc, char **argv) -> int {
-  if (argc < 2) {
-    std::cerr << "Usage: vendor-bench LIBRARY [options]\n";
+  try {
+    if (argc < 2) {
+      std::cerr << "Usage: vendor-bench LIBRARY [options]\n";
+      return 2;
+    }
+    const auto command_line = std::span(argv, static_cast<std::size_t>(argc));
+    const std::string_view library(command_line.subspan(1).front());
+    const auto remaining = command_line.subspan(2);
+    std::vector<char *> arguments;
+    arguments.reserve(command_line.size());
+    arguments.push_back(command_line.front());
+    arguments.insert(arguments.end(), remaining.begin(), remaining.end());
+    const int count = static_cast<int>(arguments.size());
+    if (library == "libbsc") {
+      return vendor_libbsc::run(count, arguments.data());
+    }
+    if (library == "libsais") {
+      return vendor_libsais::run(count, arguments.data());
+    }
+    if (library == "libdeflate") {
+      return vendor_libdeflate::run(count, arguments.data());
+    }
+    if (library == "zlib") {
+      return vendor_zlib::run(count, arguments.data());
+    }
+    if (library == "pthash") {
+      return vendor_pthash::run(count, arguments.data());
+    }
+    if (library == "bits") {
+      return vendor_bits::run(count, arguments.data());
+    }
+    if (library == "xxhash") {
+      return vendor_xxhash::run(count, arguments.data());
+    }
+    std::cerr << "Unknown library: " << library << '\n';
     return 2;
+  } catch (const std::exception &error) {
+    static_cast<void>(std::fputs("vendor-bench: ", stderr));
+    static_cast<void>(std::fputs(error.what(), stderr));
+    static_cast<void>(std::fputc('\n', stderr));
+    return 1;
+  } catch (...) {
+    static_cast<void>(std::fputs("vendor-bench: unknown error\n", stderr));
+    return 1;
   }
-  const std::string_view library(argv[1]);
-  std::vector<char *> arguments;
-  arguments.reserve(static_cast<std::size_t>(argc));
-  arguments.push_back(argv[0]);
-  for (int index = 2; index < argc; ++index) {
-    arguments.push_back(argv[index]);
-  }
-  const int count = static_cast<int>(arguments.size());
-  if (library == "libbsc") {
-    return vendor_libbsc::run(count, arguments.data());
-  }
-  if (library == "libsais") {
-    return vendor_libsais::run(count, arguments.data());
-  }
-  if (library == "libdeflate") {
-    return vendor_libdeflate::run(count, arguments.data());
-  }
-  if (library == "zlib") {
-    return vendor_zlib::run(count, arguments.data());
-  }
-  if (library == "pthash") {
-    return vendor_pthash::run(count, arguments.data());
-  }
-  if (library == "bits") {
-    return vendor_bits::run(count, arguments.data());
-  }
-  if (library == "xxhash") {
-    return vendor_xxhash::run(count, arguments.data());
-  }
-  std::cerr << "Unknown library: " << library << '\n';
-  return 2;
 }

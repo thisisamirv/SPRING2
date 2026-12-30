@@ -87,7 +87,7 @@ constexpr auto kBinaryTruncateMode = static_cast<std::ios::openmode>(
     static_cast<unsigned int>(std::ios::trunc));
 
 struct pthash_counting_merger {
-  template <typename... Args> void add(Args... /*unused*/) {
+  template <typename... Args> void add(const Args &.../*unused*/) {
     calls += static_cast<uint64_t>(sizeof...(Args) == 3);
   }
 
@@ -1227,8 +1227,9 @@ TEST_CASE("text format metadata rejects malformed exception records") {
     std::string bytes(kHeaderBytes, '\0');
     bytes.at(0) = 1;
     bytes.at(3) = 4;
-    std::transform(tail.begin(), tail.end(), std::back_inserter(bytes),
-                   [](uint8_t byte) { return static_cast<char>(byte); });
+    std::ranges::transform(tail, std::back_inserter(bytes), [](uint8_t byte) {
+      return static_cast<char>(byte);
+    });
     return bytes;
   };
   const auto reject = [](const std::string &bytes) {

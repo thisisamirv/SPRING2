@@ -392,17 +392,19 @@ auto decode_short_mate(const short_step_state &state,
   if (!read_2_is_singleton) {
     auto &noise_cursor = *cursors.noise;
     auto &noisepos_cursor = *cursors.noisepos;
-    uint64_t read_2_position = 0;
-    char read_2_orientation;
-    if (read_flag == '1' || read_flag == '4') {
-      auto &pos_cursor = *cursors.pos;
-      auto &rc_cursor = *cursors.rc;
-      read_2_position = pos_cursor.read<uint64_t>("mate position");
-      read_2_orientation = rc_cursor.read_char("mate orientation");
-      if (read_2_orientation != 'd' && read_2_orientation != 'r') {
-        throw std::runtime_error("Corrupt archive: invalid mate orientation.");
+    const auto [read_2_position,
+                read_2_orientation] = [&]() -> std::pair<uint64_t, char> {
+      if (read_flag == '1' || read_flag == '4') {
+        auto &pos_cursor = *cursors.pos;
+        auto &rc_cursor = *cursors.rc;
+        const auto position = pos_cursor.read<uint64_t>("mate position");
+        const auto orientation = rc_cursor.read_char("mate orientation");
+        if (orientation != 'd' && orientation != 'r') {
+          throw std::runtime_error(
+              "Corrupt archive: invalid mate orientation.");
+        }
+        return {position, orientation};
       }
-    } else {
       auto &pos_pair =
           engaged_cursor(*cursors.pos_pair, "mate position stream");
       const auto mate_position_delta =
@@ -413,7 +415,6 @@ auto decode_short_mate(const short_step_state &state,
       if (mate_position_signed < 0) {
         throw std::runtime_error("Corrupt archive: negative mate position");
       }
-      read_2_position = static_cast<uint64_t>(mate_position_signed);
       auto &rc_pair =
           engaged_cursor(*cursors.rc_pair, "mate orientation stream");
       const char relative_orientation_flag =
@@ -423,12 +424,11 @@ auto decode_short_mate(const short_step_state &state,
         throw std::runtime_error(
             "Corrupt archive: invalid relative mate orientation.");
       }
-      if (relative_orientation_flag == '0') {
-        read_2_orientation = (read_1_orientation == 'd') ? 'r' : 'd';
-      } else {
-        read_2_orientation = (read_1_orientation == 'd') ? 'd' : 'r';
-      }
-    }
+      const bool same_orientation = relative_orientation_flag == '1';
+      const char orientation =
+          (read_1_orientation == 'd') == same_orientation ? 'd' : 'r';
+      return {static_cast<uint64_t>(mate_position_signed), orientation};
+    }();
 
     std::string read = seq.read(reference_sequence_store::read_request{
         .start_offset = read_2_position,

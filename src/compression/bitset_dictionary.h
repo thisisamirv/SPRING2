@@ -529,14 +529,12 @@ populate_bucket_read_ids(bbhashdict &dictionary, const uint16_t *read_lengths,
 }
 
 inline void restore_bucket_starts(bbhashdict &dictionary) {
-  const std::span<uint32_t> startpos(
-      dictionary.startpos.data(),
-      static_cast<std::size_t>(dictionary.numkeys) + 1);
+  auto &startpos = dictionary.startpos;
   for (int64_t key_index = dictionary.numkeys; key_index >= 1; key_index--) {
     const auto index = static_cast<std::size_t>(key_index);
-    spring::at(startpos, index) = spring::at(startpos, index - 1);
+    startpos.at(index) = startpos.at(index - 1);
   }
-  spring::at(startpos, 0) = 0;
+  startpos.at(0) = 0;
 }
 
 } // namespace detail

@@ -18,6 +18,9 @@ CheckOptions:
     value: ""
   - key: readability-function-cognitive-complexity.Threshold
     value: "50"
+  # Framework assertion macros expand to control flow unrelated to test logic.
+  - key: readability-function-cognitive-complexity.IgnoreMacros
+    value: "true"
   - key: cppcoreguidelines-avoid-do-while.IgnoreMacros
     value: "true"
   # `[] -> void` is ill-formed some C++20 builds. Keep lambdas as `[] {`.
