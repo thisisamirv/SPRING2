@@ -14,7 +14,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - **Archive updates:** Supported older archives can be converted, and existing archives can be updated in place.
 - **FASTA formatting preservation:** FASTA wrapping and blank lines are preserved when keeping read order.
 - **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
-- **DEPRECATED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
+- **REMOVED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 - **Reduced dependencies:** SPRING2 no longer depends on OpenMP library, while building SPRING2 no longer depends on NASM or Python.
 
 ### Added
@@ -34,9 +34,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- Drop support for 32-bit Windows builds.
 - Change the `--unzip` short option from `-u` to `-uz`; `-u` now selects update mode.
-- Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
 - Enforce `--memory` as a compression budget for tracked heap allocations and estimated thread stacks; `0` uses detected available memory as headroom. It is not a hard limit on total process memory or temporary disk usage.
 - Choose memory or disk independently for each compression stage. Automatic routing can retry once with disk-backed stages if a tracked allocation fails; explicit routes remain unchanged.
 - Improve disk-route compression by grouping similar reads into temporary partitions before bounded multi-chunk reordering and matching spilled singleton reads across chunks.
@@ -44,11 +42,17 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Speed up gzip input, FASTQ processing, reordering, encoding, and decompression through pipelining, parallelism, and optimized bundled libraries. FASTQ pipelining uses additional buffers.
 - Restore shared-dictionary short-read compression across multiple threads. Multithreaded archive bytes may vary between runs, although restored records remain consistent.
 - Replace OpenMP with a shared work queue and libarchive with an in-tree tar codec; remove unused dependencies.
-- Remove the vendored NASM binaries and NASM detection, including the `SPRING_NASM_EXECUTABLE` CMake option.
 - Embed the assay reference with a CMake script instead of Python; Python is now needed only to build the tests.
 - Build the application core once for the executable and tests. Tests are disabled by default and can be enabled with `-DSPRING_BUILD_TESTS=ON`.
 - Require SSE4.1 in default GNU-style x86 builds; MSVC-compatible frontends retain their toolchain defaults, and an explicit SSE2 build remains available.
 - Restore Release optimization for ClangCL x64 and MSVC ARM64 builds.
+
+### Removed
+
+- Drop support for 32-bit Windows builds.
+- Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
+- Remove the vendored NASM binaries and NASM detection, including the `SPRING_NASM_EXECUTABLE` CMake option.
+- Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 
 ### Fixed
 
@@ -58,12 +62,15 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Harden archive readers, gzip/BGZF handling, and decompression against corrupt, truncated, or oversized inputs.
 - Preserve lowercase and space-containing sequences using the lossless long-read path, and preserve zero-length records in long-read and BGZF output.
 - Fix order-stripped decompression when ID-block and encoding thread counts differ, and fix multithreaded compression crashes.
-- Prevent output paths from escaping their destination or overwriting inputs; stage restored outputs until reconstruction and integrity checks succeed.
 - Use unique workspaces and surface temporary-file and disk-write failures.
 - Warn when lossless channels lack verifiable digests; `--audit` remains the strict check.
 - Fix Windows runtime, CPU-specific, non-ASCII path, and release-packaging issues.
 
-## V1.4.0
+### Security
+
+- Prevent output paths from escaping their destination or overwriting inputs; stage restored outputs until reconstruction and integrity checks succeed.
+
+## V1.4.0 - 2026-10-25
 
 ### Added
 
@@ -78,10 +85,14 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 - Made compression always bit-deterministic for a given thread count across short-read and long-read paths: serialized short-read match selection and low-diversity chain building, wait on encoder singleton locks instead of skipping, and sort tar members before packing.
 - Renamed the manual `comparison.yml` workflow to `benchmark.yml` and expanded it to run `tests/bench/small_bench.py`, `big_bench.py --no_debug`, and `comparison_bench.py` after a shared build/install.
-- Dropped the `macOS x64 Clang` CI job (`macos-15-intel`); macOS coverage is ARM64 only.
 - Replaced the positional `compress(...)` library API (long bool/string argument list) with `CompressOptions` named fields so strip/audit/assay/lane settings cannot be swapped by mistake.
 - Unified paired-end decompression single-`-o` prefixes with grouped naming: `-o prefix` now writes `prefix.R1` / `prefix.R2` (previously `.1` / `.2`). Fallback names when metadata has no original filenames use the same suffixes.
 - Split the monolithic root `CMakeLists.txt` (~1.7k lines) into focused modules under `cmake/` (`ProjectSetup`, `Toolchain`, `Compiler`, `OpenMP`, `HostTools`, `Vendors`, `Sources`, `Targets`, `Install`, `Tests`, …); the root file is now a thin include orchestrator.
+
+### Removed
+
+- Dropped the `macOS x64 Clang` CI job (`macos-15-intel`); macOS coverage is ARM64 only.
+- Removed the dead `should_enable_sc_bisulfite_cb_prefix_stripping` hook from preprocess (always false) and clarified docs/comments that sc-bisulfite does not strip R1 CB prefixes (unlike sc-RNA).
 
 ### Fixed
 
@@ -101,7 +112,6 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed RNA poly-A detection using a composition window (≥15 A/T in the last 20 bases) while stripping requires a contiguous terminal run longer than 20 bp: `has_poly_a_tail` now shares the strip contiguous-run rule, and RNA score thresholds were retuned for the lower contiguous-run rates so non-strippable tails cannot inflate `rna`/`sc-rna` classification.
 - Fixed assay detection over-counting PE Tn5 adapter and poly-A rates: per-mate hits were divided by fragment count (PE fractions up to ~2.0). Scoring now uses the max per-mate rate so PE matches SE at the same per-read rate without diluting one-mate signals (e.g. sc-RNA poly-A on R2).
 - Fixed grouped R3/index members treating an inherited auto assay as explicit `-y` (confidence `N/A`): secondaries now inherit the primary's confidence, and CB / poly-A transforms stay disabled on `read3-group` / `index-group` notes so a wrong primary auto-label cannot arm those strips on secondary lanes.
-- Removed the dead `should_enable_sc_bisulfite_cb_prefix_stripping` hook from preprocess (always false) and clarified docs/comments that sc-bisulfite does not strip R1 CB prefixes (unlike sc-RNA).
 - Fixed ATAC assay detection counting anywhere-in-read Tn5 12-mers while stripping only terminal overlap: `has_atac_adapter` now uses the same read-end mosaic-end match as strip, so internal genomic hits no longer inflate ATAC classification (medium-confidence auto-ATAC already does not arm stripping).
 - Fixed grouped sc-RNA index-ID suffix stripping locking disable on the first non-matching preprocess batch: enablement now latches on the first fully-matching batch (later mismatches still throw), and decompress skips restore for unstripped IDs that do not end in `:`.
 - Fixed auto-detected sc-rna applying the default `--cb-len 16` R1 prefix strip without chemistry confirmation: auto mode now requires high confidence and an explicit `--cb-len` before stripping (explicit `-y sc-rna` still allows the default length; `--I1` still disables R1 CB strip).
@@ -113,11 +123,9 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed grouped archives that alias R3 to R1/R2 auditing clean after a flipped `read3_alias_source`: the bundle manifest now stores the aliased mate's digests, and audit/decompress/`SpringReader` verify that binding before emitting R3.
 - Fixed silent read/block drops during encode and reorder on Windows ClangCL/libomp when a bare `#pragma omp parallel` region started fewer threads than requested. Encoder shards, stream reorder blocks, and quality/ID batch blocks now use OpenMP `parallel for` work sharing (matching the preprocess path) so every logical slot is processed regardless of the actual team size. Quality/ID batch compression also calls `omp_set_num_threads` so ClangCL `/WX` does not treat the `num_threads` parameter as unused when it appears only in an OpenMP clause.
 - Fixed lossless integrity checks treating a stored CRC32 of 0 as "absent" and skipping comparison. Archive metadata now tracks whether the digest block was present, and decompression/audit always compare digests (including a valid zero digest) when that block exists.
-- Fixed an out-of-bounds write when applying noise-position deltas during short-read reconstruction: corrupt absolute positions now throw a clean archive-corruption error instead of writing past the end of the reconstructed read.
 - Fixed gzip input reading treating mid-stream `gzread` errors as EOF. `gzip_istreambuf::underflow` now checks `gzerror` and throws instead of silently truncating the FASTQ and continuing compression on partial data.
 - Fixed paired-id code 3 round-trips for headers with an earlier `" 1"` before the Illumina mate field (e.g. `@sample 1 1:N:0:AAAA`). Matching and `modify_id` now share the same mate-digit selection, preferring the first `" 1:"` token.
 - Fixed CLI parsing for `--cb-len` (invalid values now report a clean error via `parse_int_or_throw` instead of an uncaught `std::stoi` exception) and for `-v`/`--verbose` (the optional level is consumed only when the next token is `info` or `debug`, so `spring -d -v sample.sp` keeps `sample.sp` as the archive path).
-- Fixed archive metadata `read_string` allocating from an unchecked length: truncated or corrupt string fields now throw instead of risking OOM or leaving `failbit` set so later optional metadata silently falls back to defaults.
 - Fixed BGZF writer `BSIZE` wrapping on incompressible data: uncompressed chunks are capped with htslib-style headroom, deflate output is limited to the 64 KiB block budget, and oversize attempts shrink and retry instead of emitting an invalid block.
 - Fixed case-sensitive `.gz` detection disagreeing with size planning on Windows (e.g. `reads.fastq.GZ`): gzip path checks now share case-insensitive `path_has_gzip_suffix` across preprocess, workflow, decompress output naming, and preview.
 - Fixed ATAC auto-detection missing reverse-orientation Tn5 adapters: adapter kmers are now taken from both mosaic-end sequences (`CTGTCTCTTATACACATCT` and `AGATGTGTATAAGAGACAG`) instead of a reverse kmer that was not a substring of either.
@@ -127,6 +135,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed integrity digests hashing raw record concatenation so boundary shifts between reads (e.g. `AA|TT` vs `A|ATT`) could still match: new archives length-frame each record in the CRC, with a metadata flag so older unframed digests keep verifying.
 - Fixed decompression default/prefix output names ignoring stored gzip metadata so originally gzipped streams were restored as plain files unless the caller passed an explicit `.gz` path. Generated names now restore `.gz` from archive metadata (and prefer stored input basenames when `-o` is omitted); `--unzip` still forces plain output and strips `.gz` from those generated names.
 - Fixed `spring -d -a` silently ignoring `--audit`: decompress now runs `perform_audit` on the archive before writing outputs.
+- Fixed archive metadata `read_string` allocating from an unchecked length: truncated or corrupt string fields now throw instead of risking OOM or leaving `failbit` set so later optional metadata silently falls back to defaults.
 - Fixed paired `SpringReader::next` indexing mate-2 without checking step sizes: mismatched mate counts now throw instead of reading past the end of the mate-2 batch.
 - Fixed `-q`/`--qmod` greedily consuming every following non-option token so a path after `lossless`/`ill_bin` could be swallowed: parsing now takes a fixed arity per mode (`lossless`/`ill_bin`: mode only; `binary`: thr high low).
 - Fixed SIGINT handling calling `std::cout`/`std::exit` from the signal handler (not async-signal-safe): Ctrl+C now sets an atomic flag, and compression/decompression abort cooperatively at stage boundaries with exit code 130; a second Ctrl+C force-terminates.
@@ -135,7 +144,11 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed audit/decompress integrity reporting treating skipped digest checks as success: outcomes are now verified, skipped (lossy), or skipped (no stored digests). `--audit` fails on lossless archives without digests; decompression warns instead of claiming a pass.
 - Fixed quality-binned archives (`-q ill_bin` / `-q binary`) skipping all integrity checks and storing unused pre-bin quality CRCs: quality digests are no longer written when binning, and decompress/audit verify sequence (and ids when preserved) independently of quality mode.
 
-## V1.3.6
+### Security
+
+- Fixed an out-of-bounds write when applying noise-position deltas during short-read reconstruction: corrupt absolute positions now throw a clean archive-corruption error instead of writing past the end of the reconstructed read.
+
+## V1.3.6 - 2026-09-23
 
 ### Changed
 
@@ -160,6 +173,14 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Hardened benchmark dataset downloads (atomic temp-file rename, `https://` instead of `ftp://`) to avoid truncated-download and blocked-FTP failures on CI runners.
 - Suppressed a known GCC false positive (`-Warray-bounds` misfiring on `std::vector<std::string>` reallocation at `-O1`) in the `sanitizers` job.
 
+### Removed
+
+- Removed several fully dead functions with no remaining callers (`spill_reordered_stream_artifact`, `compress_id_block`/`decompress_id_block` file-path wrappers, an unused test helper).
+- Simplified the public `decompress()` API by dropping the unused `compression_level` parameter.
+- Removed dead code with no remaining callers across `src/common`: the `bgzf_ostream` class (`bgzf.h`/`.cpp`, superseded by `bgzf_compress_buffer`), `OmpLockGuard` and `MmapView` (`raii.h`), `safe_bsc_decompress`/`safe_bsc_str_array_decompress`/`write_var_int64`/`read_var_int64` and their now-orphaned `zigzag_encode64`/`zigzag_decode64` helpers (`io_utils.cpp`), `safe_remove_file` (`fs_utils.cpp`), the four bit-serialization helpers `write_dna_in_bits`/`read_dna_from_bits`/`write_dnaN_in_bits`/`read_dnaN_from_bits` (`dna_utils.cpp`), and an unused `#include <atomic>` (`progress.h`). Also removed `detect_max_read_length`/`detect_max_read_length_in_file` (`input_preparation.cpp`, superseded by `detect_input_properties`), the dead `write_key_chunks`/`keys_bin_path`/`hash_bin_path` helpers and inert `bbhashdict::freeze()`/`is_frozen()` (`bitset_dictionary.h`), the unused `basedir`/`outfile_*` members of `encoder_global` and `reorder_global<N>::basedir` (both were vestiges of a removed disk-based encoding path), and a leftover empty anonymous namespace in `archive_record_reconstruction.cpp`.
+- Removed the unused `write_gzip_from_input` helper from `tests/bench/bench_common.py` (its `_bytes` sibling is the one actually used).
+- Removed the `LIBRAPIDARCHIVE_WITH_RPMALLOC` and `LIBRAPIDARCHIVE_USE_SYSTEM_ZLIB` CMake options from `vendor/indexed_bzip2/CMakeLists.txt` (declared but never consulted by any `if()`/`target_compile_definitions()` in that file) and the corresponding dead `LIBRAPIDARCHIVE_USE_SYSTEM_ZLIB`/`LIBRAPIDARCHIVE_USE_ZLIB_NG`/`LIBRAPIDARCHIVE_WITH_RPMALLOC` cache-variable overrides in the root `CMakeLists.txt` (`LIBRAPIDARCHIVE_USE_ZLIB_NG` wasn't even declared anywhere). `LIBRAPIDARCHIVE_WITH_ISAL`, which is genuinely used, is unaffected.
+
 ### Fixed
 
 - Fixed `-t`/`--threads` having no effect during decompression. SPRING2 previously used the archive's encoding thread count for reconstruction and output compression regardless of the requested value; the option now controls decompression parallelism while the encoded thread count remains responsible only for interpreting the archive's block layout.
@@ -169,18 +190,16 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Hardened benchmark downloads against transient ENA HTTP failures with a descriptive user agent, bounded retries, transfer-size validation, and published MD5 checksums for SRR8185389.
 - Fixed macOS ARM64 lint failures with newer Homebrew LLVM releases by excluding the deprecated `zircon-*` alias and newly enabled clang-tidy checks that produced repository-wide style churn or false positives for valid unsigned bitwise operations.
 - Fixed dozens of pre-existing warnings surfaced by the new `-Werror`/`/WX` enforcement across GCC, Clang, MSVC, and ClangCL (Linux/macOS/Windows, including ARM64): narrowing conversions, uninitialized-variable false positives, variable shadowing, unused parameters, and a few small dead-code removals. Where a parameter was genuinely unused, it was removed (along with all call sites) rather than suppressed with `[[maybe_unused]]`/`(void)`-casts; a handful of parameters that mimic POSIX/Windows API contracts or are consumed only inside `#pragma omp` clauses were intentionally left in place.
-- Removed several fully dead functions with no remaining callers (`spill_reordered_stream_artifact`, `compress_id_block`/`decompress_id_block` file-path wrappers, an unused test helper).
-- Simplified the public `decompress()` API by dropping the unused `compression_level` parameter.
-- Fixed a crash (segfault/abort) instead of a clean error when decompressing a corrupted or truncated archive. `decompress_archive_bsc_member`'s `allow_raw_fallback` option silently substituted the raw (still-corrupted) compressed bytes whenever BSC decompression failed, instead of propagating the error; those bytes were then misinterpreted as valid decoded data (e.g. read lengths), leading to memory corruption downstream. The two call sites that used this fallback (short-read unaligned reads, long-read lengths) always store genuinely BSC-compressed data, so the fallback was never legitimate; it has been removed entirely, and decompression failures now surface as a normal caught error.
-- Fixed a heap over-read in `reference_sequence_store` (used to reconstruct short-read reference sequences during decompression): a chunk's declared length, taken from archive metadata, was never checked against the chunk's actually-decoded byte count, and `read()` never bounds-checked `chunk_index` against the chunk list. A corrupted or truncated archive could therefore cause an out-of-bounds heap read instead of a clean error. Both are now validated and throw on mismatch.
 - Fixed a SIGSEGV (instead of a clean caught error) when decoding a deliberately corrupted archive on macOS x64. A debug build confirmed the crash was inside `libunwind.dylib`'s compact-unwind "frameless" stepper while walking the stack to propagate a thrown `std::runtime_error` — not in any SPRING2 code. Root cause: `-fomit-frame-pointer` was applied unconditionally, and Apple's compact-unwind info is unreliable for frame-pointer-less code in some stack shapes. `-fomit-frame-pointer` is no longer applied on Apple platforms.
 - Organized `CMakeLists.txt` into clearly labeled sections (project metadata, toolchain detection, build options, compiler flags, OpenMP, vendor directories, targets, installation, tests) with no functional changes.
-- Removed dead code with no remaining callers across `src/common`: the `bgzf_ostream` class (`bgzf.h`/`.cpp`, superseded by `bgzf_compress_buffer`), `OmpLockGuard` and `MmapView` (`raii.h`), `safe_bsc_decompress`/`safe_bsc_str_array_decompress`/`write_var_int64`/`read_var_int64` and their now-orphaned `zigzag_encode64`/`zigzag_decode64` helpers (`io_utils.cpp`), `safe_remove_file` (`fs_utils.cpp`), the four bit-serialization helpers `write_dna_in_bits`/`read_dna_from_bits`/`write_dnaN_in_bits`/`read_dnaN_from_bits` (`dna_utils.cpp`), and an unused `#include <atomic>` (`progress.h`). Also removed `detect_max_read_length`/`detect_max_read_length_in_file` (`input_preparation.cpp`, superseded by `detect_input_properties`), the dead `write_key_chunks`/`keys_bin_path`/`hash_bin_path` helpers and inert `bbhashdict::freeze()`/`is_frozen()` (`bitset_dictionary.h`), the unused `basedir`/`outfile_*` members of `encoder_global` and `reorder_global<N>::basedir` (both were vestiges of a removed disk-based encoding path), and a leftover empty anonymous namespace in `archive_record_reconstruction.cpp`.
 - Consolidated three byte-for-byte identical `detect_sc_*_layout` functions (`assay_sc_rna.cpp`, `assay_sc_atac.cpp`, `assay_sc_bisulfite.cpp`) into a single shared `detect_single_cell_layout` helper in `assay_detector.cpp`, removing ~120 duplicated lines and the now-unnecessary per-assay dispatch in `AssayDetector::evaluate_stages` (used by `analyze_startup_sample`).
-- Removed the unused `write_gzip_from_input` helper from `tests/bench/bench_common.py` (its `_bytes` sibling is the one actually used).
-- Removed the `LIBRAPIDARCHIVE_WITH_RPMALLOC` and `LIBRAPIDARCHIVE_USE_SYSTEM_ZLIB` CMake options from `vendor/indexed_bzip2/CMakeLists.txt` (declared but never consulted by any `if()`/`target_compile_definitions()` in that file) and the corresponding dead `LIBRAPIDARCHIVE_USE_SYSTEM_ZLIB`/`LIBRAPIDARCHIVE_USE_ZLIB_NG`/`LIBRAPIDARCHIVE_WITH_RPMALLOC` cache-variable overrides in the root `CMakeLists.txt` (`LIBRAPIDARCHIVE_USE_ZLIB_NG` wasn't even declared anywhere). `LIBRAPIDARCHIVE_WITH_ISAL`, which is genuinely used, is unaffected.
 
-## V1.3.4
+### Security
+
+- Fixed a crash (segfault/abort) instead of a clean error when decompressing a corrupted or truncated archive. `decompress_archive_bsc_member`'s `allow_raw_fallback` option silently substituted the raw (still-corrupted) compressed bytes whenever BSC decompression failed, instead of propagating the error; those bytes were then misinterpreted as valid decoded data (e.g. read lengths), leading to memory corruption downstream. The two call sites that used this fallback (short-read unaligned reads, long-read lengths) always store genuinely BSC-compressed data, so the fallback was never legitimate; it has been removed entirely, and decompression failures now surface as a normal caught error.
+- Fixed a heap over-read in `reference_sequence_store` (used to reconstruct short-read reference sequences during decompression): a chunk's declared length, taken from archive metadata, was never checked against the chunk's actually-decoded byte count, and `read()` never bounds-checked `chunk_index` against the chunk list. A corrupted or truncated archive could therefore cause an out-of-bounds heap read instead of a clean error. Both are now validated and throw on mismatch.
+
+## V1.3.4 - 2026-08-12
 
 ### Changed
 
@@ -196,7 +215,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed OOM kill at reorder chunk 9 in disk_path mode for large sc-ATAC datasets. `clean_read_streams` (~29 GB for 726 M reads) and per-chunk `singleton_read_bytes` (~7.4 GB × up to 15 chunks) were both held in RAM simultaneously. The chunk loop now spills `clean_read_streams` to disk at chunk start and flushes `singleton_read_bytes` per chunk to the reorder artifact directory rather than accumulating them. The spilled artifact layout matches `spill_reorder_encoder_artifact` so the encoder stage loads it unchanged. Peak reorder RAM is now ~15–20 GB regardless of total read count.
 - Fixed OOM kill at "Merging encoder metadata to disk..." in disk_path mode for datasets with many unmatched singletons (e.g. sc-ATAC). After the main encoding loop, `write_unaligned_range` accumulated all remaining unaligned reads into an in-memory buffer before flushing; for ~657 M unmatched singletons at ~155 bytes each this reached ~102 GB on top of the existing ~33 GB singleton bitset pool. A new `write_unaligned_range_streaming` variant writes each read's order, length, and sequence directly to the three output file streams, eliminating the peak buffer entirely.
 
-## V1.3.3
+## V1.3.3 - 2026-07-27
 
 ### Fixed
 
@@ -206,7 +225,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 - Fixed a TOCTOU code-analysis finding in vendored libarchive (`archive_write_disk_posix.c`). Where `HAVE_UNLINKAT` is defined but the full `openat`/`fstatat`/`unlinkat` triple is not, `unlinkat(AT_FDCWD, path, 0)` is now used instead of `unlink()`. The remaining two call sites that genuinely cannot use a file-descriptor-relative form are annotated `// codeql[cpp/toctou-race-condition]` (updated from the retired `// lgtm[...]` syntax). The `.github/codeql/codeql-config.yml` vendor-exclusion file is removed as it is no longer needed.
 
-## V1.3.2
+## V1.3.2 - 2026-07-26
 
 ### Fixed
 
@@ -214,22 +233,23 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed a potential use-after-free in the test `String` helper to ensure safe buffer swaps in `tests/support/doctest/doctest.h`.
 - Widened loop and counter types and adjusted shift operands in `igzip` inflate and Huffman packing code to avoid narrow-vs-wide comparison warnings in `vendor/indexed_bzip2/isa-l/igzip/igzip_inflate.c` and `vendor/indexed_bzip2/isa-l/igzip/huff_codes.c.
 - Cast multiplication operands to larger types in zlib/igzip utility code to avoid integer-promotion hazards (vendor `cloudflare_zlib` and `indexed_bzip2` patches).
+
 - Reduced TOCTOU race windows in the vendored `libarchive` POSIX disk writer by attempting directory creation before unlinking and using safer unlink variants where available.
 - Replaced plain `unlink()` calls with `unlinkat()` where available in the vendored `libarchive` POSIX writer to reduce TOCTOU race windows and simplified conditional fallbacks for portability.
 
-## V1.3.1
+## V1.3.1 - 2026-07-25
 
 ### Changed
 
 - Added a low-diversity fast path to the read reorder stage. When the average number of reads per dictionary key exceeds 10,000 (indicating extremely low sequence diversity, e.g. sc-ATAC I1 barcode reads with only a handful of distinct 8 bp sequences among hundreds of millions of reads), the greedy chain-matching algorithm is bypassed entirely. Instead, reads already grouped in the dictionary's `read_id` array are emitted directly in bucket order — each bucket becomes one chain (seed + aligned reads at shift 0), producing identically structured output to the normal path. For a 528 M × 8 bp barcode archive with 16 distinct sequences this reduces reorder time from several hours (O(N × MAX_SEARCH_REORDER) with heavy lock contention on 16 buckets across 10 threads) to a few seconds (O(N)), with no change to compression ratio or archive format.
 
-## V1.3.0
+## V1.3.0 - 2026-07-25
 
 ### Removed
 
 - Removed QVZ lossy quality compression entirely due to license incompability. The `-q qvz` CLI option, the `quantize_quality_qvz` function, the `qvz_flag`/`qvz_ratio` fields from `QualityConfig`, and the vendored `vendor/qvz` library have all been deleted. Passing `-q qvz` now throws a runtime error directing users to `ill_bin` or `binary` instead. The binary serialization layout is preserved for backward compatibility when reading older archives that carry QVZ-mode flags, but those flags are now treated as reserved and the quantization step is no longer executed. Decompression of archives that were compressed with QVZ is unaffected because QVZ only transformed quality values during compression; the stored values are already quantized and are read back without any QVZ library involvement.
 
-## V1.2.1
+## V1.2.1 - 2026-07-25
 
 ### Changed
 
@@ -240,7 +260,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Changed disk-path reorder MPHF selection to prefer in-memory construction when the resolved memory budget can safely absorb it, instead of always preferring external-memory MPHF when temp-disk space is available. The workflow now estimates MPHF in-core demand from total clean reads and keeps a headroom guard; when memory is sufficient it forces internal MPHF to avoid temp-file round-trips on high-latency work directories (for example, NFS), and falls back to external-memory MPHF only when RAM headroom is insufficient.
 - Added fine-grained reorder-stage timing diagnostics in `call_reorder` and dictionary construction logs so long-running datasets can attribute time to specific subphases: per-dictionary `MPHF build time`, per-dictionary `Hash pass time`, plus top-level `Dictionary stage time`, `Reorder pass time`, and `Reorder write time`. This makes it straightforward to distinguish MPHF bottlenecks from reorder matching or output-materialization bottlenecks during production runs.
 
-## V1.2.0
+## V1.2.0 - 2026-07-22
 
 ### Changed
 
@@ -249,7 +269,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Changed disk-path encoding to stream singleton reads directly from disk instead of loading the full raw singleton byte buffers into RAM before decoding. `load_reorder_encoder_artifact` now accepts a `stream_from_disk` flag that records file paths for `singleton_read_bytes.bin`, `singleton_order_bytes.bin`, `n_read_bytes.bin`, and `n_read_order_bytes.bin` instead of reading them into memory; `readsingletons` dispatches to `std::ifstream`-based readers when those paths are set. For datasets with many singletons (e.g. ~548 M singletons × 50 bp), this eliminates a ~27+ GB raw-bytes peak that previously coexisted with the bitset array during encoding, resolving OOM failures on constrained disk-path runs.
 - Changed disk-path encoding to write per-thread encoder metadata (positions, orientations, read lengths, read orders, noise) directly to per-thread binary files on disk during the OpenMP encoding loop, instead of accumulating them in `reordered_stream_artifact` RAM buffers and spilling after encoding completes. `EncodingConfig` and `encoder_global` gain an `encoder_metadata_spill_dir` field; when non-empty, each encoder thread opens binary output files under `metadata_spill_dir/threads/<id>/` and flushes accumulated vectors every 500 000 reads; after the OMP loop, `encoder_main` stream-merges the per-thread files into the final `read_order_entries.bin`, `orientation_entries.bin`, `position_entries.bin`, `read_length_entries.bin`, `noise_serialized.bin`, and `noise_positions.bin` artifacts, appends unaligned-read entries, and returns an empty artifact so the downstream `spill_reordered_stream_artifact` call is skipped. For a 1 B × 50 bp dataset this eliminates the ~15 GB `reordered_stream_artifact` peak that previously built up while all encoding threads ran concurrently.
 
-## V1.1.0
+## V1.1.0 - 2026-07-20
 
 ### Added
 
@@ -265,13 +285,13 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed an MSVC-specific private-member access error in the vendored pthash `mm_file.hpp`: `file_source::open()` accessed `base::m_data` and `base::m_size` directly, which GCC/Clang allow through a base-class qualifier but MSVC rejects. Changed both accesses to use the protected accessor methods `base::data()` and `base::bytes()`.
 - Fixed missing comparator overload in the vendored pthash `essentials.hpp` `boost::range` compatibility shim: the `sort` wrapper only provided the single-argument form, causing a compile error when `external_memory_builder_single_phf` called `boost::range::sort(range, comparator)`. Added `template <typename Range, typename Compare> void sort(Range &r, Compare comp)`.
 
-## V1.0.2
+## V1.0.2 - 2026-07-17
 
 ### Added
 
 - Added explicit redistribution permission notice.
 
-## V1.0.1
+## V1.0.1 - 2026-07-07
 
 ### Changed
 
@@ -285,7 +305,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed Windows conda package test failure (exit code 9009 — "command not found") caused by `spring2.exe` being installed to `%PREFIX%\bin`, which is not on PATH in conda's Windows test environment. The `install(TARGETS)` call used a hardcoded `DESTINATION bin` that silently ignored the `CMAKE_INSTALL_BINDIR=Library\bin` passed by the conda build script. Added `include(GNUInstallDirs)` and replaced all hardcoded `bin`/`lib` install destinations with `${CMAKE_INSTALL_BINDIR}`/`${CMAKE_INSTALL_LIBDIR}` so the override takes effect.
 - Fixed GitHub Actions CI failures on Linux caused by Microsoft APT repositories (`azure-cli`, `microsoft-prod`) serving invalid InRelease files ("NOSPLIT" error). Both the `ci` and `sanitizers` jobs now remove the broken Microsoft source files before running `apt-get update`.
 
-## V1.0.0
+## V1.0.0 - 2026-06-19
 
 ### Added
 
@@ -297,9 +317,12 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 ### Changed
 
 - Removed the README license-restriction notice after receiving redistribution permission; SPRING2 is now published under the same license as upstream SPRING.
-- Dropped Windows installers to reduce release complexity and confusion; releases now ship Windows standalone binaries, Linux AppImages, and macOS `.app` bundles.
 - Downgraded minimum CMake dependency version to 3.31+ to support more platforms.
 - Replaced the native C++ `embed-reference` codegen executable with an equivalent Python script (`tools/codegen/embed_reference.py`). The C++ binary was blocked at build time by Windows Device Guard policy on hardened runners and developer machines. The Python interpreter is signed and trusted by Device Guard. Python's `zlib.compress()` produces standard RFC 1950 zlib output, which is fully compatible with the `libdeflate_zlib_decompress` runtime path. CMake now locates the interpreter via `find_package(Python3 REQUIRED COMPONENTS Interpreter)` instead of building and invoking a custom executable.
+
+### Removed
+
+- Dropped Windows installers to reduce release complexity and confusion; releases now ship Windows standalone binaries, Linux AppImages, and macOS `.app` bundles.
 
 ### Fixed
 
@@ -317,7 +340,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed compression crashes (0xC0000005) on Windows ClangCL x64 caused by LLVM libomp creating worker threads via `CreateThread()` instead of `_beginthreadex()`. With the static CRT (`/MT`), per-thread CRT state is never initialized for such threads, crashing as soon as any non-trivial C++ scope runs on a worker. Fixed by switching ClangCL to the dynamic CRT (`/MD`) so `vcruntime140.dll` initializes per-thread state for all threads regardless of creation API.
 - Fixed integration test failures on Windows (`tar: _repack_tmp.tar: Can't add archive to itself`) caused by bsdtar including its own output file in a `*` glob. Added `--exclude _repack_tmp.tar` to all `tar -cf` invocations.
 
-## V1.0.0-rc.2
+## V1.0.0-rc.2 - 2026-05-12
 
 ### Added
 
@@ -338,13 +361,16 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Replaced the Bash and PowerShell helper wrappers for linting, cppcheck, smoke/valgrind runs, and benchmark workflows with cross-platform Python tooling, and aligned the test helper naming around `unit-tests` and `smoke-tests`.
 - Filtered clang-tidy’s internal “Processing file” chatter and replaced the per-file banner spam with a single cppcheck-style progress line per completed file.
 - Updated `mkdocs-material` and `pymdown-extensions` to the latest versions.
+
+### Removed
+
 - Removed `IntelLLVM` compiler support from the CMake build, user-facing build documentation, and GitHub Actions compiler-compatibility workflow due to untraceable comipiling issues.
 
 ### Fixed
 
 - Fixed preprocessing progress reporting for gzipped input files by tracking gzip stream progress from the compressed byte offset instead of using invalid `tellg()` positions on the zlib-backed input stream; progress updates are now also clamped to valid bounds before rendering.
 
-## V1.0.0-rc.1
+## V1.0.0-rc.1 - 2026-05-05
 
 ### Added
 
@@ -369,7 +395,6 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 - Refactored source code into a more modular structure.
 - Changed the compression CLI to require `-R1/--R1` for read 1 and accept optional `-R2/--R2` for paired-end mode; compression no longer uses `-i/--input`.
-- Removed the obsolete working-directory CLI flag `-w/--tmp-dir` now that runtime working-directory use has been fully eliminated.
 - Changed reordering algorithm to use deterministic matching.
 - Replaced archived vendors with direct dependencies.
 - Pruned vendored libs even further.
@@ -379,6 +404,10 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Changed compression startup to reuse one shared 10,000-fragment sample for assay detection plus initial read-length, newline, and non-ACGTN analysis instead of running separate startup passes; sampled-long inputs still take the existing full prescan, while sampled-short inputs defer full validation to preprocessing.
 - Changed sampled short-read startup detection so preprocessing now validates sampled max-read-length, CRLF, and non-ACGTN assumptions while streaming input, retries once from a clean restart when later data changes those properties, and escalates to the long-read path with a full prescan when late reads prove the sample was not representative.
 - Vendored NASM and Ninja for easier development.
+
+### Removed
+
+- Removed the obsolete working-directory CLI flag `-w/--tmp-dir` now that runtime working-directory use has been fully eliminated.
 
 ### Fixed
 
@@ -392,7 +421,6 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed `SpringReader` so it can stream grouped bundle archives by resolving `bundle.meta`, loading the primary read member archive, and reading `cp.bin` plus decode streams from that nested archive instead of assuming a flat top-level layout.
 - Fixed paired gzip output reconstruction so each mate preserves its own compression behavior during decompression; SPRING2 no longer collapses both output streams to one archive-wide gzip level.
 - Fixed sorted-output quality and ID reordering after the in-memory reorder-to-encoder refactor by making downstream order-map generation stop once `read_order.bin` already covers all output positions, preventing stale singleton or N-order side files from corrupting reordered streams.
-- Fixed archive extraction in `src/fs_utils.cpp` to reject absolute or escaping tar entry paths, preventing crafted archives from writing outside the requested extraction directory during preview, audit, decompression, or `SpringReader` setup.
 - Fixed decompression output validation so SPRING2 now rejects colliding output paths and refuses to overwrite the input archive when reconstructing reads.
 - Fixed grouped bundle decompression defaults so duplicate original lane basenames are deterministically disambiguated with role-based suffixes (`.R1`, `.R2`, `.R3`, `.I1`, `.I2`) instead of still colliding after a single `.index` suffix pass.
 - Fixed grouped bundle manifest parsing to reject invalid `read3_alias_source` values and conflicting read-3 archive/alias declarations, preventing silent reconstruction of the wrong `R3` lane from malformed metadata.
@@ -404,7 +432,11 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Fixed paired-end preprocess cleanup so merged mate-side `input_N.dna.2`, `read_order_N.bin.2`, and redundant mate-ID intermediates are closed before deletion and removed with the safe filesystem helper; this prevents stale raw temporary files from being packaged into `.sp` archives on Windows and reduces final archive size.
 - Fixed release/install packaging drift so fresh self-contained builds no longer install vendored dependency artifacts or a standalone `rapidgzip` tool; Windows now defaults to static runtime linking, and a clean install produces a single `spring2.exe` instead of extra dependency binaries and headers.
 
-## V1.0.0-beta
+### Security
+
+- Fixed archive extraction in `src/fs_utils.cpp` to reject absolute or escaping tar entry paths, preventing crafted archives from writing outside the requested extraction directory during preview, audit, decompression, or `SpringReader` setup.
+
+## V1.0.0-beta - 2026-04-19
 
 ### Added
 
@@ -479,7 +511,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Eliminated dictionary lock contention during reorder search by implementing lock-free read-only access in `src/bitset_dictionary.h` and `src/reorder_impl.h`: after dictionary construction completes, `freeze()` marks the dictionary immutable, allowing all search operations to proceed without acquiring dictionary locks; this reduces lock wait time from ~168s to ~0, expected to improve reorder stage wall-clock by 18-25%.
 - Fixed benchmark scripts (`tests/bench/small_bench.ps1` and `tests/bench/small_bench.sh`) to properly handle FASTQ files with IDs on the "+" quality separator line: FASTQ spec allows both "+ID" and "+" formats; SPRING2 normalizes to "+" (the canonical form) during compression. Benchmark scripts now normalize both original and restored files before comparison to ensure bit-perfect verification succeeds regardless of input "+" line format.
 
-## V1.0.0-alpha
+## V1.0.0-alpha - 2026-04-13
 
 ### Added
 
@@ -512,9 +544,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Replaced the `--gzip-level` option with a unified `-l, --level` flag (range 1–9, default 6). Values are passed to gzip for compressed output and scaled to Zstd (1–22) for internal streams.
 - Renamed several core CLI flags for clarity and standard usage: `--num-threads` to `--threads` (`-t`), `--input-file` to `--input` (`-i`), `--output-file` to `--output` (`-o`), `--working-dir` to `--tmp-dir` (`-w`), and `--quality-opts` to `--qmod` (`-q`).
 - Transitioned the recommended archive file extension from `.spring` to `.sp`.
-- Removed the obsolete `--gzipped-fastq`, `--fasta-input`, and manual `-l` (long-read) flags.
 - Repackaged `indexed_bzip2` into a smaller SPRING-specific archive payload that retains only the pieces needed for the current gzip workflow.
-- Removed the final Boost dependency from the build and runtime path by replacing the remaining Boost-based gzip and mapped-file usage with local implementations.
 - Upgraded the project toolchain baseline to C++20 and CMake 4.2.
 - Refreshed the vendored dependency set used by the current tree, including `libbsc`, Cloudflare zlib, `libdeflate`, and the pruned `indexed_bzip2` payload.
 - Replaced the unmaintained BBHash with a patched version of PTHash (making it more compatible with windows) for the hash table implementation.
@@ -522,6 +552,11 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Standardized formatting with the repository `.clang-format` configuration.
 - Renamed several core source files to clearer role-based names, including `bitset_dictionary`, `template_dispatch`, `paired_end_order`, `reordered_quality_id`, and `reordered_streams`.
 - Reorganized the internal implementation to reduce duplicated scaffolding across compression, decompression, preprocessing, template dispatch, and other core subsystems while preserving behavior.
+
+### Removed
+
+- Removed the obsolete `--gzipped-fastq`, `--fasta-input`, and manual `-l` (long-read) flags.
+- Removed the final Boost dependency from the build and runtime path by replacing the remaining Boost-based gzip and mapped-file usage with local implementations.
 
 ### Fixed
 
