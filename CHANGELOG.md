@@ -39,6 +39,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
 - Enforce `--memory` as a compression budget for tracked heap allocations and estimated thread stacks; `0` uses detected available memory as headroom. It is not a hard limit on total process memory or temporary disk usage.
 - Choose memory or disk independently for each compression stage. Automatic routing can retry once with disk-backed stages if a tracked allocation fails; explicit routes remain unchanged.
+- Match spilled singleton reads across reorder chunks on the disk route to improve compression while retaining the bounded chunk size. An earlier HG001 disk benchmark measured about 70% lower peak RSS (14.4 GiB to 4.3 GiB) after chunking was bounded; that comparison predates cross-chunk matching, whose full-dataset peak memory has not yet been measured.
 - Check free space and reserve capacity for writes through the disk manager. This is a safety guard, not a disk quota, and does not cover unmanaged or external writes.
 - Speed up gzip input, FASTQ processing, reordering, encoding, and decompression through pipelining, parallelism, and optimized bundled libraries. FASTQ pipelining uses additional buffers.
 - Restore shared-dictionary short-read compression across multiple threads. Multithreaded archive bytes may vary between runs, although restored records remain consistent.

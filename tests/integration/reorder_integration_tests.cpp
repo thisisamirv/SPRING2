@@ -344,6 +344,19 @@ TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
   REQUIRE(system_status(decompress_cmd) == 0);
   check_bytes_equal(read_file_binary(restored), read_file_binary(input),
                     "mixed-length chunk round-trip");
+  const std::string disk_archive = test_dir + "/disk.sp";
+  const std::string disk_restored = test_dir + "/disk_restored.fastq";
+  const std::string disk_command =
+      spring_exe() + " -c --R1 " + q(input) + " -o " + q(disk_archive) +
+      " -r disk -m 4 -t 1 -v info > " + q(log) + " 2>&1";
+  REQUIRE(system_status(disk_command) == 0);
+  CHECK(read_file_binary(log).find(
+            "Matching spilled singletons across reorder chunks") !=
+        std::string::npos);
+  run_spring(spring_exe() + " -d -i " + q(disk_archive) + " -o " +
+             q(disk_restored) + " -t 1");
+  check_bytes_equal(read_file_binary(disk_restored), read_file_binary(input),
+                    "mixed-length disk chunk round-trip");
   fs::remove_all(test_dir);
 }
 
@@ -377,6 +390,13 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
           .memory = "1024",
           .threads = 1,
           .expect_disk_path = false,
+      },
+      {
+          .name = "uneven_n_disk",
+          .fixture = ChunkOrderFixture::UnevenN,
+          .memory = "4",
+          .threads = 4,
+          .expect_disk_path = true,
       },
   };
 
@@ -425,6 +445,98 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
 
     fs::remove_all(test_dir);
   }
+}
+
+TEST_CASE("Disk reorder matches singleton reads across original chunks") {
+  const std::string test_dir = "cross_chunk_singleton_test_tmp";
+  const std::string r1 = test_dir + "/input_R1.fastq";
+  const std::string r2 = test_dir + "/input_R2.fastq";
+  const std::string archive = test_dir + "/archive.sp";
+  const std::string out1 = test_dir + "/output_R1.fastq";
+  const std::string out2 = test_dir + "/output_R2.fastq";
+  const std::string log = test_dir + "/compress.log";
+  fs::create_directories(test_dir);
+
+  constexpr int kUniquePerMate = 64;
+  constexpr int kLength = 150;
+  constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(kChunkOrderSeed);
+  std::uniform_int_distribution<int> base(0, 3);
+  std::array<std::vector<std::string>, 2> sequences;
+  for (auto &mate : sequences) {
+    for (int index = 0; index < kUniquePerMate; ++index) {
+      std::string sequence(kLength, 'A');
+      std::ranges::generate(
+          sequence, [&] { return kBases.at(static_cast<size_t>(base(rng))); });
+      mate.push_back(sequence);
+    }
+  }
+  std::array<std::ofstream, 2> outputs{
+      std::ofstream(r1, std::ios::binary),
+      std::ofstream(r2, std::ios::binary),
+  };
+  for (int record = 0; record < 2 * kUniquePerMate; ++record) {
+    for (size_t mate = 0; mate < outputs.size(); ++mate) {
+      const auto &sequence =
+          sequences.at(mate).at(static_cast<size_t>(record % kUniquePerMate));
+      const std::string quality(kLength,
+                                static_cast<char>('!' + (record % 40)));
+      write_fastq_record(outputs.at(mate),
+                         "@pair" + std::to_string(record) + "/" +
+                             std::to_string(mate + 1),
+                         sequence, quality, false, false);
+    }
+  }
+  for (auto &output : outputs) {
+    output.close();
+    REQUIRE(output);
+  }
+
+  const ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "128"});
+  const std::string command =
+      spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+      q(archive) + " -r disk -m 4 -t 1 -q lossless --audit -v info > " +
+      q(log) + " 2>&1";
+  REQUIRE(system_status(command) == 0);
+  const std::string contents = read_file_binary(log);
+  const std::string marker = "Cross-chunk reorder incorporated ";
+  const auto pos = contents.find(marker);
+  REQUIRE(pos != std::string::npos);
+  CHECK(std::stoul(contents.substr(pos + marker.size())) > 0);
+  run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(out1) +
+             " " + q(out2) + " -t 1 --audit");
+  check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
+                    "cross-chunk paired R1 round-trip");
+  check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
+                    "cross-chunk paired R2 round-trip");
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Disk reorder skips cross-chunk matching for a one-read cap") {
+  const std::string test_dir = "cross_chunk_one_read_test_tmp";
+  const std::string input = test_dir + "/input.fastq";
+  const std::string archive = test_dir + "/archive.sp";
+  const std::string output = test_dir + "/output.fastq";
+  const std::string log = test_dir + "/compress.log";
+  fs::create_directories(test_dir);
+  constexpr int kReadLength = 75;
+  create_custom_fastq(input, 4, false, false, kReadLength);
+  const ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "1"});
+  const std::string command = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                              q(archive) + " -r disk -m 4 -t 1 -v info > " +
+                              q(log) + " 2>&1";
+  REQUIRE(system_status(command) == 0);
+  const std::string contents = read_file_binary(log);
+  CHECK(contents.find("Reorder chunk 2") != std::string::npos);
+  CHECK(contents.find("Matching spilled singletons across reorder chunks") ==
+        std::string::npos);
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output));
+  check_bytes_equal(read_file_binary(output), read_file_binary(input),
+                    "one-read chunk round-trip");
+  fs::remove_all(test_dir);
 }
 
 TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {

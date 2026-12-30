@@ -222,7 +222,8 @@ struct reference_count_update {
 };
 
 inline auto reference_base_index(uint8_t base) -> unsigned {
-  return (base & 0x06U) >> 1U;
+  constexpr unsigned kReferenceBaseIndexMask = 0x06U;
+  return (base & kReferenceBaseIndexMask) >> 1U;
 }
 
 inline void update_reverse_refcount(reference_count_update update) {
@@ -2145,7 +2146,8 @@ struct reorder_spill_files {
       throw std::runtime_error("Cannot write spill file: " +
                                destination.string());
     }
-    std::array<char, 1U << 16U> buffer{};
+    constexpr std::size_t kCopyBufferBytes = 1U << 16U;
+    std::array<char, kCopyBufferBytes> buffer{};
     while (input) {
       input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
       const std::streamsize count = input.gcount();
@@ -2286,11 +2288,14 @@ inline auto read_reorder_input_file(const std::string &path) -> std::string {
 inline void finalize_reorder_spill(reorder_encoder_artifact &artifact,
                                    reorder_input_artifact &input,
                                    const reorder_spill_files &spill,
-                                   int num_threads) {
+                                   int num_threads,
+                                   bool singleton_order_spilled) {
   spill.write("meta/shard_count.txt", std::to_string(num_threads));
   spill.write("meta/singleton_count.txt",
               std::to_string(artifact.singleton_count));
-  spill.write("singleton_order_bytes.bin", artifact.singleton_order_bytes);
+  if (!singleton_order_spilled) {
+    spill.write("singleton_order_bytes.bin", artifact.singleton_order_bytes);
+  }
   if (!input.n_read_file.empty()) {
     spill.copy("n_read_bytes.bin", input.n_read_file);
     spill.copy("n_read_order_bytes.bin", input.n_read_order_file);
@@ -2316,8 +2321,13 @@ struct reorder_chunk_merge {
   bool use_spill{false};
   BufferedDiskWriter *singleton_writer{nullptr};
   std::reference_wrapper<const reorder_spill_files> spill_files;
+  std::span<const uint32_t> read_ids;
+  BufferedDiskWriter *singleton_order_writer{nullptr};
 
   [[nodiscard]] auto global_read_id(uint32_t local_id) const -> uint32_t {
+    if (!read_ids.empty()) {
+      return spring::at(read_ids, local_id);
+    }
     return local_id < chunk0 ? done0 + local_id
                              : total0 + done1 + (local_id - chunk0);
   }
@@ -2445,7 +2455,15 @@ inline void merge_reorder_chunk(reorder_encoder_artifact &artifact,
     const auto bytes = std::span<const char>(chunk.singleton_order_bytes)
                            .subspan(offset, sizeof(id));
     std::memcpy(&id, bytes.data(), sizeof(id));
-    append_binary(artifact.singleton_order_bytes, merge.global_read_id(id));
+    const uint32_t global_id = merge.global_read_id(id);
+    if (merge.singleton_order_writer != nullptr) {
+      const auto global_bytes =
+          std::bit_cast<std::array<char, sizeof(global_id)>>(global_id);
+      merge.singleton_order_writer->write(
+          {global_bytes.data(), global_bytes.size()});
+    } else {
+      append_binary(artifact.singleton_order_bytes, global_id);
+    }
   }
 }
 
@@ -2519,6 +2537,150 @@ auto process_reorder_chunk(std::vector<std::bitset<bitset_size>> &chunk_read,
   return chunk_artifact;
 }
 
+struct spilled_singleton_chunk {
+  std::streamoff read_offset{0};
+  size_t order_offset{0};
+  uint32_t remaining{0};
+};
+
+template <size_t bitset_size>
+auto match_spilled_singletons(reorder_encoder_artifact &artifact,
+                              std::vector<spilled_singleton_chunk> &sources,
+                              uint32_t chunk_reads,
+                              reorder_global<bitset_size> &reorder_state,
+                              const compression_params &cp,
+                              const reorder_spill_files &spill) -> bool {
+  if (sources.size() < 2 || chunk_reads < 2) {
+    return false;
+  }
+
+  const auto singleton_path = spill.directory / "singleton_read_bytes.bin";
+  const auto input_path = spill.directory / "singleton_original.bin";
+  const auto order_path = spill.directory / "singleton_order_bytes.bin";
+  const auto input_order_path =
+      spill.directory / "singleton_original_order.bin";
+  if (!std::in_range<std::streamoff>(artifact.singleton_order_bytes.size())) {
+    throw std::runtime_error("Singleton order exceeds stream range.");
+  }
+  spill.write("singleton_original_order.bin", artifact.singleton_order_bytes);
+  std::string().swap(artifact.singleton_order_bytes);
+  std::filesystem::rename(singleton_path, input_path);
+  std::ifstream input(input_path, spring::binary_open_mode());
+  std::ifstream order_input(input_order_path, spring::binary_open_mode());
+  std::ofstream output(singleton_path, spring::binary_open_mode());
+  std::ofstream order_output(order_path, spring::binary_open_mode());
+  if (!input || !order_input || !output || !order_output) {
+    throw std::runtime_error("Cannot open cross-chunk singleton streams.");
+  }
+  BufferedDiskWriter singleton_writer(output, singleton_path);
+  BufferedDiskWriter order_writer(order_output, order_path);
+
+  const uint32_t original_count = artifact.singleton_count;
+  uint32_t remaining = original_count;
+  artifact.singleton_count = 0;
+  size_t source_index = 0;
+  constexpr uint32_t kMaxSourceBatchReads = 4096;
+  const uint32_t source_batch = std::max<uint32_t>(
+      1,
+      std::min<uint32_t>(kMaxSourceBatchReads,
+                         static_cast<uint32_t>(chunk_reads / sources.size())));
+  std::string sequence;
+  sequence.reserve(static_cast<size_t>(reorder_state.max_readlen));
+  SPRING_LOG_INFO("Matching spilled singletons across reorder chunks (" +
+                  format_uint_with_commas(remaining) + " reads)");
+  while (remaining > 0) {
+    const uint32_t count = std::min(remaining, chunk_reads);
+    std::vector<std::bitset<bitset_size>> reads(count);
+    std::vector<uint16_t> lengths(count);
+    std::vector<uint32_t> read_ids(count);
+    uint32_t loaded = 0;
+    while (loaded < count) {
+      auto &source = sources.at(source_index);
+      input.seekg(source.read_offset);
+      order_input.seekg(static_cast<std::streamoff>(source.order_offset));
+      if (!input || !order_input) {
+        throw std::runtime_error("Cannot seek cross-chunk singleton stream.");
+      }
+      const uint32_t take =
+          std::min({source.remaining, source_batch, count - loaded});
+      for (uint32_t index = 0; index < take; ++index) {
+        uint32_t length = 0;
+        input.read(byte_ptr(&length), sizeof(length));
+        if (!input ||
+            length > static_cast<uint32_t>(reorder_state.max_readlen)) {
+          throw std::runtime_error("Invalid cross-chunk singleton length.");
+        }
+        sequence.resize(length);
+        input.read(sequence.data(), static_cast<std::streamsize>(length));
+        if (!input) {
+          throw std::runtime_error("Truncated cross-chunk singleton stream.");
+        }
+        lengths.at(loaded) = static_cast<uint16_t>(length);
+        chartobitset<bitset_size>(sequence.data(), static_cast<int>(length),
+                                  reads.at(loaded),
+                                  reorder_state.basemask_ptrs.data());
+        order_input.read(byte_ptr(&read_ids.at(loaded)), sizeof(uint32_t));
+        if (!order_input) {
+          throw std::runtime_error("Truncated cross-chunk singleton order.");
+        }
+        source.order_offset += sizeof(uint32_t);
+        ++loaded;
+      }
+      source.read_offset = input.tellg();
+      if (source.read_offset < 0) {
+        throw std::runtime_error("Cannot locate cross-chunk singleton stream.");
+      }
+      source.remaining -= take;
+      remaining -= take;
+      if (source.remaining == 0) {
+        source = sources.back();
+        sources.pop_back();
+        if (!sources.empty()) {
+          source_index %= sources.size();
+        }
+      } else {
+        source_index = (source_index + 1) % sources.size();
+      }
+    }
+
+    reorder_state.numreads = count;
+    reorder_state.numreads_array = {count, 0};
+    reorder_state.numdict =
+        count < DICT_SINGLE_STAGE_READ_THRESHOLD ? 1 : NUM_DICT_REORDER;
+    auto chunk = process_reorder_chunk(reads, lengths, reorder_state, cp);
+    merge_reorder_chunk(artifact, chunk,
+                        {
+                            .chunk_index = 1,
+                            .num_threads = reorder_state.num_thr,
+                            .use_spill = true,
+                            .singleton_writer = &singleton_writer,
+                            .spill_files = spill,
+                            .read_ids = read_ids,
+                            .singleton_order_writer = &order_writer,
+                        });
+  }
+  singleton_writer.flush();
+  order_writer.flush();
+  output.close();
+  order_output.close();
+  if (!output || !order_output) {
+    throw std::runtime_error("Cannot close cross-chunk singleton streams.");
+  }
+  input.close();
+  order_input.close();
+  if (!std::filesystem::remove(input_path)) {
+    throw std::runtime_error("Cannot remove original singleton stream.");
+  }
+  if (!std::filesystem::remove(input_order_path)) {
+    throw std::runtime_error("Cannot remove original singleton order stream.");
+  }
+  SPRING_LOG_INFO(
+      "Cross-chunk reorder incorporated " +
+      format_uint_with_commas(original_count - artifact.singleton_count) +
+      " singleton reads into aligned chains");
+  return true;
+}
+
 } // namespace detail
 
 template <size_t bitset_size>
@@ -2584,6 +2746,15 @@ auto reorder_main(reorder_input_artifact input_artifact,
   uint32_t done1 = 0;
   uint32_t global_offset = 0;
   uint32_t chunk_idx = 0;
+  std::streamoff singleton_offset = 0;
+  std::vector<detail::spilled_singleton_chunk> singleton_chunks;
+  const uint64_t num_chunks =
+      (static_cast<uint64_t>(total0) + total1 + kReorderChunkReads - 1) /
+      kReorderChunkReads;
+  // Keep source metadata bounded by the same read cap, even for tiny chunks.
+  const uint64_t chunks_per_singleton_group = std::max<uint64_t>(
+      1, (num_chunks + kReorderChunkReads - 1) / kReorderChunkReads);
+  uint64_t last_singleton_group = std::numeric_limits<uint64_t>::max();
 
   while (done0 < total0 || done1 < total1) {
     const uint32_t rem0 = total0 - done0;
@@ -2640,6 +2811,33 @@ auto reorder_main(reorder_input_artifact input_artifact,
     reorder_encoder_artifact chunk_artifact = detail::process_reorder_chunk(
         chunk_read, chunk_read_lengths, reorder_state, cp);
 
+    if (use_spill && kReorderChunkReads >= 2 &&
+        chunk_artifact.singleton_count != 0) {
+      if (!std::in_range<std::streamoff>(
+              chunk_artifact.singleton_read_bytes.size()) ||
+          singleton_offset >
+              std::numeric_limits<std::streamoff>::max() -
+                  static_cast<std::streamoff>(
+                      chunk_artifact.singleton_read_bytes.size())) {
+        throw std::runtime_error(
+            "Singleton spill offset exceeds stream range.");
+      }
+      const uint64_t group = chunk_idx / chunks_per_singleton_group;
+      if (group != last_singleton_group) {
+        singleton_chunks.push_back({
+            .read_offset = singleton_offset,
+            .order_offset = artifact.singleton_order_bytes.size(),
+            .remaining = 0,
+        });
+        last_singleton_group = group;
+      }
+      singleton_chunks.back().remaining += chunk_artifact.singleton_count;
+    }
+    if (use_spill && kReorderChunkReads >= 2) {
+      singleton_offset += static_cast<std::streamoff>(
+          chunk_artifact.singleton_read_bytes.size());
+    }
+
     // A chunk stores its R1 reads followed by its R2 reads. Downstream order
     // correction expects all clean R1 reads followed by all clean R2 reads,
     // so each mate needs its own offset into that global clean-read space.
@@ -2665,12 +2863,16 @@ auto reorder_main(reorder_input_artifact input_artifact,
 
   if (use_spill) {
     streams.close_spill(spill_dir);
+    const bool singleton_order_spilled = detail::match_spilled_singletons(
+        artifact, singleton_chunks, kReorderChunkReads, reorder_state, cp,
+        spill_files);
     // Write all remaining in-memory buffers to their spill files.
     // This completes the same layout that spill_reorder_encoder_artifact
     // would produce; the workflow can then load via
     // load_reorder_encoder_artifact.
     detail::finalize_reorder_spill(artifact, input_artifact, spill_files,
-                                   reorder_state.num_thr);
+                                   reorder_state.num_thr,
+                                   singleton_order_spilled);
     return artifact;
   }
 
