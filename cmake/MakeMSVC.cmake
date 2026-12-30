@@ -43,9 +43,7 @@ if(_compiler_name STREQUAL "cl.exe")
 	endif()
 endif()
 if(_load_msvc)
-	if(NOT
-		_compiler
-		MATCHES
+	if(NOT _compiler MATCHES
 		"^(.+)/VC/Tools/MSVC/([^/]+)/bin/Host([^/]+)/([^/]+)/[Cc][Ll]\\.[Ee][Xx][Ee]$"
 	)
 		message(FATAL_ERROR

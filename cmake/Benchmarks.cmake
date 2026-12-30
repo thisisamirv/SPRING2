@@ -36,7 +36,12 @@ target_compile_definitions(spring-bench
 		SPRING_VENDOR_BENCH_EXECUTABLE="$<TARGET_FILE:vendor-bench>"
 )
 spring_apply_common_target_settings(spring-bench)
-target_link_libraries(spring-bench PRIVATE spring_platform ZLIB::ZLIB Threads::Threads)
+target_link_libraries(spring-bench
+	PRIVATE
+		spring_platform
+		ZLIB::ZLIB
+		Threads::Threads
+)
 spring_link_windows_system_libraries(spring-bench)
 
 add_executable(vendor-bench tests/bench/vendor_workloads.cpp)

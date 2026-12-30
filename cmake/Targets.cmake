@@ -311,13 +311,8 @@ function(spring_resolve_compiler_dll dll_name out_path)
 		return()
 	endif()
 
-	if(CMAKE_CXX_COMPILER_ID
-		STREQUAL
-		"GNU"
-		OR
-		CMAKE_CXX_COMPILER_ID
-		STREQUAL
-		"Clang"
+	if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+		OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
 	)
 		execute_process(
 			COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=${dll_name}
@@ -325,14 +320,8 @@ function(spring_resolve_compiler_dll dll_name out_path)
 			OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
 		)
 		if(_print_path
-			AND
-			NOT
-			_print_path
-			STREQUAL
-			dll_name
-			AND
-			EXISTS
-			"${_print_path}"
+			AND NOT _print_path STREQUAL dll_name
+			AND EXISTS "${_print_path}"
 		)
 			set(${out_path} "${_print_path}" PARENT_SCOPE)
 			return()
