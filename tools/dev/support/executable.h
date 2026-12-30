@@ -38,10 +38,13 @@ inline auto find_executable(const std::string &name)
 #ifdef _WIN32
   constexpr char separator = ';';
   const std::vector<std::string> executables =
-      requested.has_extension()
-          ? std::vector<std::string>{name}
-          : std::vector<std::string>{name + ".exe", name + ".com",
-                                     name + ".bat", name + ".cmd",};
+      requested.has_extension() ? std::vector<std::string>{name}
+                                : std::vector<std::string>{
+                                      name + ".exe",
+                                      name + ".com",
+                                      name + ".bat",
+                                      name + ".cmd",
+                                  };
 #else
   constexpr char separator = ':';
   const std::vector<std::string> executables{name};

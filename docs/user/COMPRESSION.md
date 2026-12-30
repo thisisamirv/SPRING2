@@ -26,9 +26,7 @@ For stdin, use `--R1 -` (or `-` for one other lane) and specify an output:
 gzip -dc reads.fastq.gz | spring2 --compress --R1 - --output reads.sp
 ```
 
-Input may also be gzip-compressed. Use `--output -` to write the archive to
-stdout. Streams are staged on disk rather than processed in real time; see
-[Pipelines](PIPELINES.md) for limits and temporary space.
+Input may also be gzip-compressed. Use `--output -` to write the archive to stdout. Streams are staged on disk rather than processed in real time; see [Pipelines](PIPELINES.md) for limits and temporary space.
 
 For FASTA, use the same commands with FASTA inputs and output names:
 
@@ -94,9 +92,7 @@ spring2 --compress --R1 reads.fastq --output reads.sp \
   --compression-route disk --tmp-dir /scratch
 ```
 
-For multi-chunk disk-backed reordering, SPRING2 makes an additional bounded
-pass over spilled singleton reads to find matches between chunks. This can
-improve compression but requires extra processing time and temporary space.
+For multi-chunk disk-backed reordering, SPRING2 makes an additional bounded pass over spilled singleton reads to find matches between chunks. This can improve compression but requires extra processing time and temporary space.
 
 Leave `--compression-route` at its default, `auto`, unless you need to force `memory` or `disk`. A forced route still uses the memory budget. With the memory route, `--tmp-dir` is used only if a pipeline workspace is needed; the final archive is written to the requested output location. Ensure both the output and workspace filesystems have enough free space.
 

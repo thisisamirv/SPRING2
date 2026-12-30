@@ -1,20 +1,10 @@
 # Lint and diagnostic suppression inventory
 
-This inventory covers tracked source files throughout the repository, including
-`src`, `tests`, `vendor`, `deprecated`, and developer tooling. Locations refer
-to annotation lines; a range lists both endpoints. Platform-conditional entries
-are included even when inactive on the current host. Build outputs, ignored
-files, and external dependencies are excluded.
+This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, `deprecated`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 79 clang-tidy sites, 14 inline
-Cppcheck suppressions and 17 IWYU annotations. The
-compiler-warning and configuration sections are listed separately. An entry
-here does not imply that it is necessary or active in every configuration.
+Counts are sites, not individual check names: 79 clang-tidy sites, 14 inline Cppcheck suppressions and 17 IWYU annotations. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
 
-`NEXTLINE` affects the next line, `INLINE` affects the annotation's own line,
-and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT`
-suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage
-includes; they are not clang-tidy or Cppcheck suppressions.
+`NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions.
 
 ## Clang-tidy
 
@@ -58,19 +48,12 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 
 ## Cppcheck
 
-- [vendor/httplib.h](../../vendor/httplib.h): nine `unreadVariable` findings
-  on RAII guards that hold socket or logger mutexes for their enclosing scopes.
-- [tests/bench/vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp):
-  `knownConditionTrueFalse` on a check that a decoder preserved its input.
-- [vendor/libdeflate.c](../../vendor/libdeflate.c): two
-  `preprocessorErrorDirective` findings on unsupported compiler-version
-  branches.
-- [vendor/libsais.c](../../vendor/libsais.c): `unassignedVariable` on scratch
-  buckets initialized by the selected counting routine.
-- [vendor/zlib.c](../../vendor/zlib.c): `knownConditionTrueFalse` on a
-  byte-order probe whose other branch is required on big-endian targets.
-- [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): file-specific
-  `noExplicitConstructor` exclusion for doctest's conversion API.
+- [vendor/httplib.h](../../vendor/httplib.h): nine `unreadVariable` findings on RAII guards that hold socket or logger mutexes for their enclosing scopes.
+- [tests/bench/vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp): `knownConditionTrueFalse` on a check that a decoder preserved its input.
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): two `preprocessorErrorDirective` findings on unsupported compiler-version branches.
+- [vendor/libsais.c](../../vendor/libsais.c): `unassignedVariable` on scratch buckets initialized by the selected counting routine.
+- [vendor/zlib.c](../../vendor/zlib.c): `knownConditionTrueFalse` on a byte-order probe whose other branch is required on big-endian targets.
+- [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): file-specific `noExplicitConstructor` exclusion for doctest's conversion API.
 
 ## IWYU include annotations
 
@@ -90,8 +73,7 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 
 ## Compiler-warning directives
 
-These are compiler diagnostics, not the inline clang-tidy, Cppcheck, or IWYU
-sites counted above. In the lists below each entry is `line:warning`.
+These are compiler diagnostics, not the inline clang-tidy, Cppcheck, or IWYU sites counted above. In the lists below each entry is `line:warning`.
 
 - [tests/support/doctest/doctest.h](../../tests/support/doctest/doctest.h): uses `clang system_header` and the following compiler-warning directives:
   - Clang: `-Wunknown-pragmas`, `-Wunknown-warning-option`, `-Wweak-vtables`, `-Wpadded`, `-Wmissing-prototypes`, `-Wc++98-compat`, `-Wc++98-compat-pedantic`, `-Wunsafe-buffer-usage`, `-Wunused-macros`, `-Wnon-virtual-dtor`, `-Wdeprecated`, `-Wglobal-constructors`, `-Wexit-time-destructors`, `-Wsign-conversion`, `-Wshorten-64-to-32`, `-Wmissing-variable-declarations`, `-Wswitch`, `-Wswitch-enum`, `-Wcovered-switch-default`, `-Wmissing-noreturn`, `-Wdisabled-macro-expansion`, `-Wmissing-braces`, `-Wmissing-field-initializers`, `-Wunused-member-function`, `-Wunused-function`, `-Wnrvo`.

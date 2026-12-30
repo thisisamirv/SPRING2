@@ -1,9 +1,6 @@
 # Assay Reference
 
-SPRING2 embeds `data/assay-reference/ref_hg38_gencode49.fa` for optional
-`--preview --assay` detection. New archives do not use it for compression.
-Detection is heuristic, not proof of assay identity; see
-[Archive Inspection](../user/ARCHIVE_INSPECTION.md#assay-detection).
+SPRING2 embeds `data/assay-reference/ref_hg38_gencode49.fa` for optional `--preview --assay` detection. New archives do not use it for compression. Detection is heuristic, not proof of assay identity; see [Archive Inspection](../user/ARCHIVE_INSPECTION.md#assay-detection).
 
 ## Reference contents
 
@@ -17,16 +14,9 @@ The FASTA contains 685 records, in this order:
 | `GENOME_BACKBONE` | 7 | 400 kb genomic regions |
 | `RNA_JUNCTION` | 642 | Genome-screened 31-mers from eight transcripts |
 
-Transcript IDs, region coordinates, and output order are specified in
-`tools/dev/support/assay_reference.cpp`. The accompanying `.fai` indexes the
-checked-in FASTA.
+Transcript IDs, region coordinates, and output order are specified in `tools/dev/support/assay_reference.cpp`. The accompanying `.fai` indexes the checked-in FASTA.
 
-**Historical ordering:** Negative-strand exons are reverse-complemented
-individually but concatenated in ascending genomic order. Junction candidate
-offsets use strand-ordered exon lengths on those assembled sequences, so
-negative-strand candidates are not guaranteed to span actual exon boundaries.
-The rebuild preserves this behavior for byte compatibility; it does not
-correct the transcript sequences or junctions.
+**Historical ordering:** Negative-strand exons are reverse-complemented individually but concatenated in ascending genomic order. Junction candidate offsets use strand-ordered exon lengths on those assembled sequences, so negative-strand candidates are not guaranteed to span actual exon boundaries. The rebuild preserves this behavior for byte compatibility; it does not correct the transcript sequences or junctions.
 
 ## Source files
 
@@ -49,13 +39,6 @@ out/build/spring-build-assay-reference \
   --output out/rebuilt_assay_reference.fa
 ```
 
-The tool extracts the recorded regions, generates canonical 31-mer
-candidates, excludes candidates shared between transcripts or found on either
-genome strand, and sorts the remaining junctions. It checks both source
-checksums and the output SHA-256
-`ce308bc51384fe00b4ab2055e9a1a7a84cff6e087df2936765fbf8a7c1ba89da`.
-An existing output is not overwritten.
+The tool extracts the recorded regions, generates canonical 31-mer candidates, excludes candidates shared between transcripts or found on either genome strand, and sorts the remaining junctions. It checks both source checksums and the output SHA-256 `ce308bc51384fe00b4ab2055e9a1a7a84cff6e087df2936765fbf8a7c1ba89da`. An existing output is not overwritten.
 
-Genome screening defaults to the reported hardware thread count minus one,
-with a minimum of one; use `--threads` to override. More threads use more
-memory. Genome decompression and interval extraction remain sequential.
+Genome screening defaults to the reported hardware thread count minus one, with a minimum of one; use `--threads` to override. More threads use more memory. Genome decompression and interval extraction remain sequential.

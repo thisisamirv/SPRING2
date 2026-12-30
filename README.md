@@ -50,8 +50,7 @@ SPRING2 is built and validated on:
 ## Documentation
 
 > [!NOTE]
-> 📚 Published documentation, with tips, examples, and full reference is available at:
-> <https://spring2.readthedocs.io/>
+> 📚 Published documentation, with tips, examples, and full reference is available at: <https://spring2.readthedocs.io/>
 
 ## Installation
 
@@ -183,9 +182,7 @@ gzip -dc reads.fastq.gz | spring2 -c -R1 - -o reads.sp
 spring2 -d -i reads.sp -o - | downstream-tool
 ```
 
-Streams are staged on disk. Stdout decompression is limited to single-end
-archives. See the [pipeline guide](https://spring2.readthedocs.io/en/latest/user/PIPELINES/)
-for requirements and Windows shell guidance.
+Streams are staged on disk. Stdout decompression is limited to single-end archives. See the [pipeline guide](https://spring2.readthedocs.io/en/latest/user/PIPELINES/) for requirements and Windows shell guidance.
 
 ## Updating Archives
 
@@ -193,9 +190,7 @@ Use `spring2 --update --format --input old.sp --output new.sp --audit` to conver
 
 ## Previewing Archives
 
-Use `spring2 --preview` to inspect archive metadata. **Audit** verifies the
-whole archive without writing restored files; assay detection samples one read
-block when no assay is recorded.
+Use `spring2 --preview` to inspect archive metadata. **Audit** verifies the whole archive without writing restored files; assay detection samples one read block when no assay is recorded.
 
 ```bash
 # Display metadata preview

@@ -1591,8 +1591,7 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     std::memcpy(output, input, length);
   }
 
-  const int index =
-      bsc_bwt_encode(output, lzSize, &num_indexes, indexes);
+  const int index = bsc_bwt_encode(output, lzSize, &num_indexes, indexes);
 
   if (length < kBscSampleIndexMinimumInputBytes) {
     num_indexes = 0;

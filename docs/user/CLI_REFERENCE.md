@@ -43,8 +43,7 @@ spring2 --preview --input <archive.sp> [--assay] [--fetch-metadata] [--audit] [-
 
 ## Pipelines
 
-Use `-` for standard input or output. See the [Pipelines Guide](PIPELINES.md)
-for examples and restrictions.
+Use `-` for standard input or output. See the [Pipelines Guide](PIPELINES.md) for examples and restrictions.
 
 ## Compression Options
 

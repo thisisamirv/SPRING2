@@ -1564,7 +1564,7 @@ static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
 
 #define COMPARE_WORD_STEP                                                      \
   {                                                                            \
-    const machine_word_t v_word = load_word_unaligned(&matchptr[len]) ^         \
+    const machine_word_t v_word = load_word_unaligned(&matchptr[len]) ^        \
                                   load_word_unaligned(&strptr[len]);           \
     if (v_word != 0)                                                           \
       return len + lz_matching_word_bytes(v_word);                             \
@@ -6556,9 +6556,9 @@ reduce_x0:
 #endif
 
 static inline crc32_func_t arch_select_crc32_func(void) {
-#if defined(crc32_x86_vpclmulqdq_avx512_vl512) ||                            \
-    defined(crc32_x86_vpclmulqdq_avx512_vl256) ||                            \
-    defined(crc32_x86_vpclmulqdq_avx2) || defined(crc32_x86_pclmulqdq_avx) || \
+#if defined(crc32_x86_vpclmulqdq_avx512_vl512) ||                              \
+    defined(crc32_x86_vpclmulqdq_avx512_vl256) ||                              \
+    defined(crc32_x86_vpclmulqdq_avx2) || defined(crc32_x86_pclmulqdq_avx) ||  \
     defined(crc32_x86_pclmulqdq)
   const u32 features MAYBE_UNUSED = get_x86_cpu_features();
 #endif

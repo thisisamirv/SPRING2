@@ -1,9 +1,7 @@
 <!-- markdownlint-disable MD024 -->
 # Deprecated Assay Compression Workflows
 
-> Historical documentation: these assay-specific compression workflows are no
-> longer available. SPRING2 retains decoding support for assay-specific
-> archives created by version 1.4.0 and earlier only.
+> Historical documentation: these assay-specific compression workflows are no longer available. SPRING2 retains decoding support for assay-specific archives created by version 1.4.0 and earlier only.
 
 The former CLI assay choices were `dna`, `rna`, `atac`, `bisulfite`, `sc-rna`, `sc-atac`, and `sc-bisulfite`; all seven have checklists below. `auto` selected one of these workflows rather than defining another assay. There was no separate `sc-dna` CLI assay.
 
@@ -44,18 +42,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Reuse repeated inferred segments beyond exact terminal homopolymers when the complete dictionary cost is beneficial
   - [x] Optionally encode unaligned short reads as two exact pieces of the stored pseudo-reference
 
-The segment dictionary samples approximately one in sixteen reads and ranks
-32-base substrings using bounded, collision-approximate per-read counters. It
-retains up to 2,048 frequent segments and encodes unaligned short-read blocks
-against them; existing alignment encoding handles the remaining reads. Block
-selection includes the dictionary's archive overhead and falls back to the
-ordinary stream when it does not pay for itself. Segments may span an exon–exon
-junction, but are not biological annotations, and the dictionary does not
-reconstruct full transcripts. Long-read sequence compression is unchanged.
-Split matches use a bounded sampled index of the pseudo-reference, require
-two exact forward-orientation pieces of at least 16 bases, and compete against
-ordinary and dictionary-coded unaligned blocks. They do not identify
-biological exons or junctions, and may be skipped when memory headroom is low.
+The segment dictionary samples approximately one in sixteen reads and ranks 32-base substrings using bounded, collision-approximate per-read counters. It retains up to 2,048 frequent segments and encodes unaligned short-read blocks against them; existing alignment encoding handles the remaining reads. Block selection includes the dictionary's archive overhead and falls back to the ordinary stream when it does not pay for itself. Segments may span an exon–exon junction, but are not biological annotations, and the dictionary does not reconstruct full transcripts. Long-read sequence compression is unchanged. Split matches use a bounded sampled index of the pseudo-reference, require two exact forward-orientation pieces of at least 16 bases, and compete against ordinary and dictionary-coded unaligned blocks. They do not identify biological exons or junctions, and may be skipped when memory headroom is low.
 
 - **Metadata and Quality Storage**
   - [x] Transform metadata (inferred lengths and a base bitmap for fixed-length short reads; grouped length/base and indices for variable-length short reads; 32-bit length and base for long reads)
@@ -127,13 +114,7 @@ Before sparse tails, RNA was approximately 9.6% larger on this sample. Its dense
 
 On all 250,000 reads of that fixture, a two-thread, order-preserving disk-route RNA run produced a 4,544,512-byte archive with dense tails and a 4,056,064-byte archive with sparse tails. The tail members were 672,586 and 184,298 bytes respectively; both decoded byte-for-byte. These measurements do not establish benefits across RNA datasets.
 
-For the 71,933,440-read ENCSR284QGB dataset, single lossless, order-preserving,
-four-thread disk-route runs produced 751,685,120 bytes with DNA, 776,668,160
-bytes with raw sparse RNA tails, and 753,606,656 bytes with compressed sparse
-tail metadata and full qualities in the main quality blocks. The last archive
-passed a full sequence, quality, ID, and container audit. The measured writer
-still copied tail qualities into a temporary intermediate; the subsequent
-intermediate-only cleanup did not alter the archive format.
+For the 71,933,440-read ENCSR284QGB dataset, single lossless, order-preserving, four-thread disk-route runs produced 751,685,120 bytes with DNA, 776,668,160 bytes with raw sparse RNA tails, and 753,606,656 bytes with compressed sparse tail metadata and full qualities in the main quality blocks. The last archive passed a full sequence, quality, ID, and container audit. The measured writer still copied tail qualities into a temporary intermediate; the subsequent intermediate-only cleanup did not alter the archive format.
 
 ## sc-RNA
 

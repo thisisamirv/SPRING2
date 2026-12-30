@@ -15,8 +15,7 @@ cd SPRING2
 
 ## Linux
 
-For example, on Debian or Ubuntu, install the compiler, Ninja, and the
-libcurl and OpenSSL 3 development headers:
+For example, on Debian or Ubuntu, install the compiler, Ninja, and the libcurl and OpenSSL 3 development headers:
 
 ```bash
 sudo apt-get update
@@ -31,9 +30,7 @@ cmake --build out/build --parallel
 cmake --install out/build --prefix out
 ```
 
-The executable is `out/bin/spring2`. Keep the installed
-`out/lib/spring2_metadata_openssl.so` module with it; some systems install it
-under `lib64` instead.
+The executable is `out/bin/spring2`. Keep the installed `out/lib/spring2_metadata_openssl.so` module with it; some systems install it under `lib64` instead.
 
 ## macOS
 

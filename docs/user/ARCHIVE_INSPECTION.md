@@ -10,15 +10,13 @@ Preview shows the archive and creator versions, original input names, read count
 
 When compression finds SRR, ERR, or DRR run accessions in read headers, preview lists the distinct accessions. This is header-derived metadata, not a verified lookup or an assay classification. Archives without recorded accessions do not show the field.
 
-Add `--fetch-metadata` (or `-fm`) to retrieve metadata for each recorded
-accession from the European Nucleotide Archive (ENA):
+Add `--fetch-metadata` (or `-fm`) to retrieve metadata for each recorded accession from the European Nucleotide Archive (ENA):
 
 ```bash
 spring2 --preview --fetch-metadata archive.sp
 ```
 
-The fetched fields follow the ordinary preview. For example, for an archive of
-the paired-end run `ERR046047` (preview lines omitted with `...`):
+The fetched fields follow the ordinary preview. For example, for an archive of the paired-end run `ERR046047` (preview lines omitted with `...`):
 
 ```text
 SPRING2 Archive Metadata Preview:
@@ -46,16 +44,9 @@ Study Title:          Rapid_high_resolution_QTL_mapping_in_yeast
 Submission Accession: ERA051717
 ```
 
-Fields that ENA leaves blank are shown without a value. JSON output keeps ENA's
-field names, such as `run_accession` and `scientific_name`.
+Fields that ENA leaves blank are shown without a value. JSON output keeps ENA's field names, such as `run_accession` and `scientific_name`.
 
-This requires a recorded accession and network access. The command fails if a
-lookup fails or ENA has no matching record. It does not modify the archive.
-Fetching is not available with `--audit`. Normal preview never contacts ENA.
-Windows uses WinHTTP and macOS uses NSURLSession. On Linux, SPRING2 loads
-libcurl at runtime when it supports HTTPS; otherwise it loads its installed
-OpenSSL metadata module, which requires OpenSSL 3 shared libraries. If neither
-backend is available, metadata fetching fails with an error.
+This requires a recorded accession and network access. The command fails if a lookup fails or ENA has no matching record. It does not modify the archive. Fetching is not available with `--audit`. Normal preview never contacts ENA. Windows uses WinHTTP and macOS uses NSURLSession. On Linux, SPRING2 loads libcurl at runtime when it supports HTTPS; otherwise it loads its installed OpenSSL metadata module, which requires OpenSSL 3 shared libraries. If neither backend is available, metadata fetching fails with an error.
 
 The archive format is shown as `legacy` for original SPRING archives, or as a number for SPRING2 archives. For grouped archives, the displayed format belongs to the primary read member; other members can use different formats. See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for details.
 
