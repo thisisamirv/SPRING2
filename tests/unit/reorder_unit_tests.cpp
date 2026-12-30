@@ -1128,6 +1128,7 @@ TEST_CASE("chunk merging maps mate offsets and rejects partial order records") {
       .use_spill = false,
       .singleton_writer = nullptr,
       .spill_files = spill,
+      .read_ids = {},
   };
   spring::reorder_encoder_artifact result;
   spring::reorder_encoder_artifact chunk;
@@ -1183,6 +1184,7 @@ TEST_CASE("chunk spill appends shard data and mapped order across chunks") {
       .use_spill = true,
       .singleton_writer = &singleton_writer,
       .spill_files = spill,
+      .read_ids = {},
   };
   spring::reorder_encoder_artifact result;
   result.aligned_shards.resize(1);
