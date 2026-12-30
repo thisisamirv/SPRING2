@@ -21,6 +21,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -444,6 +445,64 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
 
     fs::remove_all(test_dir);
   }
+}
+
+TEST_CASE("Disk similarity partitions preserve paired variable-length reads") {
+  const std::string test_dir = "similarity_partition_test_tmp";
+  const std::string r1 = test_dir + "/input_R1.fastq";
+  const std::string r2 = test_dir + "/input_R2.fastq";
+  const std::string archive = test_dir + "/archive.sp";
+  const std::string out1 = test_dir + "/output_R1.fastq";
+  const std::string out2 = test_dir + "/output_R2.fastq";
+  const std::string log = test_dir + "/compress.log";
+  fs::create_directories(test_dir);
+
+  constexpr std::array<std::string_view, 4> kSequences{
+      "ACGTACGT",
+      "ACGTACGTACGTACGTACGTACGT",
+      "TGCATGCATGCATGCATGCATGCA",
+      "ACGTACGTNCGTACGTACGTACGT",
+  };
+  std::array<std::ofstream, 2> outputs{
+      std::ofstream(r1, std::ios::binary),
+      std::ofstream(r2, std::ios::binary),
+  };
+  constexpr int kRecords = 40;
+  for (int record = 0; record < kRecords; ++record) {
+    for (size_t mate = 0; mate < outputs.size(); ++mate) {
+      const auto sequence = kSequences.at((static_cast<size_t>(record) + mate) %
+                                          kSequences.size());
+      const std::string quality(sequence.size(),
+                                static_cast<char>('!' + (record % kRecords)));
+      write_fastq_record(outputs.at(mate),
+                         "@pair" + std::to_string(record) + "/" +
+                             std::to_string(mate + 1),
+                         std::string(sequence), quality, false, false);
+    }
+  }
+  for (auto &output : outputs) {
+    output.close();
+    REQUIRE(output);
+  }
+
+  const ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "7"});
+  const std::string command =
+      spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+      q(archive) + " -r disk -m 4 -t 1 -q lossless --audit -v info > " +
+      q(log) + " 2>&1";
+  REQUIRE(system_status(command) == 0);
+  CHECK(read_file_binary(log).find(
+            "Partitioning disk-backed reads by similarity") !=
+        std::string::npos);
+  run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(out1) +
+             " " + q(out2) + " -t 1 --audit");
+  check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
+                    "partitioned paired R1 round-trip");
+  check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
+                    "partitioned paired R2 round-trip");
+  CHECK_FALSE(fs::exists(archive + ".work-tmp"));
+  fs::remove_all(test_dir);
 }
 
 TEST_CASE("Disk reorder matches singleton reads across original chunks") {

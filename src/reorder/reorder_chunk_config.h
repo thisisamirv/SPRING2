@@ -71,7 +71,7 @@ inline auto compute_reorder_chunk_reads(const uint64_t available_memory_bytes)
 
 // Disk-backed chunks retain per-read dictionaries and output metadata in
 // addition to the bitset array, so reserve only one eighth of the budget for
-// bitsets and cap the result to bound per-chunk output buffers.
+// bitsets and partition IDs and cap the result to bound output buffers.
 inline auto compute_disk_reorder_chunk_reads(const reorder_chunk_sizing &sizing)
     -> uint32_t {
   const uint64_t bytes_per_read = std::max<uint64_t>(sizing.bytes_per_read, 1);

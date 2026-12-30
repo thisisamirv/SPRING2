@@ -14,6 +14,7 @@
 #include "read_reordering.h"
 #include "read_reordering_impl.h"
 #include "resource/disk_manager.h"
+#include "test_environment.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@
 #include <future>
 #include <ios>
 #include <latch>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <random>
@@ -797,6 +799,38 @@ TEST_CASE("disk-backed reorder caps chunks below the large memory-path floor") {
             .bytes_per_read = kExpectedBitsetBytesPerRead}) ==
         (2 * kGiB / spring::kDiskReorderBitsetBudgetDivisor /
          kExpectedBitsetBytesPerRead));
+}
+
+TEST_CASE("disk reorder chunk sizing accounts for partition read IDs") {
+  const test_support::ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "0"});
+  constexpr uint64_t kBudget = 2ULL << 30U;
+  constexpr size_t kBitsetSize = 320;
+  constexpr uint32_t kReads = 8'000'000;
+  spring::reorder_global<kBitsetSize> state(1);
+  state.numreads = kReads;
+  spring::compression_params params;
+  params.encoding.reorder_spill_dir = "spill";
+  params.encoding.available_memory_bytes = kBudget;
+
+  const auto plan = spring::detail::plan_reorder_chunks(state, params);
+  CHECK(plan.use_spill);
+  CHECK(static_cast<uint64_t>(plan.chunk_reads) *
+            ((kBitsetSize / 8U) + sizeof(uint32_t)) <=
+        kBudget / spring::kDiskReorderBitsetBudgetDivisor);
+  CHECK(plan.chunk_reads < (kBudget / spring::kDiskReorderBitsetBudgetDivisor /
+                            (kBitsetSize / 8U)));
+}
+
+TEST_CASE("reorder rejects clean-read counts beyond the ID range") {
+  spring::compression_params params;
+  params.read_info.max_readlen = 1;
+  params.read_info.num_reads_clean[0] = std::numeric_limits<uint32_t>::max();
+  params.read_info.num_reads_clean[1] = 1;
+  CHECK_THROWS_WITH_AS(spring::reorder_main<kReadBitsetBits>(
+                           spring::reorder_input_artifact{}, params),
+                       "Clean read count exceeds reorder ID range.",
+                       std::runtime_error);
 }
 
 TEST_CASE("145M-read WGS fits in one chunk at 32 GiB budget") {

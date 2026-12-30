@@ -92,7 +92,7 @@ spring2 --compress --R1 reads.fastq --output reads.sp \
   --compression-route disk --tmp-dir /scratch
 ```
 
-For multi-chunk disk-backed reordering, SPRING2 makes an additional bounded pass over spilled singleton reads to find matches between chunks. This can improve compression but requires extra processing time and temporary space.
+For multi-chunk disk-backed reordering, SPRING2 first groups similar clean reads in temporary disk partitions, then makes an additional bounded pass over spilled singleton reads to find matches between chunks. This can improve compression but requires extra processing time and temporary space. The partitions store the packed clean reads and a four-byte original-read ID per read; the active reorder chunk also keeps those IDs in memory.
 
 Leave `--compression-route` at its default, `auto`, unless you need to force `memory` or `disk`. A forced route still uses the memory budget. With the memory route, `--tmp-dir` is used only if a pipeline workspace is needed; the final archive is written to the requested output location. Ensure both the output and workspace filesystems have enough free space.
 

@@ -2322,7 +2322,7 @@ struct reorder_chunk_merge {
   bool use_spill{false};
   BufferedDiskWriter *singleton_writer{nullptr};
   std::reference_wrapper<const reorder_spill_files> spill_files;
-  std::span<const uint32_t> read_ids{};
+  std::span<const uint32_t> read_ids;
   BufferedDiskWriter *singleton_order_writer{nullptr};
 
   [[nodiscard]] auto global_read_id(uint32_t local_id) const -> uint32_t {
@@ -2357,7 +2357,8 @@ auto plan_reorder_chunks(const reorder_global<bitset_size> &reorder_state,
   if (chunk_reads == 0) {
     const reorder_chunk_sizing sizing{
         .available_memory_bytes = cp.encoding.available_memory_bytes,
-        .bytes_per_read = bitset_size / 8U,
+        .bytes_per_read =
+            (bitset_size / 8U) + (spill_dir.empty() ? 0U : sizeof(uint32_t)),
     };
     chunk_reads = spill_dir.empty() ? compute_reorder_chunk_reads(sizing)
                                     : compute_disk_reorder_chunk_reads(sizing);
@@ -2377,8 +2378,9 @@ auto plan_reorder_chunks(const reorder_global<bitset_size> &reorder_state,
         " MiB)");
   }
   if (use_chunked) {
-    const uint32_t num_chunks =
-        (reorder_state.numreads + chunk_reads - 1) / chunk_reads;
+    const uint64_t num_chunks =
+        (static_cast<uint64_t>(reorder_state.numreads) + chunk_reads - 1) /
+        chunk_reads;
     SPRING_LOG_INFO("Large dataset: splitting " +
                     format_uint_with_commas(reorder_state.numreads) +
                     " reads into " + format_uint_with_commas(num_chunks) +
@@ -2544,6 +2546,153 @@ struct spilled_singleton_chunk {
   uint32_t remaining{0};
 };
 
+inline auto similarity_partition_hash(uint64_t value) -> uint64_t {
+  constexpr unsigned int kFirstShift = 30;
+  constexpr unsigned int kSecondShift = 27;
+  constexpr unsigned int kFinalShift = 31;
+  constexpr uint64_t kFirstMultiplier = 0xbf58476d1ce4e5b9ULL;
+  constexpr uint64_t kSecondMultiplier = 0x94d049bb133111ebULL;
+  value = (value ^ (value >> kFirstShift)) * kFirstMultiplier;
+  value = (value ^ (value >> kSecondShift)) * kSecondMultiplier;
+  return value ^ (value >> kFinalShift);
+}
+
+template <size_t bitset_size>
+auto similarity_partition_key(const std::bitset<bitset_size> &read,
+                              uint16_t length) -> uint64_t {
+  constexpr unsigned int kKmerLength = 15;
+  constexpr uint64_t kKmerMask = (uint64_t{1} << (2U * kKmerLength)) - 1;
+  uint64_t forward = 0;
+  uint64_t reverse = 0;
+  uint64_t minimum = std::numeric_limits<uint64_t>::max();
+  for (size_t base = 0; base < length; ++base) {
+    const uint64_t digit =
+        static_cast<uint64_t>(read.test(2 * base)) |
+        (static_cast<uint64_t>(read.test((2 * base) + 1)) << 1U);
+    forward = ((forward << 2U) | digit) & kKmerMask;
+    reverse = (reverse >> 2U) | ((3U - digit) << (2U * (kKmerLength - 1)));
+    if (base + 1 >= kKmerLength) {
+      minimum = std::min(minimum,
+                         similarity_partition_hash(std::min(forward, reverse)));
+    }
+  }
+  return similarity_partition_hash(minimum);
+}
+
+template <size_t bitset_size> struct reorder_similarity_partitions {
+  static constexpr size_t kBuckets = 16;
+  std::array<std::filesystem::path, kBuckets> paths;
+  std::array<uint32_t, kBuckets> counts{};
+  std::array<std::ifstream, kBuckets> inputs;
+  size_t current = 0;
+
+  void build(reorder_input_streams &streams, reorder_global<bitset_size> &state,
+             const std::filesystem::path &directory, uint32_t chunk_reads,
+             const std::array<uint32_t, 2> &totals) {
+    std::array<std::ofstream, kBuckets> outputs;
+    std::array<std::unique_ptr<BufferedDiskWriter>, kBuckets> writers;
+    for (size_t index = 0; index < kBuckets; ++index) {
+      paths.at(index) = directory / ("similarity_partition_" +
+                                     std::to_string(index) + ".bin");
+      outputs.at(index).open(paths.at(index), spring::binary_open_mode());
+      if (!outputs.at(index)) {
+        throw std::runtime_error("Cannot create similarity partition: " +
+                                 paths.at(index).string());
+      }
+      writers.at(index) = std::make_unique<BufferedDiskWriter>(
+          outputs.at(index), paths.at(index));
+    }
+    constexpr uint32_t kMaxBatch = 4096;
+    const uint32_t batch = std::min(kMaxBatch, chunk_reads);
+    for (size_t mate = 0; mate < 2; ++mate) {
+      const uint32_t total = totals.at(mate);
+      for (uint32_t offset = 0; offset < total;) {
+        const uint32_t count = std::min(batch, total - offset);
+        std::vector<std::bitset<bitset_size>> reads(count);
+        std::vector<uint16_t> lengths(count);
+        state.numreads = count;
+        state.numreads_array = mate == 0 ? std::array<uint32_t, 2>{count, 0}
+                                         : std::array<uint32_t, 2>{0, count};
+        readDnaFileChunkFromFile<bitset_size>(reads.data(), lengths.data(),
+                                              streams.first.get(),
+                                              streams.second.get(), state);
+        for (uint32_t index = 0; index < count; ++index) {
+          const uint16_t length = lengths.at(index);
+          const uint32_t id = (mate == 0 ? 0 : totals.at(0)) + offset + index;
+          const size_t bucket =
+              similarity_partition_key(reads.at(index), length) % kBuckets;
+          const auto len_bytes =
+              std::bit_cast<std::array<char, sizeof(length)>>(length);
+          const auto id_bytes = std::bit_cast<std::array<char, sizeof(id)>>(id);
+          writers.at(bucket)->write({len_bytes.data(), len_bytes.size()});
+          writers.at(bucket)->write({id_bytes.data(), id_bytes.size()});
+          const size_t packed_size = (static_cast<size_t>(length) + 3) / 4;
+          writers.at(bucket)->write({byte_ptr(&reads.at(index)), packed_size});
+          ++counts.at(bucket);
+        }
+        offset += count;
+      }
+    }
+    for (size_t index = 0; index < kBuckets; ++index) {
+      writers.at(index)->flush();
+      outputs.at(index).close();
+      if (!outputs.at(index)) {
+        throw std::runtime_error("Cannot close similarity partition: " +
+                                 paths.at(index).string());
+      }
+      inputs.at(index).open(paths.at(index), spring::binary_open_mode());
+      if (!inputs.at(index)) {
+        throw std::runtime_error("Cannot read similarity partition: " +
+                                 paths.at(index).string());
+      }
+    }
+  }
+
+  void read(std::vector<std::bitset<bitset_size>> &reads,
+            std::vector<uint16_t> &lengths, std::vector<uint32_t> &ids) {
+    for (size_t index = 0; index < reads.size(); ++index) {
+      while (current < kBuckets && counts.at(current) == 0) {
+        remove_current();
+      }
+      if (current == kBuckets) {
+        throw std::runtime_error("Similarity partitions exhausted early.");
+      }
+      auto &file = inputs.at(current);
+      file.read(byte_ptr(&lengths.at(index)), sizeof(uint16_t));
+      file.read(byte_ptr(&ids.at(index)), sizeof(uint32_t));
+      if (!file) {
+        throw std::runtime_error("Truncated similarity partition header.");
+      }
+      validate_packed_read_length<bitset_size>(lengths.at(index));
+      const size_t size = (static_cast<size_t>(lengths.at(index)) + 3) / 4;
+      file.read(byte_ptr(&reads.at(index)), static_cast<std::streamsize>(size));
+      if (!file) {
+        throw std::runtime_error("Truncated similarity partition payload.");
+      }
+      --counts.at(current);
+    }
+  }
+
+  void finish() {
+    while (current < kBuckets) {
+      if (counts.at(current) != 0) {
+        throw std::runtime_error("Similarity partition has unread data.");
+      }
+      remove_current();
+    }
+  }
+
+private:
+  void remove_current() {
+    inputs.at(current).close();
+    if (!std::filesystem::remove(paths.at(current))) {
+      throw std::runtime_error("Cannot remove similarity partition: " +
+                               paths.at(current).string());
+    }
+    ++current;
+  }
+};
+
 template <size_t bitset_size>
 auto match_spilled_singletons(reorder_encoder_artifact &artifact,
                               std::vector<spilled_singleton_chunk> &sources,
@@ -2699,8 +2848,13 @@ auto reorder_main(reorder_input_artifact input_artifact,
   reorder_state.max_readlen = static_cast<int>(cp.read_info.max_readlen);
   reorder_state.num_thr = cp.encoding.num_thr;
   detail::configure_reorder_shift(reorder_state, cp);
-  reorder_state.numreads =
-      cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];
+  const uint64_t total_clean_reads =
+      static_cast<uint64_t>(cp.read_info.num_reads_clean[0]) +
+      cp.read_info.num_reads_clean[1];
+  if (!std::in_range<uint32_t>(total_clean_reads)) {
+    throw std::runtime_error("Clean read count exceeds reorder ID range.");
+  }
+  reorder_state.numreads = static_cast<uint32_t>(total_clean_reads);
   reorder_state.numreads_array.at(0) = cp.read_info.num_reads_clean[0];
   reorder_state.numreads_array.at(1) = cp.read_info.num_reads_clean[1];
   reorder_state.numdict =
@@ -2737,6 +2891,13 @@ auto reorder_main(reorder_input_artifact input_artifact,
 
   detail::reorder_input_streams streams;
   streams.open(input_artifact, spill_dir, use_spill);
+  const bool use_similarity_partitions = use_spill && kReorderChunkReads >= 2;
+  detail::reorder_similarity_partitions<bitset_size> partitions;
+  if (use_similarity_partitions) {
+    SPRING_LOG_INFO("Partitioning disk-backed reads by similarity");
+    partitions.build(streams, reorder_state, spill_dir, kReorderChunkReads,
+                     {total0, total1});
+  }
 
   reorder_encoder_artifact artifact;
   artifact.aligned_shards.assign(reorder_state.num_thr, {});
@@ -2757,20 +2918,21 @@ auto reorder_main(reorder_input_artifact input_artifact,
       1, (num_chunks + kReorderChunkReads - 1) / kReorderChunkReads);
   uint64_t last_singleton_group = std::numeric_limits<uint64_t>::max();
 
-  while (done0 < total0 || done1 < total1) {
-    const uint32_t rem0 = total0 - done0;
-    const uint32_t rem1 = total1 - done1;
-    const uint32_t rem = rem0 + rem1;
+  while (global_offset < total0 + total1) {
+    const uint32_t rem0 = use_similarity_partitions ? 0 : total0 - done0;
+    const uint32_t rem1 = use_similarity_partitions ? 0 : total1 - done1;
+    const uint32_t rem = total0 + total1 - global_offset;
     const uint32_t chunk_total =
         use_chunked ? std::min(rem, kReorderChunkReads) : rem;
-    // Distribute chunk_total proportionally across both streams.
+    // Partitioned reads are mapped to their original IDs during the merge.
     const uint32_t chunk0 =
-        (rem > 0)
-            ? std::min(rem0,
+        use_similarity_partitions
+            ? chunk_total
+            : std::min(rem0,
                        static_cast<uint32_t>(
-                           static_cast<uint64_t>(chunk_total) * rem0 / rem))
-            : 0;
-    const uint32_t chunk1 = std::min(rem1, chunk_total - chunk0);
+                           static_cast<uint64_t>(chunk_total) * rem0 / rem));
+    const uint32_t chunk1 =
+        use_similarity_partitions ? 0 : std::min(rem1, chunk_total - chunk0);
 
     reorder_state.numreads_array.at(0) = chunk0;
     reorder_state.numreads_array.at(1) = chunk1;
@@ -2790,8 +2952,12 @@ auto reorder_main(reorder_input_artifact input_artifact,
 
     std::vector<std::bitset<bitset_size>> chunk_read(reorder_state.numreads);
     std::vector<uint16_t> chunk_read_lengths(reorder_state.numreads);
+    std::vector<uint32_t> partition_ids;
 
-    if (streams.first != nullptr) {
+    if (use_similarity_partitions) {
+      partition_ids.resize(reorder_state.numreads);
+      partitions.read(chunk_read, chunk_read_lengths, partition_ids);
+    } else if (streams.first != nullptr) {
       readDnaFileChunkFromFile<bitset_size>(
           chunk_read.data(), chunk_read_lengths.data(), streams.first.get(),
           streams.second.get(), reorder_state);
@@ -2839,9 +3005,8 @@ auto reorder_main(reorder_input_artifact input_artifact,
           chunk_artifact.singleton_read_bytes.size());
     }
 
-    // A chunk stores its R1 reads followed by its R2 reads. Downstream order
-    // correction expects all clean R1 reads followed by all clean R2 reads,
-    // so each mate needs its own offset into that global clean-read space.
+    // Map each chunk back to the original clean-read order, using either the
+    // partition IDs or the offsets of the two mate streams.
     detail::merge_reorder_chunk(
         artifact, chunk_artifact,
         {
@@ -2854,15 +3019,21 @@ auto reorder_main(reorder_input_artifact input_artifact,
             .use_spill = use_spill,
             .singleton_writer = streams.singleton_writer.get(),
             .spill_files = spill_files,
+            .read_ids = partition_ids,
         });
 
-    done0 += chunk0;
-    done1 += chunk1;
+    if (!use_similarity_partitions) {
+      done0 += chunk0;
+      done1 += chunk1;
+    }
     global_offset += reorder_state.numreads;
     ++chunk_idx;
   }
 
   if (use_spill) {
+    if (use_similarity_partitions) {
+      partitions.finish();
+    }
     streams.close_spill(spill_dir);
     const bool singleton_order_spilled = detail::match_spilled_singletons(
         artifact, singleton_chunks, kReorderChunkReads, reorder_state, cp,
