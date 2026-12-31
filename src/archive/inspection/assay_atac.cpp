@@ -30,9 +30,9 @@ constexpr double kInternalAtacAdapterScore = 5.0;
 constexpr std::size_t kMinInternalAtacLaneSamples = 25000;
 constexpr std::size_t kMinDistinctInternalAtacReads = 2;
 constexpr double kAtacPromoterStrongRatio = 5.0;
-constexpr double kAtacPromoterStrongScore = 50.0;
+constexpr double kAtacPromoterStrongScore = 15.0;
 constexpr double kAtacPromoterModerateRatio = 2.0;
-constexpr double kAtacPromoterModerateScore = 25.0;
+constexpr double kAtacPromoterModerateScore = 10.0;
 
 constexpr std::array<std::string_view, 2> kAtacAdapters = {
     "CTGTCTCTTATACACATCT",
@@ -92,9 +92,10 @@ auto score_atac_assay(const AssayDetectionStats &stats, bool reference_loaded)
         (static_cast<double>(stats.intron_hits) + 1.0);
     if (atac_ref_score > kAtacPromoterStrongRatio) {
       result.score += kAtacPromoterStrongScore;
-      result.evidence.emplace_back("promoter alignment");
+      result.evidence.emplace_back("promoter k-mer hits (supporting only)");
     } else if (atac_ref_score > kAtacPromoterModerateRatio) {
       result.score += kAtacPromoterModerateScore;
+      result.evidence.emplace_back("promoter k-mer hits (supporting only)");
     }
   }
 

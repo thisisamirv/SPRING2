@@ -58,7 +58,7 @@ Add `--assay` (or `-y`) to show the recorded or detected assay:
 spring2 --preview --assay archive.sp
 ```
 
-For archives with a recorded assay, SPRING2 reports it directly. Otherwise, it samples a read block and reports a detected assay with a confidence estimate. Detection is not proof of assay identity: stripped IDs or missing lanes can affect the result, and a sample from an unordered archive need not represent the original first reads. Some shared data may still need to be read or decoded in full, so sampling is not a hard memory or I/O limit.
+For archives with a recorded assay, SPRING2 reports it directly. Otherwise, it samples a read block and reports a detected assay with a confidence estimate, or `unknown` when evidence is weak or conflicting. A specialty call must score at least 40 and lead the next class by at least 15; these are heuristic thresholds, not probabilities. `unknown` means unclassified, not genomic DNA: absence of RNA junctions, ATAC adapters, promoter k-mers, or nucleotide depletion is not positive evidence for DNA. Intron-heavy single-nucleus RNA can remain unknown when junction, exon, and tail evidence is sparse. Promoter k-mer hits are supporting evidence only; they do not measure TSS enrichment or fragment periodicity. Detection is not proof of assay identity: stripped IDs or missing lanes can affect the result, and a sample from an unordered archive need not represent the original first reads. Some shared data may still need to be read or decoded in full, so sampling is not a hard memory or I/O limit.
 
 Ordinary preview does not show an assay, and new archives do not record one or use assay-specific compression.
 

@@ -525,7 +525,7 @@ auto has_barcode_like_r1(const AssayDetectionStats &stats) -> bool {
 }
 
 auto mark_unparsed(AssayDetector::StartupAnalysisResult &result) -> void {
-  result.assay_result.assay = "dna";
+  result.assay_result.assay = "unknown";
   result.assay_result.confidence = "low (no reads parsed)";
 }
 
@@ -536,30 +536,34 @@ auto pick_specialty_assay(double bisulfite_score, double atac_score,
   struct Candidate {
     const char *name;
     double score;
-    int tie_rank; // lower wins on equal score
   };
   const auto [bisulfite, atac, rna, minimum] =
       std::make_tuple(bisulfite_score, atac_score, rna_score, min_score);
   const std::array<Candidate, 3> candidates{
       {
-          Candidate{.name = "atac", .score = atac, .tie_rank = 0},
-          Candidate{.name = "rna", .score = rna, .tie_rank = 1},
-          Candidate{.name = "bisulfite", .score = bisulfite, .tie_rank = 2},
+          Candidate{.name = "atac", .score = atac},
+          Candidate{.name = "rna", .score = rna},
+          Candidate{.name = "bisulfite", .score = bisulfite},
       },
   };
 
   const Candidate *best = nullptr;
+  double runner_up_score = 0.0;
   for (const Candidate &candidate : candidates) {
-    if (candidate.score < minimum) {
-      continue;
-    }
-    if (best == nullptr || candidate.score > best->score ||
-        (candidate.score == best->score &&
-         candidate.tie_rank < best->tie_rank)) {
+    if (best == nullptr || candidate.score > best->score) {
+      if (best != nullptr) {
+        runner_up_score = best->score;
+      }
       best = &candidate;
+    } else if (candidate.score > runner_up_score) {
+      runner_up_score = candidate.score;
     }
   }
-  return best != nullptr ? best->name : nullptr;
+  if (best == nullptr || best->score < minimum ||
+      best->score - runner_up_score < kMinimumSpecialtyAssayMargin) {
+    return nullptr;
+  }
+  return best->name;
 }
 
 auto detect_single_cell_layout(const AssayDetectionStats &stats,
@@ -660,7 +664,8 @@ auto AssayDetector::load_reference() -> void {
   // Adding 16 selects the gzip wrapper, the only one CMake can generate.
   int zlib_rc = inflateInit2(&stream, 16 + MAX_WBITS);
   if (zlib_rc == Z_OK) {
-    stream.next_in = compressed.data();
+    // zlib's next_in is non-const, but inflate only reads this buffer.
+    stream.next_in = const_cast<Bytef *>(compressed.data());
     stream.avail_in = static_cast<uInt>(compressed.size());
     stream.next_out = unsigned_byte_ptr(raw.data());
     stream.avail_out = static_cast<uInt>(raw.size());
@@ -1150,7 +1155,8 @@ auto AssayDetector::analyze_startup_sample(
       adaptive_sampling && reference_loaded_ &&
       (has_short_reads(stats.r1_lengths) || has_short_reads(stats.r2_lengths) ||
        has_short_reads(stats.r3_lengths));
-  if (result.assay_result.assay == "dna" && (extend_sample || dense_retry)) {
+  if (result.assay_result.assay == "unknown" &&
+      (extend_sample || dense_retry)) {
     result = {};
     windows.clear();
     windows.emplace_back();
@@ -1166,7 +1172,7 @@ auto AssayDetector::analyze_startup_sample(
   }
   if (!collect_windows ||
       result.input_summary.sampled_fragments != kMaxSampleFragments ||
-      result.assay_result.assay != "dna") {
+      result.assay_result.assay != "unknown") {
     return result;
   }
 
@@ -1195,7 +1201,7 @@ auto AssayDetector::analyze_startup_sample(
       ", rna=" + std::to_string(votes.at(2));
   if (std::ranges::count(votes, best) != 1) {
     result.assay_result.confidence =
-        "low (conflicting " + vote_summary + "; default)";
+        "low (conflicting " + vote_summary + "; abstained)";
     return result;
   }
   const auto winner =
@@ -1248,7 +1254,7 @@ auto AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
     -> AssayDetector::DetectionResult {
   DetectionResult res;
   if (stats.total_reads == 0) {
-    res.assay = "dna";
+    res.assay = "unknown";
     res.confidence = "low (no reads parsed)";
     return res;
   }
@@ -1277,9 +1283,9 @@ auto AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
   const char *specialty =
       pick_specialty_assay(bisulfite_score, atac_score, rna_score);
   if (specialty == nullptr) {
-    base_assay = "dna";
+    base_assay = "unknown";
     confidence_level = "low";
-    evidence.emplace_back("default");
+    evidence.emplace_back("insufficient discriminating evidence");
     evidence.insert(evidence.end(), atac.evidence.begin(), atac.evidence.end());
   } else if (std::string_view(specialty) == "bisulfite") {
     base_assay = "bisulfite";
@@ -1333,7 +1339,7 @@ auto AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
     }
   }
 
-  if (base_assay == "dna" &&
+  if (base_assay == "unknown" &&
       std::ranges::find(sc_layout.evidence, "barcode-like R1 prefixes") !=
           sc_layout.evidence.end()) {
     confidence_detail += "; sc layout candidate: barcode-like R1 prefixes";

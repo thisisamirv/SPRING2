@@ -24,6 +24,33 @@ The 20-sample training cohort spans seven studies. It was selected from samples 
 
 Junction owner indices are positions in the builder's transcript list. The builder rejects more than 64 owners because the detector stores transcript support in a `uint64_t` bitmask.
 
+## Genomic region quality audit
+
+Region coordinates in `assay_reference.cpp` are hg38/GRCh38 coordinates interpreted as 0-based, half-open intervals. The 11 promoter, 14 intron-control, and 7 genome-backbone intervals were checked against ENCODE's released [GRCh38 blacklist annotation](https://www.encodeproject.org/annotations/ENCSR636HFF/) ([file ENCFF356LFX](https://www.encodeproject.org/files/ENCFF356LFX/)), labeled `ENCODE4_GRCh38_blacklist`. The BED3 file contains 910 intervals on 24 primary chromosomes; its recorded MD5 `393688b4f06c9ce26165d47433dd8c37` and independently computed SHA-256 `a9d086ce90ca67f933b29adfbff56ea768bbce2ec4b0d51e2d405e5a1d61bb56` matched the downloaded file. The overlap was zero intervals and zero bases across all 32 reference regions, so no current coordinate was removed or changed.
+
+The separately downloaded [Boyle-Lab hg38 blacklist v2](https://github.com/Boyle-Lab/Blacklist) was a distinct 5,867-byte, 636-row file (SHA-256 `c92e763af17271446194991e71917ac220593a5a3d40a06667be24178ef08cf2`) and also had zero overlap. It was not substituted for the released ENCODE annotation.
+
+The [Umap/Bismap track hub](https://bismap.hoffmanlab.org/trackhub/index.html) identifies its hg38 tracks as GRCh38 and its current data as Umap v1.1.0. The Umap single-read BED6 tracks cover k=24, 36, 50, and 100; the Bismap tracks separately model C-to-T and G-to-A conversion. The hg38 hub contains only chr1-22, X, and Y: its documentation says haplotypes and unlocalized/unplaced contigs were omitted, unlike the builder's full hg38 FASTA. The documentation describes the updated BED tracks as 0-based and non-overlapping, but the k=36 and k=50 files served for this audit report `Last-Modified: 2020-02-25`, which predates that update. Treat these scores as a screening comparison, not as an exact uniqueness guarantee for the builder's genome.
+
+For each region, the table reports the fraction of possible read starts wholly inside the region that fall in unique-start intervals. Bismap k=36 requires a start to be unique in both conversion tracks.
+
+| Region class | Umap k=36 | Umap k=50 | Bismap k=36, both conversions |
+| --- | ---: | ---: | ---: |
+| `ATAC_PROMOTER` (11) | 87.3–100% | 92.4–100% | 81.0–100% |
+| `DNA_INTRON_CTRL` (14) | 91.7–96.8% | 94.4–98.9% | 0–92.2% |
+| `GENOME_BACKBONE` (7) | 92.7–98.1% | 97.3–99.3% | 0–94.2% |
+
+The lowest Umap values are for the RPLP0 promoter (87.3% at k=36; 92.4% at k=50); all intron controls exceed 91% at k=36. Bismap values are substantially lower for many genomic controls, as expected for conversion-aware mappability, and are not a suitable filter for the detector's ordinary DNA/ATAC markers. The detector indexes 17-mers, whereas the available Umap tracks start at k=24, and the track assembly omits contigs present in the builder input. Therefore neither track set was used to trim the checked-in reference; an exact mappability filter would need to use the detector's k-mer length and the same full genome input.
+
+No raw third-party resource is checked in. ENCODE's [data-use policy](https://www.encodeproject.org/help/citing-encode/) permits external users to download and analyze ENCODE data and publish results without restrictions, but the file record does not separately spell out redistribution of the BED bytes. The Umap/Bismap data pages and track hub do not state redistribution terms. The separate Boyle-Lab blacklist repository lists GPL-3.0 but provides no distinct data-file grant; it was not used for the audit. The exact Umap/Bismap tracks assessed were:
+
+| Track | SHA-256 |
+| --- | --- |
+| [Umap hg38 k=36 BED6](https://bismap.hoffmanlab.org/trackhub/hg38/k36.Unique.Mappability.bb) | `f65ea09490687f21eb172d014202a17804d2995c108a057e0c7e62a142709631` |
+| [Umap hg38 k=50 BED6](https://bismap.hoffmanlab.org/trackhub/hg38/k50.Unique.Mappability.bb) | `c613f39cde080615463e85d7543b2b406588948fb48bded439e6e0d415e63815` |
+| [Bismap hg38 k=36 C-to-T BED6](https://bismap.hoffmanlab.org/trackhub/hg38/k36.C2T-Converted.bb) | `3e52a7492721b0a600852cce15cfa2f7bb99a473f8fe874b36c487e15ba00c8e` |
+| [Bismap hg38 k=36 G-to-A BED6](https://bismap.hoffmanlab.org/trackhub/hg38/k36.G2A-Converted.bb) | `bb306cb44957efebfe5665aa129415825c30005b9515ecdf0a7041727cc6e879` |
+
 ## Source files
 
 Use the original compressed files; the checksums apply to the `.gz` files:
@@ -39,7 +66,7 @@ The checked-in recount3 snapshot and cohort are separately checksum-pinned by th
 | --- | --- |
 | [Snaptron `srav3h` junction snapshot](../../data/assay-reference/recount3_srav3h_junctions.tsv) | Human hg38 intron rows and per-sample read support from the recount3-derived SRA v3 collection |
 | [Pinned sample cohort](../../data/assay-reference/recount3_srav3h_samples.tsv) | Rail IDs mapped to run, study, and library-strategy accessions |
-| [Snapshot updater](../../tools/dev/update_recount3_junction_snapshot.py) | Requeries the documented Snaptron API and annotates rows with unique selected-gene owners |
+| [Reference builder and snapshot updater](../../tools/dev/build_assay_reference.cpp) | Requeries the documented Snaptron API and annotates rows with unique selected-gene owners |
 
 Snaptron documentation: [data sources](https://snaptron.cs.jhu.edu/data.html), [query API](https://snaptron.cs.jhu.edu/wsi.html), and [sample metadata](https://snaptron.cs.jhu.edu/metadata.html). The full junction source is very large; the project pins a compact query over the selected genes and fixed sample IDs instead of downloading it.
 
@@ -63,11 +90,12 @@ The pinned reference FASTA SHA-256 is `870d35a5cff4796ae1c737504f797ad565e158fbf
 
 Genome screening defaults to the reported hardware thread count minus one, with a minimum of one; use `--threads` to override. More threads use more memory. Genome decompression and interval extraction remain sequential.
 
-To prepare a reviewed replacement source snapshot, run the updater with the pinned annotation and sample cohort, writing to a new path. Review the diff and update the pinned checksums only when intentionally refreshing the source:
+To prepare a reviewed replacement source snapshot, run the builder in update mode with the pinned annotation and sample cohort, writing to a new path. Its HTTPS implementation uses WinHTTP on Windows, NSURLSession on macOS, and the vendored OpenSSL HTTP client on Linux; responses are limited to 1 MiB. An existing output is replaced only with `--force`. Review the diff and update the pinned checksums only when intentionally refreshing the source:
 
 ```bash
-python tools/dev/update_recount3_junction_snapshot.py \
+cmake --build out/build --target spring-build-assay-reference
+out/build/spring-build-assay-reference --update-recount3 \
   --annotation out/gencode.v49.annotation.gtf.gz \
-  --samples data/assay-reference/recount3_srav3h_samples.tsv \
+  --recurrent-samples data/assay-reference/recount3_srav3h_samples.tsv \
   --output out/recount3_srav3h_junctions.tsv
 ```

@@ -1,6 +1,5 @@
 #include "assay_reference.h"
-
-#include <zlib.h>
+#include "gzip_input.h"
 
 #include <algorithm>
 #include <array>
@@ -29,8 +28,6 @@
 namespace assay_reference {
 namespace {
 constexpr std::size_t kChunkSize = std::size_t{4} * 1024U * 1024U;
-constexpr unsigned int kGzipBufferBytes = 1024U * 1024U;
-constexpr std::size_t kGzipReadBytes = 65536;
 constexpr std::size_t kKmerLength = 31;
 constexpr std::size_t kPrefixLength = 16;
 constexpr std::size_t kMinimumJunctionReadSupport = 3;
@@ -67,69 +64,7 @@ auto split_fields(std::string_view line, char separator)
   }
 }
 
-class GzipInput {
-public:
-  explicit GzipInput(const std::filesystem::path &path)
-      : file_(gzopen(path.string().c_str(), "rb")), path_(path.string()) {
-    if (file_ == nullptr) {
-      throw std::runtime_error("Cannot open " + path_);
-    }
-    if (gzbuffer(file_, kGzipBufferBytes) != 0) {
-      gzclose(file_);
-      file_ = nullptr;
-      throw std::runtime_error("Cannot configure gzip input: " + path_);
-    }
-  }
-  GzipInput(const GzipInput &) = delete;
-  auto operator=(const GzipInput &) -> GzipInput & = delete;
-  GzipInput(GzipInput &&) = delete;
-  auto operator=(GzipInput &&) -> GzipInput & = delete;
-  ~GzipInput() {
-    if (file_ != nullptr) {
-      gzclose(file_);
-    }
-  }
-
-  auto getline(std::string &line) -> bool {
-    line.clear();
-    for (;;) {
-      const auto newline = buffer_.find('\n', offset_);
-      if (newline != std::string::npos) {
-        line.append(buffer_, offset_, newline - offset_);
-        offset_ = newline + 1;
-        if (!line.empty() && line.back() == '\r') {
-          line.pop_back();
-        }
-        return true;
-      }
-      line.append(buffer_, offset_, std::string::npos);
-      std::array<char, kGzipReadBytes> bytes{};
-      const int count =
-          gzread(file_, bytes.data(), static_cast<unsigned int>(bytes.size()));
-      int error = 0;
-      const char *message = gzerror(file_, &error);
-      if (count < 0 || (count == 0 && error != Z_OK && error != Z_STREAM_END)) {
-        throw std::runtime_error(
-            "Cannot decompress " + path_ + ": " +
-            (message == nullptr ? "unknown error" : message));
-      }
-      buffer_.assign(bytes.data(), static_cast<std::size_t>(count));
-      offset_ = 0;
-      if (count == 0) {
-        if (!line.empty() && line.back() == '\r') {
-          line.pop_back();
-        }
-        return !line.empty();
-      }
-    }
-  }
-
-private:
-  gzFile file_;
-  std::string path_;
-  std::string buffer_;
-  std::size_t offset_ = 0;
-};
+using spring::dev::GzipInput;
 
 auto number(std::string_view text) -> std::size_t {
   if (!text.empty()) {

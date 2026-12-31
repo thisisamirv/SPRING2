@@ -62,6 +62,7 @@ set(unit_test_sources
 	tests/unit/preprocess_unit_tests.cpp
 	tests/unit/reorder_unit_tests.cpp
 	tests/unit/resource_unit_tests.cpp
+	tests/unit/recount3_snapshot_unit_tests.cpp
 	tests/unit/libbsc_unit_tests.cpp
 	tests/unit/libsais_unit_tests.cpp
 	tests/unit/libdeflate_unit_tests.cpp
@@ -73,6 +74,8 @@ target_sources(unit-tests
 		tests/support/test_main.cpp
 		tests/support/test_environment.cpp
 		tests/support/json.cpp
+		tools/dev/support/recount3_http.cpp
+		tools/dev/support/recount3_snapshot.cpp
 )
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
@@ -87,6 +90,10 @@ spring_link_windows_system_libraries(unit-tests)
 spring_enable_sra_metadata(unit-tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# Archive tests directly exercise the vendored OpenSSL HTTP client.
+	target_include_directories(unit-tests SYSTEM
+		PRIVATE "${CMAKE_SOURCE_DIR}/vendor"
+	)
+	target_compile_definitions(unit-tests PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
 	target_link_libraries(unit-tests PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 endif()
 
@@ -94,6 +101,7 @@ target_compile_definitions(unit-tests
 	PRIVATE
 		DOCTEST_CONFIG_USE_STD_HEADERS
 		SPRING_METADATA_TESTING
+		SPRING_RECOUNT3_HTTP_TESTING
 		SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
 		UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/data/fixtures"
 )

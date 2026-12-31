@@ -27,7 +27,6 @@
 #endif
 #include <windows.h> // IWYU pragma: keep
 
-#include <consoleapi.h>
 #include <minwindef.h>
 #include <stringapiset.h>
 #include <winnls.h>

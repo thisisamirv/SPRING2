@@ -33,6 +33,7 @@
 #include "../../src/common/params.h"
 #include "../../src/decompression/archive_record_reconstruction.h"
 #include "../../src/decompression/workflow/archive_decompression_plan.h"
+#include "../../tools/dev/support/recount3_http.h"
 #ifdef __linux__
 #include "../../vendor/httplib.h"
 #include <fcntl.h>
@@ -1719,6 +1720,33 @@ TEST_CASE("Metadata HTTP backends enforce response and transport limits") {
                                                        true, openssl),
                     std::runtime_error);
   }
+  server.stop();
+  CHECK(server.error().empty());
+}
+
+TEST_CASE("Recount3 HTTP backend enforces response and transport limits") {
+  metadata_server server;
+  const auto normal =
+      recount3_http::get_for_test("/normal", server.port(), false);
+  CHECK(normal.status == kHttpOk);
+  CHECK(normal.body == "metadata");
+  CHECK(recount3_http::get_for_test("/chunked", server.port(), false).body ==
+        "metadata");
+  CHECK(recount3_http::get_for_test("/redirect", server.port(), false).status ==
+        kHttpFound);
+  CHECK(recount3_http::get_for_test("/missing", server.port(), false).status ==
+        kHttpNotFound);
+  CHECK(
+      recount3_http::get_for_test("/limit", server.port(), false).body.size() ==
+      kMetadataResponseLimit);
+  CHECK_THROWS_AS(
+      recount3_http::get_for_test("/oversized", server.port(), false),
+      std::runtime_error);
+  CHECK_THROWS_AS(
+      recount3_http::get_for_test("/compressed", server.port(), false),
+      std::runtime_error);
+  CHECK_THROWS_AS(recount3_http::get_for_test("/normal", server.port(), true),
+                  std::runtime_error);
   server.stop();
   CHECK(server.error().empty());
 }

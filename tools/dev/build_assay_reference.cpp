@@ -1,4 +1,6 @@
 #include "assay_reference.h"
+#include "recount3_http.h"
+#include "recount3_snapshot.h"
 #include "sha256.h"
 
 #include <algorithm>
@@ -7,10 +9,12 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -41,6 +45,9 @@ struct Options {
   fs::path recurrent_samples;
   fs::path output;
   bool help = false;
+  bool update_recount3 = false;
+  bool force = false;
+  bool threads_set = false;
   unsigned int threads =
       std::max(1U, std::thread::hardware_concurrency() > 1
                        ? std::thread::hardware_concurrency() - 1
@@ -60,9 +67,21 @@ auto parse_args(std::span<char *const> arguments) -> Options {
                    "--annotation gencode.v49.annotation.gtf.gz --output PATH "
                    "--recurrent-junctions recount3_srav3h_junctions.tsv "
                    "--recurrent-samples recount3_srav3h_samples.tsv "
-                   "[--threads N]\n";
+                   "[--threads N]\n"
+                   "       spring-build-assay-reference --update-recount3 "
+                   "--annotation gencode.v49.annotation.gtf.gz "
+                   "--recurrent-samples recount3_srav3h_samples.tsv "
+                   "--output PATH [--force]\n";
       options.help = true;
       return options;
+    }
+    if (arg == "--update-recount3") {
+      options.update_recount3 = true;
+      continue;
+    }
+    if (arg == "--force") {
+      options.force = true;
+      continue;
     }
     const auto equals = arg.find('=');
     const auto name = arg.substr(0, equals);
@@ -90,6 +109,7 @@ auto parse_args(std::span<char *const> arguments) -> Options {
     } else if (name == "--output") {
       options.output = value;
     } else {
+      options.threads_set = true;
       const auto *const begin = value.data();
       const auto *const end =
           std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
@@ -100,9 +120,23 @@ auto parse_args(std::span<char *const> arguments) -> Options {
       }
     }
   }
-  if (options.genome.empty() || options.annotation.empty() ||
-      options.recurrent_junctions.empty() ||
-      options.recurrent_samples.empty() || options.output.empty()) {
+  if (options.update_recount3) {
+    if (options.annotation.empty() || options.recurrent_samples.empty() ||
+        options.output.empty()) {
+      throw std::runtime_error("--update-recount3 requires --annotation, "
+                               "--recurrent-samples, and --output");
+    }
+    if (!options.genome.empty() || !options.recurrent_junctions.empty() ||
+        options.threads_set) {
+      throw std::runtime_error(
+          "--genome, --recurrent-junctions, and --threads are not valid "
+          "with --update-recount3");
+    }
+  } else if (options.force) {
+    throw std::runtime_error("--force is only valid with --update-recount3");
+  } else if (options.genome.empty() || options.annotation.empty() ||
+             options.recurrent_junctions.empty() ||
+             options.recurrent_samples.empty() || options.output.empty()) {
     throw std::runtime_error("--genome, --annotation, --recurrent-junctions, "
                              "--recurrent-samples, and --output are required");
   }
@@ -117,22 +151,23 @@ void verify(const fs::path &path, std::string_view expected) {
   }
 }
 
-auto open_new(const fs::path &path) -> std::FILE * {
+auto open_output(const fs::path &path, bool force) -> std::FILE * {
 #ifdef _MSC_VER
   std::FILE *output = nullptr;
   // _wfopen_s sets output to null on failure.
-  static_cast<void>(_wfopen_s(&output, path.c_str(), L"wbx"));
+  static_cast<void>(_wfopen_s(&output, path.c_str(), force ? L"wb" : L"wbx"));
   return output;
 #elif defined(_WIN32)
-  return _wfopen(path.c_str(), L"wbx");
+  return _wfopen(path.c_str(), force ? L"wb" : L"wbx");
 #else
-  return std::fopen(path.c_str(), "wbx");
+  return std::fopen(path.c_str(), force ? "wb" : "wbx");
 #endif
 }
 
-void write_new(const fs::path &path, const std::string &contents) {
+void write_output(const fs::path &path, const std::string &contents,
+                  bool force = false) {
   using output_file = std::unique_ptr<std::FILE, int (*)(std::FILE *)>;
-  output_file output(open_new(path), &std::fclose);
+  output_file output(open_output(path, force), &std::fclose);
   if (output == nullptr) {
     throw std::runtime_error("Cannot create output: " + path.string());
   }
@@ -143,6 +178,34 @@ void write_new(const fs::path &path, const std::string &contents) {
     throw std::runtime_error("Cannot write output: " + path.string());
   }
 }
+
+void update_snapshot(const Options &options) {
+  verify(options.annotation, kAnnotationSha256);
+  verify(options.recurrent_samples, kRecurrentSamplesSha256);
+  const auto regions = recount3_snapshot::read_regions(
+      options.annotation, assay_reference::default_config().transcripts);
+  std::ifstream input(options.recurrent_samples, std::ios::binary);
+  if (!input) {
+    throw std::runtime_error("Cannot open sample cohort: " +
+                             options.recurrent_samples.string());
+  }
+  const auto samples = recount3_snapshot::read_samples(input);
+  const auto response =
+      recount3_http::get(recount3_snapshot::request_path(regions, samples));
+  if (response.status != 200) {
+    throw std::runtime_error("Snaptron returned HTTP " +
+                             std::to_string(response.status));
+  }
+  std::istringstream body(response.body);
+  const auto snapshot = recount3_snapshot::annotate(body, regions);
+  if (!options.output.parent_path().empty()) {
+    fs::create_directories(options.output.parent_path());
+  }
+  write_output(options.output, snapshot.text, options.force);
+  std::cout << "Wrote " << snapshot.rows
+            << " owner-mapped junction rows; skipped " << snapshot.skipped
+            << " ambiguous rows\n";
+}
 } // namespace
 
 auto main(int argc, char **argv) -> int {
@@ -152,9 +215,13 @@ auto main(int argc, char **argv) -> int {
     if (options.help) {
       return 0;
     }
-    if (fs::exists(options.output)) {
+    if (fs::exists(options.output) && !options.force) {
       throw std::runtime_error("Output already exists: " +
                                options.output.string());
+    }
+    if (options.update_recount3) {
+      update_snapshot(options);
+      return 0;
     }
     std::cerr << "Verifying input checksums...\n";
     verify(options.genome, kGenomeSha256);
@@ -172,7 +239,7 @@ auto main(int argc, char **argv) -> int {
       throw std::runtime_error("Generated reference SHA-256 mismatch: " +
                                digest);
     }
-    write_new(options.output, result);
+    write_output(options.output, result);
     std::cout << "Created " << options.output.string() << " (SHA-256 " << digest
               << ")\n";
     return 0;

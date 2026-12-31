@@ -1,6 +1,7 @@
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
+#include "archive/inspection/assay_atac.h"
 #include "archive/inspection/assay_detector.h"
 #include "archive/inspection/sra_metadata.h"
 #include "archive_fixtures.h"
@@ -404,7 +405,8 @@ TEST_CASE("Benchmark assay detection fixtures") {
     const char *i2;
   };
   constexpr std::array fixtures{
-      Fixture{"dna", "dna", "fixture_5.fastq.gz", "", "", "", ""},
+      Fixture{"unclassified genomic-like reads", "unknown",
+              "fixture_5.fastq.gz", "", "", "", ""},
       Fixture{"bisulfite", "bisulfite", "fixture_10_R1.fastq.gz",
               "fixture_10_R2.fastq.gz", "", "", ""},
       Fixture{"sc-atac", "atac", "fixture_11_R1.fastq.gz",
@@ -419,8 +421,8 @@ TEST_CASE("Benchmark assay detection fixtures") {
               "fixture_14_R2.fastq.gz", "", "", ""},
       Fixture{"rrbs", "bisulfite", "fixture_15.fastq.gz", "", "", "", ""},
       Fixture{"rna", "rna", "fixture_16.fastq.gz", "", "", "", ""},
-      Fixture{"sn-rna", "rna", "fixture_17_R1.fastq.gz",
-              "fixture_17_R2.fastq.gz", "", "", ""},
+      Fixture{"sn-rna (insufficient current evidence)", "unknown",
+              "fixture_17_R1.fastq.gz", "fixture_17_R2.fastq.gz", "", "", ""},
       Fixture{"atac", "atac", "fixture_18_R1.fastq.gz",
               "fixture_18_R2.fastq.gz", "", "", ""},
   };
@@ -440,8 +442,43 @@ TEST_CASE("Benchmark assay detection fixtures") {
     const auto base_assay =
         result.assay.starts_with("sc-") ? result.assay.substr(3) : result.assay;
     CHECK_MESSAGE(base_assay == fixture.expected_base_assay,
-                  fixture.name << " was classified as " << result.assay);
+                  std::string(fixture.name)
+                      << " expected " << fixture.expected_base_assay
+                      << " but was classified as " << result.assay << " ("
+                      << result.confidence << ')');
   }
+}
+
+TEST_CASE("Assay classification abstains on weak or conflicting evidence") {
+  CHECK(spring::pick_specialty_assay(39.0, 0.0, 0.0) == nullptr);
+  CHECK(spring::pick_specialty_assay(70.0, 70.0, 0.0) == nullptr);
+  CHECK(spring::pick_specialty_assay(70.0, 60.0, 0.0) == nullptr);
+  CHECK(std::string(spring::pick_specialty_assay(70.0, 40.0, 0.0)) ==
+        "bisulfite");
+
+  spring::AssayDetectionStats stats;
+  stats.total_sampled_kmers = 1000;
+  stats.atac_hits = 100;
+  stats.r1_lengths.assign(100, 80);
+  const auto promoter_only = spring::score_atac_assay(stats, true);
+  CHECK(promoter_only.score == 15.0);
+  CHECK(spring::pick_specialty_assay(0.0, promoter_only.score, 0.0) == nullptr);
+  CHECK(promoter_only.evidence ==
+        std::vector<std::string>{"promoter k-mer hits (supporting only)"});
+}
+
+TEST_CASE("No assay markers report unknown instead of genomic DNA") {
+  const fs::path dir = "assay_unknown_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  create_custom_fastq(input, 256, false, false, 80);
+
+  spring::AssayDetector detector;
+  const auto result = detector.detect(input, "", "", "", "");
+  CHECK(result.assay == "unknown");
+  CHECK(result.confidence.find("insufficient discriminating evidence") !=
+        std::string::npos);
 }
 
 TEST_CASE("First-block reader stops after one encoded block") {

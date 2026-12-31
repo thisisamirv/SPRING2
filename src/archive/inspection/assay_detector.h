@@ -103,10 +103,11 @@ struct SingleCellDetectionEvidence {
                                              bool explicit_sc_layout)
     -> SingleCellDetectionEvidence;
 
-// Specialty assay with the highest score (>= min_score). On exact ties, prefer
-// sequence evidence (atac, then rna) over composition (bisulfite). Returns
-// nullptr when no specialty score clears min_score (caller treats as dna).
-inline constexpr double kMinimumSpecialtyAssayScore = 20.0;
+// A specialty assay needs a clear score and margin over other classes.
+// Returns nullptr when evidence is weak or conflicting (caller reports
+// unknown).
+inline constexpr double kMinimumSpecialtyAssayScore = 40.0;
+inline constexpr double kMinimumSpecialtyAssayMargin = 15.0;
 
 [[nodiscard]] auto pick_specialty_assay(
     double bisulfite_score, double atac_score, double rna_score,
