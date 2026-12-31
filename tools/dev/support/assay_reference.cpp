@@ -204,12 +204,19 @@ auto read_recount3_samples(const std::filesystem::path &path)
                              path.string());
   }
   constexpr std::array<std::string_view, 4> kHeader{
-      "rail_id", "run_accession", "study_accession", "library_strategy"};
+      "rail_id",
+      "run_accession",
+      "study_accession",
+      "library_strategy",
+  };
   constexpr std::array<std::string_view, 9> kBenchmarkRuns{
       "SRR554369",   "SRR16559779", "SRR2876096",  "ENCFF000MNC", "ENCFF312AWH",
-      "ENCFF672ONG", "ENCFF951LHO", "ENCFF774CPY", "ENCFF160WRX"};
-  constexpr std::array<std::string_view, 2> kBenchmarkStudies{"PRJNA774147",
-                                                              "PRJNA283282"};
+      "ENCFF672ONG", "ENCFF951LHO", "ENCFF774CPY", "ENCFF160WRX",
+  };
+  constexpr std::array<std::string_view, 2> kBenchmarkStudies{
+      "PRJNA774147",
+      "PRJNA283282",
+  };
   std::map<std::size_t, std::string> studies_by_rail_id;
   std::set<std::string> run_accessions;
   std::string line;
@@ -258,6 +265,43 @@ auto read_recount3_samples(const std::filesystem::path &path)
   return studies_by_rail_id;
 }
 
+auto count_supporting_studies(std::string_view samples,
+                              const std::map<std::size_t, std::string> &cohort,
+                              std::string_view expected_count,
+                              const std::string &id) -> std::size_t {
+  std::set<std::size_t> sample_ids;
+  std::set<std::string> supporting_studies;
+  for (const auto sample_field : split_fields(samples, ',')) {
+    if (sample_field.empty()) {
+      continue;
+    }
+    const auto colon = sample_field.find(':');
+    if (colon == std::string_view::npos || colon == 0 ||
+        colon + 1 == sample_field.size()) {
+      throw std::runtime_error("Invalid sample support for Snaptron junction " +
+                               id);
+    }
+    const auto rail_id = number(sample_field.substr(0, colon));
+    const auto coverage = number(sample_field.substr(colon + 1));
+    const auto sample = cohort.find(rail_id);
+    if (sample == cohort.end()) {
+      throw std::runtime_error(
+          "Snaptron junction references a sample outside the pinned cohort");
+    }
+    if (!sample_ids.emplace(rail_id).second) {
+      throw std::runtime_error(
+          "Duplicate sample support for Snaptron junction " + id);
+    }
+    if (coverage >= kMinimumJunctionReadSupport) {
+      supporting_studies.emplace(sample->second);
+    }
+  }
+  if (number(expected_count) != sample_ids.size()) {
+    throw std::runtime_error("Snaptron sample count does not match its row");
+  }
+  return supporting_studies.size();
+}
+
 auto read_recurrent_junctions(const std::filesystem::path &path,
                               const Config &config,
                               const std::map<std::size_t, std::string> &cohort,
@@ -271,7 +315,11 @@ auto read_recurrent_junctions(const std::filesystem::path &path,
   constexpr std::array<std::string_view, 9> kHeader{
       "DataSource:Type", "snaptron_id",   "chromosome",
       "start",           "end",           "strand",
-      "samples",         "samples_count", "owner_transcript_id"};
+      "samples",         "samples_count", "owner_transcript_id",
+  };
+  constexpr std::size_t kStrandColumn = 5;
+  constexpr std::size_t kSamplesColumn = 6;
+  constexpr std::size_t kSampleCountColumn = 7;
   std::map<std::string, std::size_t> owner_indices;
   for (std::size_t index = 0; index < config.transcripts.size(); ++index) {
     owner_indices.emplace(config.transcripts.at(index), index);
@@ -298,7 +346,8 @@ auto read_recurrent_junctions(const std::filesystem::path &path,
       continue;
     }
     if (fields.size() != kHeader.size() || fields.at(0) != "srav3h:I" ||
-        fields.at(2).empty() || (fields.at(5) != "+" && fields.at(5) != "-")) {
+        fields.at(2).empty() ||
+        (fields.at(kStrandColumn) != "+" && fields.at(kStrandColumn) != "-")) {
       throw std::runtime_error("Invalid recount3 junction snapshot row");
     }
     const auto id = std::string(fields.at(1));
@@ -317,79 +366,61 @@ auto read_recurrent_junctions(const std::filesystem::path &path,
                                id);
     }
 
-    std::set<std::size_t> sample_ids;
-    std::set<std::string> supporting_studies;
-    const auto sample_fields = split_fields(fields.at(6), ',');
-    for (const auto sample_field : sample_fields) {
-      if (sample_field.empty()) {
-        continue;
-      }
-      const auto colon = sample_field.find(':');
-      if (colon == std::string_view::npos || colon == 0 ||
-          colon + 1 == sample_field.size()) {
-        throw std::runtime_error(
-            "Invalid sample support for Snaptron junction " + id);
-      }
-      const auto rail_id = number(sample_field.substr(0, colon));
-      const auto coverage = number(sample_field.substr(colon + 1));
-      const auto sample = cohort.find(rail_id);
-      if (sample == cohort.end()) {
-        throw std::runtime_error(
-            "Snaptron junction references a sample outside the pinned cohort");
-      }
-      if (!sample_ids.emplace(rail_id).second) {
-        throw std::runtime_error(
-            "Duplicate sample support for Snaptron junction " + id);
-      }
-      if (coverage >= kMinimumJunctionReadSupport) {
-        supporting_studies.emplace(sample->second);
-      }
-    }
-    if (number(fields.at(7)) != sample_ids.size()) {
-      throw std::runtime_error("Snaptron sample count does not match its row");
-    }
-    if (supporting_studies.size() < kMinimumJunctionStudies) {
+    if (count_supporting_studies(fields.at(kSamplesColumn), cohort,
+                                 fields.at(kSampleCountColumn),
+                                 id) < kMinimumJunctionStudies) {
       continue;
     }
 
     const auto owner_index = owner->second;
-    const bool reverse = fields.at(5) == "-";
+    const bool reverse = fields.at(kStrandColumn) == "-";
     // Snaptron start/end are 1-based inclusive intron coordinates.
     std::string first_exon;
     std::string second_exon;
     if (!reverse) {
-      if (start < 16 || end > std::numeric_limits<std::size_t>::max() - 16) {
+      if (start < kPrefixLength ||
+          end > std::numeric_limits<std::size_t>::max() - kPrefixLength) {
         throw std::runtime_error("Out-of-range plus-strand junction " + id);
       }
       first_exon = "RECOUNT3_" + id + "_5P";
       second_exon = "RECOUNT3_" + id + "_3P";
-      intervals.emplace(first_exon, Interval{.chrom = std::string(fields.at(2)),
-                                             .start = start - 16,
-                                             .end = start - 1});
-      intervals.emplace(second_exon,
-                        Interval{.chrom = std::string(fields.at(2)),
-                                 .start = end,
-                                 .end = end + 16});
+      intervals.emplace(first_exon, Interval{
+                                        .chrom = std::string(fields.at(2)),
+                                        .start = start - kPrefixLength,
+                                        .end = start - 1,
+                                    });
+      intervals.emplace(second_exon, Interval{
+                                         .chrom = std::string(fields.at(2)),
+                                         .start = end,
+                                         .end = end + kPrefixLength,
+                                     });
     } else {
-      if (start < 17 || end > std::numeric_limits<std::size_t>::max() - 15) {
+      constexpr auto kSuffixLength = kKmerLength - kPrefixLength;
+      if (start < kPrefixLength + 1 ||
+          end > std::numeric_limits<std::size_t>::max() - kSuffixLength) {
         throw std::runtime_error("Out-of-range minus-strand junction " + id);
       }
       first_exon = "RECOUNT3_" + id + "_5P";
       second_exon = "RECOUNT3_" + id + "_3P";
-      intervals.emplace(first_exon, Interval{.chrom = std::string(fields.at(2)),
-                                             .start = end,
-                                             .end = end + 15,
-                                             .reverse = true});
-      intervals.emplace(second_exon,
-                        Interval{.chrom = std::string(fields.at(2)),
-                                 .start = start - 17,
-                                 .end = start - 1,
-                                 .reverse = true});
+      intervals.emplace(first_exon, Interval{
+                                        .chrom = std::string(fields.at(2)),
+                                        .start = end,
+                                        .end = end + kSuffixLength,
+                                        .reverse = true,
+                                    });
+      intervals.emplace(second_exon, Interval{
+                                         .chrom = std::string(fields.at(2)),
+                                         .start = start - (kPrefixLength + 1),
+                                         .end = start - 1,
+                                         .reverse = true,
+                                     });
     }
-    junctions.push_back({.id = id,
-                         .owner = owner_index,
-                         .first_exon = std::move(first_exon),
-                         .second_exon = std::move(second_exon)});
+    junctions.push_back({
+        .id = id,
+        .owner = owner_index,
+        .first_exon = std::move(first_exon),
+        .second_exon = std::move(second_exon),
+    });
   }
   if (!input.eof()) {
     throw std::runtime_error("Cannot read recount3 junction snapshot: " +

@@ -664,8 +664,7 @@ auto AssayDetector::load_reference() -> void {
   // Adding 16 selects the gzip wrapper, the only one CMake can generate.
   int zlib_rc = inflateInit2(&stream, 16 + MAX_WBITS);
   if (zlib_rc == Z_OK) {
-    // zlib's next_in is non-const, but inflate only reads this buffer.
-    stream.next_in = const_cast<Bytef *>(compressed.data());
+    stream.next_in = compressed.data();
     stream.avail_in = static_cast<uInt>(compressed.size());
     stream.next_out = unsigned_byte_ptr(raw.data());
     stream.avail_out = static_cast<uInt>(raw.size());

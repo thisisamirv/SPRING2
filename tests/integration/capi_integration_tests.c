@@ -529,14 +529,17 @@ static int equal_records(const spring2_record *left,
          memcmp(left->quality, right->quality, left->quality_length) == 0;
 }
 
-static void test_range_reader(int *failures, const char *archive,
+static void test_range_reader(const char *archive, int *failures,
                               const char *mint_dir) {
+  enum { RANGE_END = 5 };
   spring2_reader *full = NULL;
   spring2_reader *range = NULL;
   spring2_record expected;
   spring2_record actual;
-  spring2_reader_options options = {.lane = SPRING2_LANE_READS,
-                                    .num_threads = 1};
+  spring2_reader_options options = {
+      .lane = SPRING2_LANE_READS,
+      .num_threads = 1,
+  };
   char *old_archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
                spring2_reader_open_range(archive, &options, 0, 1, NULL));
@@ -568,13 +571,13 @@ static void test_range_reader(int *failures, const char *archive,
       spring2_reader_open_range(archive, &options, 0, UINT64_MAX, &range));
   CHECK(range == NULL);
   CHECK_STATUS(SPRING2_OK, spring2_reader_open(archive, &options, &full));
-  CHECK_STATUS(SPRING2_OK,
-               spring2_reader_open_range(archive, &options, 2, 5, &range));
+  CHECK_STATUS(SPRING2_OK, spring2_reader_open_range(archive, &options, 2,
+                                                     RANGE_END, &range));
   if (full == NULL || range == NULL) {
     goto cleanup;
   }
   CHECK_STATUS(SPRING2_ERROR_STATE, spring2_reader_verify(range));
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < RANGE_END; ++i) {
     CHECK_STATUS(SPRING2_OK, spring2_reader_next(full, &expected, NULL));
     if (i >= 2) {
       CHECK_STATUS(SPRING2_OK, spring2_reader_next(range, &actual, NULL));
@@ -598,6 +601,7 @@ cleanup:
 }
 
 static void test_grouped_range_reader(int *failures, const char *archive) {
+  enum { RANGE_END = 5 };
   const lane_expectation lanes[] = {
       {SPRING2_LANE_READS, 1},
       {SPRING2_LANE_READ3, 0},
@@ -610,14 +614,16 @@ static void test_grouped_range_reader(int *failures, const char *archive) {
     spring2_record expected_mate;
     spring2_record actual;
     spring2_record actual_mate;
-    const spring2_reader_options options = {.lane = lanes[lane].lane,
-                                            .num_threads = 1};
+    const spring2_reader_options options = {
+        .lane = lanes[lane].lane,
+        .num_threads = 1,
+    };
     CHECK_STATUS(SPRING2_OK, spring2_reader_open(archive, &options, &full));
-    CHECK_STATUS(SPRING2_OK,
-                 spring2_reader_open_range(archive, &options, 2, 5, &range));
+    CHECK_STATUS(SPRING2_OK, spring2_reader_open_range(archive, &options, 2,
+                                                       RANGE_END, &range));
     if (full != NULL && range != NULL) {
       CHECK(spring2_reader_is_paired(range) == lanes[lane].paired);
-      for (int i = 0; i < 5; ++i) {
+      for (int i = 0; i < RANGE_END; ++i) {
         CHECK_STATUS(
             SPRING2_OK,
             spring2_reader_next(full, &expected,
@@ -726,9 +732,10 @@ cleanup:
 }
 
 int main(int argc, char **argv) {
+  enum { EXPECTED_ARGC = 6, GROUPED_ARCHIVE_ARG = 5 };
   int failures = 0;
   test_paths paths;
-  if (argc != 6) {
+  if (argc != EXPECTED_ARGC) {
     if (fputs("usage: ", stderr) == EOF || fputs(argv[0], stderr) == EOF ||
         fputs(" <data dir> <mint dir> <scratch file> <range archive>"
               " <grouped range archive>\n",
@@ -742,8 +749,8 @@ int main(int argc, char **argv) {
   test_single_end_stream(&failures, argv[1], argv[2]);
   test_paired_stream(&failures, argv[1], argv[2]);
   test_grouped_lanes(&failures, argv[2]);
-  test_range_reader(&failures, argv[4], argv[2]);
-  test_grouped_range_reader(&failures, argv[5]);
+  test_range_reader(argv[4], &failures, argv[2]);
+  test_grouped_range_reader(&failures, argv[GROUPED_ARCHIVE_ARG]);
   test_json_documents(&failures, argv[2]);
   paths.mint_dir = argv[2];
   paths.scratch = argv[3];

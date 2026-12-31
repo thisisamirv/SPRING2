@@ -12,15 +12,15 @@ namespace recount3_snapshot {
 struct Region {
   std::string transcript;
   std::string chromosome;
-  std::size_t start;
-  std::size_t end;
+  std::size_t start{};
+  std::size_t end{};
   std::string strand;
 };
 
 struct Snapshot {
   std::string text;
-  std::size_t rows;
-  std::size_t skipped;
+  std::size_t rows{};
+  std::size_t skipped{};
 };
 
 auto read_regions(const std::filesystem::path &annotation,

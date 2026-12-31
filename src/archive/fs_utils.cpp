@@ -9,6 +9,7 @@
 #include "io_utils.h"
 #include "progress.h"
 #include "resource/disk_manager.h"
+#include "sha256.h"
 #include "tar_utils.h"
 #include "test_failure_injection.h"
 #include "thread_pool.h"
@@ -61,6 +62,26 @@ auto normalize_archive_entry_name(std::string entry_name) -> std::string {
 
 namespace {
 
+auto archive_sources_size(const std::vector<tar_archive_source> &sources)
+    -> uint64_t {
+  uint64_t total = 0;
+  for (const auto &source : sources) {
+    if (source.from_memory) {
+      total += static_cast<uint64_t>(source.contents.size());
+      continue;
+    }
+    std::error_code file_ec;
+    const uint64_t file_size =
+        std::filesystem::file_size(source.disk_path, file_ec);
+    if (file_ec) {
+      throw std::runtime_error("Failed to stat archive input '" +
+                               source.disk_path + "': " + file_ec.message());
+    }
+    total += file_size;
+  }
+  return total;
+}
+
 auto create_tar_archive_from_sources_impl(
     const std::vector<tar_archive_source> &sources, const bool to_memory,
     const std::string *archive_path, const bool indexed) -> std::string {
@@ -89,8 +110,10 @@ auto create_tar_archive_from_sources_impl(
         const auto index = serialize_archive_index(index_entries);
         writer.add_file_bytes(kArchiveIndexName, index);
         auto manifest = parse_integrity_manifest(source.contents);
-        manifest.members.push_back({.path = std::string(kArchiveIndexName),
-                                    .digest = sha256_bytes(index)});
+        manifest.members.push_back({
+            .path = std::string(kArchiveIndexName),
+            .digest = sha256_bytes(index),
+        });
         std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
         manifest.root = compute_integrity_root(manifest.members);
         const auto manifest_contents = serialize_integrity_manifest(manifest);
@@ -104,10 +127,12 @@ auto create_tar_archive_from_sources_impl(
         const auto offset =
             writer.add_file_bytes(source.archive_path, source.contents);
         if (indexed) {
-          index_entries.push_back({.path = source.archive_path,
-                                   .type = tar::EntryType::Regular,
-                                   .size = source.contents.size(),
-                                   .payload_offset = offset});
+          index_entries.push_back({
+              .path = source.archive_path,
+              .type = tar::EntryType::Regular,
+              .size = source.contents.size(),
+              .payload_offset = offset,
+          });
         }
         archived_file_count++;
         archived_total_bytes += static_cast<uint64_t>(source.contents.size());
@@ -130,10 +155,12 @@ auto create_tar_archive_from_sources_impl(
           throw std::runtime_error(
               "Archive input size changed while writing: " + source.disk_path);
         }
-        index_entries.push_back({.path = source.archive_path,
-                                 .type = tar::EntryType::Regular,
-                                 .size = file_size,
-                                 .payload_offset = offset});
+        index_entries.push_back({
+            .path = source.archive_path,
+            .type = tar::EntryType::Regular,
+            .size = file_size,
+            .payload_offset = offset,
+        });
       }
       archived_total_bytes += file_size;
     }
@@ -144,22 +171,7 @@ auto create_tar_archive_from_sources_impl(
   };
 
   if (to_memory) {
-    for (const tar_archive_source &source : sources) {
-      if (source.from_memory) {
-        archived_total_bytes += static_cast<uint64_t>(source.contents.size());
-        continue;
-      }
-      std::error_code file_ec;
-      const uint64_t file_size =
-          std::filesystem::file_size(source.disk_path, file_ec);
-      if (file_ec) {
-        throw std::runtime_error("Failed to stat archive input '" +
-                                 source.disk_path + "': " + file_ec.message());
-      }
-      archived_total_bytes += file_size;
-    }
-    archive_bytes.reserve(static_cast<size_t>(archived_total_bytes));
-    archived_total_bytes = 0;
+    archive_bytes.reserve(static_cast<size_t>(archive_sources_size(sources)));
     tar::Writer writer(&archive_bytes);
     write_all(writer);
   } else {

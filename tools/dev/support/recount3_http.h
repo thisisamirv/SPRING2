@@ -5,7 +5,7 @@
 
 namespace recount3_http {
 struct Response {
-  int status;
+  int status{};
   std::string body;
 };
 

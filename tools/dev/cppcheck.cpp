@@ -29,6 +29,7 @@
 
 #include <minwindef.h>
 #include <stringapiset.h>
+#include <wincon.h> // IWYU pragma: keep
 #include <winnls.h>
 #endif
 
@@ -190,7 +191,8 @@ auto to_oem(const std::string &text) -> std::string {
                           count) != count) {
     throw std::runtime_error("Cannot encode batch command.");
   }
-  const UINT console_code_page = GetConsoleCP();
+  const UINT console_code_page =
+      GetConsoleCP(); // NOLINT(misc-include-cleaner): declared in wincon.h
   const UINT code_page =
       console_code_page == 0 ? GetOEMCP() : console_code_page;
   if (code_page == CP_UTF8) {

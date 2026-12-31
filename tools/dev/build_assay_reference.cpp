@@ -180,6 +180,7 @@ void write_output(const fs::path &path, const std::string &contents,
 }
 
 void update_snapshot(const Options &options) {
+  constexpr int kHttpOk = 200;
   verify(options.annotation, kAnnotationSha256);
   verify(options.recurrent_samples, kRecurrentSamplesSha256);
   const auto regions = recount3_snapshot::read_regions(
@@ -192,7 +193,7 @@ void update_snapshot(const Options &options) {
   const auto samples = recount3_snapshot::read_samples(input);
   const auto response =
       recount3_http::get(recount3_snapshot::request_path(regions, samples));
-  if (response.status != 200) {
+  if (response.status != kHttpOk) {
     throw std::runtime_error("Snaptron returned HTTP " +
                              std::to_string(response.status));
   }
@@ -229,10 +230,12 @@ auto main(int argc, char **argv) -> int {
     verify(options.recurrent_junctions, kRecurrentJunctionsSha256);
     verify(options.recurrent_samples, kRecurrentSamplesSha256);
     const auto result = assay_reference::build(
-        {.genome = options.genome,
-         .annotation = options.annotation,
-         .recurrent_junctions = options.recurrent_junctions,
-         .recurrent_samples = options.recurrent_samples},
+        {
+            .genome = options.genome,
+            .annotation = options.annotation,
+            .recurrent_junctions = options.recurrent_junctions,
+            .recurrent_samples = options.recurrent_samples,
+        },
         assay_reference::default_config(), options.threads);
     const auto digest = spring::sha256_to_hex(spring::sha256_bytes(result));
     if (digest != kReferenceSha256) {

@@ -59,6 +59,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <ostream>
@@ -197,7 +198,9 @@ TEST_CASE("Nested tar readers skip within the enclosing member") {
 
   std::string truncated_outer;
   spring::tar::Writer truncated_writer(&truncated_outer);
-  truncated_writer.add_file_bytes("inner", inner.substr(0, 515));
+  constexpr std::size_t kTruncatedInnerSize = 515;
+  truncated_writer.add_file_bytes("inner",
+                                  inner.substr(0, kTruncatedInnerSize));
   truncated_writer.add_file_bytes("after", "outside");
   truncated_writer.finish();
   spring::tar::Reader truncated{spring::tar::FromMemory{truncated_outer}};
@@ -224,7 +227,7 @@ TEST_CASE(
   writer.finish();
 
   const auto write_file = [&](std::string_view contents) {
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    std::ofstream output(path, std::ios::binary);
     REQUIRE(output.is_open());
     output.write(contents.data(),
                  static_cast<std::streamsize>(contents.size()));
@@ -272,15 +275,20 @@ TEST_CASE(
 }
 
 TEST_CASE("Indexed archives record and validate tar member positions") {
+  constexpr uint64_t kTarBlockSize = 512;
   std::vector<tar_archive_source> sources{
-      {.archive_path = "cp.bin",
-       .disk_path = {},
-       .contents = "params",
-       .from_memory = true},
-      {.archive_path = "read_1.0.bsc",
-       .disk_path = {},
-       .contents = "data",
-       .from_memory = true},
+      {
+          .archive_path = "cp.bin",
+          .disk_path = {},
+          .contents = "params",
+          .from_memory = true,
+      },
+      {
+          .archive_path = "read_1.0.bsc",
+          .disk_path = {},
+          .contents = "data",
+          .from_memory = true,
+      },
   };
   spring::append_integrity_manifest_to_sources(sources);
   const auto archive =
@@ -307,7 +315,7 @@ TEST_CASE("Indexed archives record and validate tar member positions") {
                   std::runtime_error);
 
   auto incorrect = entries;
-  incorrect.at(0).payload_offset += 512;
+  incorrect.at(0).payload_offset += kTarBlockSize;
   CHECK_THROWS_AS(spring::validate_archive_index(index, incorrect),
                   std::runtime_error);
   CHECK_THROWS_AS(
@@ -330,15 +338,21 @@ TEST_CASE("Indexed archives record and validate tar member positions") {
 }
 
 TEST_CASE("Indexed selection checks only retained payloads") {
+  constexpr std::size_t kPayloadSize = 200001;
+  constexpr std::size_t kRootPrefixLength = 5;
   std::vector<tar_archive_source> sources{
-      {.archive_path = "cp.bin",
-       .disk_path = {},
-       .contents = "params",
-       .from_memory = true},
-      {.archive_path = "read_1.0.bsc",
-       .disk_path = {},
-       .contents = std::string(200001, 'x'),
-       .from_memory = true},
+      {
+          .archive_path = "cp.bin",
+          .disk_path = {},
+          .contents = "params",
+          .from_memory = true,
+      },
+      {
+          .archive_path = "read_1.0.bsc",
+          .disk_path = {},
+          .contents = std::string(kPayloadSize, 'x'),
+          .from_memory = true,
+      },
   };
   spring::append_integrity_manifest_to_sources(sources);
   const auto original =
@@ -356,7 +370,9 @@ TEST_CASE("Indexed selection checks only retained payloads") {
     spring::tar::Reader reader(
         [&](char *dst, std::size_t count) {
           const auto size = std::min(count, bytes.size() - offset);
-          std::copy_n(bytes.data() + offset, size, dst);
+          std::copy_n(
+              std::next(bytes.begin(), static_cast<std::ptrdiff_t>(offset)),
+              size, dst);
           offset += size;
           return size;
         },
@@ -402,7 +418,7 @@ TEST_CASE("Indexed selection checks only retained payloads") {
   SUBCASE("A corrupt manifest root is rejected") {
     const auto position = bytes.find("root=");
     REQUIRE(position != std::string::npos);
-    auto &digit = bytes.at(position + 5);
+    auto &digit = bytes.at(position + kRootPrefixLength);
     digit = digit == '0' ? '1' : '0';
     spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
     CHECK_THROWS_AS(

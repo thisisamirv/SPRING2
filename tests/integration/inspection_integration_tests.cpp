@@ -5,8 +5,10 @@
 #include "archive/inspection/assay_atac.h"
 #include "archive/inspection/assay_detector.h"
 #include "archive/inspection/sra_metadata.h"
+#include "archive/tar_utils.h"
 #include "archive_fixtures.h"
 #include "command_line.h"
+#include "common/bounded_access.h"
 #include "common/params.h"
 #include "common/version.h"
 #include "decompression/archive_record_reconstruction.h"
@@ -29,6 +31,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -400,49 +403,94 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
 
 TEST_CASE("Benchmark assay detection fixtures") {
   struct Fixture {
-    const char *name;
-    const char *expected_base_assay;
-    const char *r1;
-    const char *r2;
-    const char *r3;
-    const char *i1;
-    const char *i2;
+    const char *name = "";
+    const char *expected_base_assay = "";
+    const char *r1 = "";
+    const char *r2 = "";
+    const char *r3 = "";
+    const char *i1 = "";
+    const char *i2 = "";
   };
   constexpr std::array fixtures{
-      Fixture{"unclassified genomic-like reads", "unknown",
-              "fixture_5.fastq.gz", "", "", "", ""},
-      Fixture{"bisulfite", "bisulfite", "fixture_10_R1.fastq.gz",
-              "fixture_10_R2.fastq.gz", "", "", ""},
-      Fixture{"sc-atac", "atac", "fixture_11_R1.fastq.gz",
-              "fixture_11_R2.fastq.gz", "fixture_11_R3.fastq.gz",
-              "fixture_11_I1.fastq.gz", ""},
-      Fixture{"sc-rna", "rna", "fixture_12_R1.fastq.gz",
-              "fixture_12_R2.fastq.gz", "", "fixture_12_I1.fastq.gz",
-              "fixture_12_I2.fastq.gz"},
-      Fixture{"sc-bisulfite", "bisulfite", "fixture_13_R1.fastq.gz",
-              "fixture_13_R2.fastq.gz", "", "", ""},
-      Fixture{"mixed-bisulfite", "bisulfite", "fixture_14_R1.fastq.gz",
-              "fixture_14_R2.fastq.gz", "", "", ""},
-      Fixture{"rrbs", "bisulfite", "fixture_15.fastq.gz", "", "", "", ""},
-      Fixture{"rna", "rna", "fixture_16.fastq.gz", "", "", "", ""},
-      Fixture{"sn-rna (insufficient current evidence)", "unknown",
-              "fixture_17_R1.fastq.gz", "fixture_17_R2.fastq.gz", "", "", ""},
-      Fixture{"atac", "atac", "fixture_18_R1.fastq.gz",
-              "fixture_18_R2.fastq.gz", "", "", ""},
+      Fixture{
+          .name = "unclassified genomic-like reads",
+          .expected_base_assay = "unknown",
+          .r1 = "fixture_5.fastq.gz",
+      },
+      Fixture{
+          .name = "bisulfite",
+          .expected_base_assay = "bisulfite",
+          .r1 = "fixture_10_R1.fastq.gz",
+          .r2 = "fixture_10_R2.fastq.gz",
+      },
+      Fixture{
+          .name = "sc-atac",
+          .expected_base_assay = "atac",
+          .r1 = "fixture_11_R1.fastq.gz",
+          .r2 = "fixture_11_R2.fastq.gz",
+          .r3 = "fixture_11_R3.fastq.gz",
+          .i1 = "fixture_11_I1.fastq.gz",
+      },
+      Fixture{
+          .name = "sc-rna",
+          .expected_base_assay = "rna",
+          .r1 = "fixture_12_R1.fastq.gz",
+          .r2 = "fixture_12_R2.fastq.gz",
+          .i1 = "fixture_12_I1.fastq.gz",
+          .i2 = "fixture_12_I2.fastq.gz",
+      },
+      Fixture{
+          .name = "sc-bisulfite",
+          .expected_base_assay = "bisulfite",
+          .r1 = "fixture_13_R1.fastq.gz",
+          .r2 = "fixture_13_R2.fastq.gz",
+      },
+      Fixture{
+          .name = "mixed-bisulfite",
+          .expected_base_assay = "bisulfite",
+          .r1 = "fixture_14_R1.fastq.gz",
+          .r2 = "fixture_14_R2.fastq.gz",
+      },
+      Fixture{
+          .name = "rrbs",
+          .expected_base_assay = "bisulfite",
+          .r1 = "fixture_15.fastq.gz",
+      },
+      Fixture{
+          .name = "rna",
+          .expected_base_assay = "rna",
+          .r1 = "fixture_16.fastq.gz",
+      },
+      Fixture{
+          .name = "sn-rna (insufficient current evidence)",
+          .expected_base_assay = "unknown",
+          .r1 = "fixture_17_R1.fastq.gz",
+          .r2 = "fixture_17_R2.fastq.gz",
+      },
+      Fixture{
+          .name = "atac",
+          .expected_base_assay = "atac",
+          .r1 = "fixture_18_R1.fastq.gz",
+          .r2 = "fixture_18_R2.fastq.gz",
+      },
   };
 
   spring::AssayDetector detector;
   for (const auto &fixture : fixtures) {
-    const auto result = detector.detect(
-        test_support::sample_asset_path(fixture.r1),
-        fixture.r2[0] == '\0' ? ""
-                              : test_support::sample_asset_path(fixture.r2),
-        fixture.r3[0] == '\0' ? ""
-                              : test_support::sample_asset_path(fixture.r3),
-        fixture.i1[0] == '\0' ? ""
-                              : test_support::sample_asset_path(fixture.i1),
-        fixture.i2[0] == '\0' ? ""
-                              : test_support::sample_asset_path(fixture.i2));
+    const auto result =
+        detector.detect(test_support::sample_asset_path(fixture.r1),
+                        std::string_view(fixture.r2).empty()
+                            ? ""
+                            : test_support::sample_asset_path(fixture.r2),
+                        std::string_view(fixture.r3).empty()
+                            ? ""
+                            : test_support::sample_asset_path(fixture.r3),
+                        std::string_view(fixture.i1).empty()
+                            ? ""
+                            : test_support::sample_asset_path(fixture.i1),
+                        std::string_view(fixture.i2).empty()
+                            ? ""
+                            : test_support::sample_asset_path(fixture.i2));
     const auto base_assay =
         result.assay.starts_with("sc-") ? result.assay.substr(3) : result.assay;
     CHECK_MESSAGE(base_assay == fixture.expected_base_assay,
@@ -454,29 +502,41 @@ TEST_CASE("Benchmark assay detection fixtures") {
 }
 
 TEST_CASE("Assay classification abstains on weak or conflicting evidence") {
-  CHECK(spring::pick_specialty_assay(39.0, 0.0, 0.0) == nullptr);
-  CHECK(spring::pick_specialty_assay(70.0, 70.0, 0.0) == nullptr);
-  CHECK(spring::pick_specialty_assay(70.0, 60.0, 0.0) == nullptr);
-  CHECK(std::string(spring::pick_specialty_assay(70.0, 40.0, 0.0)) ==
-        "bisulfite");
+  constexpr double kWeakScore = 39.0;
+  constexpr double kStrongScore = 70.0;
+  constexpr double kConflictingScore = 60.0;
+  constexpr double kSecondaryScore = 40.0;
+  constexpr double kPromoterOnlyScore = 15.0;
+  constexpr int kKmerCount = 1000;
+  constexpr int kHitCount = 100;
+  constexpr int kReadLength = 80;
+  CHECK(spring::pick_specialty_assay(kWeakScore, 0.0, 0.0) == nullptr);
+  CHECK(spring::pick_specialty_assay(kStrongScore, kStrongScore, 0.0) ==
+        nullptr);
+  CHECK(spring::pick_specialty_assay(kStrongScore, kConflictingScore, 0.0) ==
+        nullptr);
+  CHECK(std::string(spring::pick_specialty_assay(kStrongScore, kSecondaryScore,
+                                                 0.0)) == "bisulfite");
 
   spring::AssayDetectionStats stats;
-  stats.total_sampled_kmers = 1000;
-  stats.atac_hits = 100;
-  stats.r1_lengths.assign(100, 80);
+  stats.total_sampled_kmers = kKmerCount;
+  stats.atac_hits = kHitCount;
+  stats.r1_lengths.assign(kHitCount, kReadLength);
   const auto promoter_only = spring::score_atac_assay(stats, true);
-  CHECK(promoter_only.score == 15.0);
+  CHECK(promoter_only.score == kPromoterOnlyScore);
   CHECK(spring::pick_specialty_assay(0.0, promoter_only.score, 0.0) == nullptr);
   CHECK(promoter_only.evidence ==
         std::vector<std::string>{"promoter k-mer hits (supporting only)"});
 }
 
 TEST_CASE("No assay markers report unknown instead of genomic DNA") {
+  constexpr int kRecordCount = 256;
+  constexpr int kReadLength = 80;
   const fs::path dir = "assay_unknown_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
   const std::string input = (dir / "reads.fastq").string();
-  create_custom_fastq(input, 256, false, false, 80);
+  create_custom_fastq(input, kRecordCount, false, false, kReadLength);
 
   spring::AssayDetector detector;
   const auto result = detector.detect(input, "", "", "", "");
@@ -533,7 +593,7 @@ TEST_CASE("First-block reader stops after one encoded block") {
       if (total >= expected - 1) {
         boundary.push_back(record);
       }
-      expected_last = std::move(record);
+      expected_last = record;
       ++total;
     }
     REQUIRE(total == records);
@@ -542,7 +602,8 @@ TEST_CASE("First-block reader stops after one encoded block") {
       SpringReader range(archive, spring::SpringReaderLane::Reads, 1,
                          spring::SpringReaderRange{
                              .start = static_cast<uint64_t>(expected - 1),
-                             .end = static_cast<uint64_t>(records)});
+                             .end = static_cast<uint64_t>(records),
+                         });
       for (const auto &expected_record : boundary) {
         REQUIRE(range.next(record));
         CHECK(record.id == expected_record.id);
@@ -552,10 +613,11 @@ TEST_CASE("First-block reader stops after one encoded block") {
       CHECK_FALSE(range.next(record));
     }
     {
-      SpringReader empty_range(
-          archive, spring::SpringReaderLane::Reads, 1,
-          spring::SpringReaderRange{.start = static_cast<uint64_t>(records),
-                                    .end = static_cast<uint64_t>(records)});
+      SpringReader empty_range(archive, spring::SpringReaderLane::Reads, 1,
+                               spring::SpringReaderRange{
+                                   .start = static_cast<uint64_t>(records),
+                                   .end = static_cast<uint64_t>(records),
+                               });
       CHECK_FALSE(empty_range.next(record));
     }
     CHECK_THROWS_AS(
@@ -573,29 +635,33 @@ TEST_CASE("First-block reader stops after one encoded block") {
         });
     REQUIRE(selected.selected_integrity_verified);
     spring::decompression_archive_artifact artifact{
-        .files = std::move(selected.members), .scratch_dir = {}};
+        .files = std::move(selected.members),
+        .scratch_dir = {},
+    };
     spring::compression_params cp{};
     spring::read_archive_compression_params(artifact, cp);
     const auto plan = spring::build_archive_decompression_plan(cp);
     class CollectSink final : public spring::DecompressionSink {
     public:
       void consume_step(std::string *ids, int stream, std::string *reads,
-                        uint32_t count, const std::string *qualities) override {
+                        uint32_t batch_count,
+                        const std::string *qualities) override {
         REQUIRE(stream == 0);
-        const std::span<const std::string> id_values(ids, count);
-        const std::span<const std::string> read_values(reads, count);
+        const std::span<const std::string> id_values(ids, batch_count);
+        const std::span<const std::string> read_values(reads, batch_count);
         const std::span<const std::string> quality_values(
-            qualities, qualities != nullptr ? count : 0);
-        for (uint32_t i = 0; i < count; ++i) {
-          spring::ReadRecord record{
+            qualities, qualities != nullptr ? batch_count : 0);
+        for (uint32_t i = 0; i < batch_count; ++i) {
+          spring::ReadRecord decoded{
               .id = spring::at(id_values, i),
               .sequence = spring::at(read_values, i),
               .quality =
-                  quality_values.empty() ? "" : spring::at(quality_values, i)};
+                  quality_values.empty() ? "" : spring::at(quality_values, i),
+          };
           if (record_count == 0) {
-            first = record;
+            first = decoded;
           }
-          last = std::move(record);
+          last = std::move(decoded);
           ++record_count;
         }
       }
@@ -642,6 +708,7 @@ TEST_CASE("First-block reader stops after one encoded block") {
 }
 
 TEST_CASE("Block-range decoding preserves paired long reads") {
+  constexpr int kReadLength = 600;
   const fs::path dir = "paired_block_decode_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -655,16 +722,28 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
     REQUIRE(second.is_open());
     for (int i = 0; i <= spring::NUM_READS_PER_BLOCK_LONG; ++i) {
       const auto id = "@pair_" + std::to_string(i);
-      test_support::write_fastq_record(first, id + "/1", std::string(600, 'A'),
-                                       std::string(600, 'I'), false, false);
-      test_support::write_fastq_record(second, id + "/2", std::string(600, 'C'),
-                                       std::string(600, 'J'), false, false);
+      test_support::write_fastq_record(
+          first, id + "/1", std::string(kReadLength, 'A'),
+          std::string(kReadLength, 'I'), false, false);
+      test_support::write_fastq_record(
+          second, id + "/2", std::string(kReadLength, 'C'),
+          std::string(kReadLength, 'J'), false, false);
     }
     REQUIRE(first.good());
     REQUIRE(second.good());
   }
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
-              "-t", "2"});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "-o",
+      archive,
+      "-t",
+      "2",
+  });
   SpringReader full(archive, spring::SpringReaderLane::Reads, 1);
   spring::ReadRecord first;
   spring::ReadRecord second;
@@ -682,10 +761,11 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
   }
   REQUIRE(boundary.size() == 2);
   {
-    SpringReader range(
-        archive, spring::SpringReaderLane::Reads, 1,
-        spring::SpringReaderRange{.start = spring::NUM_READS_PER_BLOCK_LONG - 1,
-                                  .end = spring::NUM_READS_PER_BLOCK_LONG + 1});
+    SpringReader range(archive, spring::SpringReaderLane::Reads, 1,
+                       spring::SpringReaderRange{
+                           .start = spring::NUM_READS_PER_BLOCK_LONG - 1,
+                           .end = spring::NUM_READS_PER_BLOCK_LONG + 1,
+                       });
     for (const auto &expected : boundary) {
       REQUIRE(range.next(first, second));
       CHECK(first.id == expected.at(0).id);
@@ -702,8 +782,10 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
       spring::read_indexed_archive_selection(tar, [](std::string_view name) {
         return !name.ends_with(".0") && !name.ends_with(".0.bsc");
       });
-  spring::decompression_archive_artifact artifact{
-      .files = std::move(selected.members), .scratch_dir = {}};
+  const spring::decompression_archive_artifact artifact{
+      .files = std::move(selected.members),
+      .scratch_dir = {},
+  };
   spring::compression_params cp{};
   spring::read_archive_compression_params(artifact, cp);
   const auto plan = spring::build_archive_decompression_plan(cp);
@@ -714,7 +796,10 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
       REQUIRE(count == 1);
       REQUIRE(qualities != nullptr);
       records.at(static_cast<size_t>(stream)) = {
-          .id = *ids, .sequence = *reads, .quality = *qualities};
+          .id = *ids,
+          .sequence = *reads,
+          .quality = *qualities,
+      };
       ++calls;
     }
     std::array<spring::ReadRecord, 2> records;
@@ -734,6 +819,7 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
 
 TEST_CASE(
     "Range reader preserves paired short reads across blocks without order") {
+  constexpr int kReadLength = 36;
   const fs::path dir = "paired_short_range_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -741,10 +827,22 @@ TEST_CASE(
   const auto r2 = (dir / "r2.fastq").string();
   const auto archive = (dir / "paired.sp").string();
   const int count = spring::NUM_READS_PER_BLOCK + 1;
-  create_custom_fastq(r1, count, false, false, 36);
-  create_custom_fastq(r2, count, false, false, 36);
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--strip", "o",
-              "-o", archive, "-t", "2"});
+  create_custom_fastq(r1, count, false, false, kReadLength);
+  create_custom_fastq(r2, count, false, false, kReadLength);
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "--strip",
+      "o",
+      "-o",
+      archive,
+      "-t",
+      "2",
+  });
 
   SpringReader full(archive, spring::SpringReaderLane::Reads, 1);
   spring::ReadRecord first;
@@ -759,10 +857,11 @@ TEST_CASE(
   }
   REQUIRE(index == count);
   REQUIRE(boundary.size() == 2);
-  SpringReader range(
-      archive, spring::SpringReaderLane::Reads, 1,
-      spring::SpringReaderRange{.start = spring::NUM_READS_PER_BLOCK - 1,
-                                .end = spring::NUM_READS_PER_BLOCK + 1});
+  SpringReader range(archive, spring::SpringReaderLane::Reads, 1,
+                     spring::SpringReaderRange{
+                         .start = spring::NUM_READS_PER_BLOCK - 1,
+                         .end = spring::NUM_READS_PER_BLOCK + 1,
+                     });
   for (const auto &expected : boundary) {
     REQUIRE(range.next(first, second));
     CHECK(first.id == expected.at(0).id);

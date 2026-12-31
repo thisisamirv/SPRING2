@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -35,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -81,9 +83,11 @@ auto range_member_needed(std::string_view name,
       suffix.remove_suffix(4);
     }
     uint32_t number = 0;
-    const auto [end, error] =
-        std::from_chars(suffix.data(), suffix.data() + suffix.size(), number);
-    if (error == std::errc{} && end == suffix.data() + suffix.size()) {
+    const auto *const suffix_begin = suffix.data();
+    const auto *const suffix_end =
+        std::next(suffix_begin, static_cast<std::ptrdiff_t>(suffix.size()));
+    const auto [end, error] = std::from_chars(suffix_begin, suffix_end, number);
+    if (error == std::errc{} && end == suffix_end) {
       return number >= blocks.first && number < blocks.end;
     }
     break;
@@ -832,7 +836,11 @@ private:
   }
 
   void open_range(std::optional<bundle_manifest> &alias_manifest) {
-    if (range_->start > range_->end) {
+    if (!range_) {
+      throw std::logic_error("Range opening requires a record range.");
+    }
+    const auto &range = *range_;
+    if (range.start > range.end) {
       throw std::invalid_argument("Record range is reversed.");
     }
     const auto outer = read_files_from_tar_memory(
@@ -893,17 +901,17 @@ private:
                                : params_.read_info.num_reads;
     const uint32_t block_size =
         resolve_num_reads_per_block(params_, params_.encoding.long_flag);
-    if (range_->end > count) {
+    if (range.end > count) {
       throw std::invalid_argument("Record range is out of bounds.");
     }
     decompression_block_range blocks;
-    if (range_->start != range_->end) {
-      blocks.first = static_cast<uint32_t>(range_->start / block_size);
-      blocks.end = static_cast<uint32_t>((range_->end - 1) / block_size + 1);
+    if (range.start != range.end) {
+      blocks.first = static_cast<uint32_t>(range.start / block_size);
+      blocks.end = static_cast<uint32_t>(((range.end - 1) / block_size) + 1);
       range_skip_ =
-          range_->start - static_cast<uint64_t>(blocks.first) * block_size;
+          range.start - (static_cast<uint64_t>(blocks.first) * block_size);
     }
-    range_remaining_ = range_->end - range_->start;
+    range_remaining_ = range.end - range.start;
     range_blocks_ = blocks;
     const auto metadata_bytes = artifact_.require("cp.bin");
     auto selected = load_range_selection([&](std::string_view name) {

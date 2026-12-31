@@ -291,10 +291,12 @@ auto write_replacement_member(tar::Writer &writer, const tar::Entry &entry,
         replacement_hash.update(dst, read);
         return read;
       });
-  index_entries.push_back({.path = entry.path,
-                           .type = tar::EntryType::Regular,
-                           .size = size,
-                           .payload_offset = offset});
+  index_entries.push_back({
+      .path = entry.path,
+      .type = tar::EntryType::Regular,
+      .size = size,
+      .payload_offset = offset,
+  });
   return replacement_hash.final();
 }
 
@@ -308,6 +310,28 @@ struct MemberActions {
   bool replace_format;
   bool replace_quality;
 };
+
+auto rewrite_buffered_contents(std::string contents, const tar::Entry &entry,
+                               const MemberActions &actions,
+                               const std::optional<std::string> &note,
+                               bool strip_ids, bool strip_quality,
+                               const compression_params::QualityConfig *quality,
+                               bool long_quality) -> std::string {
+  if (actions.replace_quality) {
+    return requantize_member(contents, entry.path, *quality, long_quality);
+  }
+  if (actions.replace_format) {
+    const auto decoded = bsc_decompress_bytes(
+        std::vector<char>(contents.begin(), contents.end()));
+    const auto adjusted = text_format_without_checksum(
+        std::string(decoded.begin(), decoded.end()));
+    const auto compressed =
+        bsc_compress_bytes(std::vector<char>(adjusted.begin(), adjusted.end()));
+    return {compressed.begin(), compressed.end()};
+  }
+  return rewrite_member_metadata(std::move(contents), note, strip_ids,
+                                 strip_quality, quality);
+}
 
 auto member_actions(const std::string &path,
                     const std::optional<std::string> &note,
@@ -403,11 +427,12 @@ void stream_rewrite_single(
         entry.path != kIntegrityManifestName) {
       original_index_entries.push_back(entry);
     }
-    const auto [is_manifest, is_metadata, is_accessions, remove,
-                replace_metadata, replace_accessions, replace_format,
-                replace_quality] =
+    const auto actions =
         member_actions(entry.path, note, accessions, strip_ids, strip_quality,
                        adjust_text_format, quality);
+    const auto [is_manifest, is_metadata, is_accessions, remove,
+                replace_metadata, replace_accessions, replace_format,
+                replace_quality] = actions;
     found_metadata |= is_metadata;
     found_accessions |= is_accessions;
     const std::string *replacement = find_replacement(replacements, entry.path);
@@ -434,27 +459,17 @@ void stream_rewrite_single(
         manifest = std::move(contents);
         continue;
       }
-      if (replace_quality) {
-        contents =
-            requantize_member(contents, entry.path, *quality, long_quality);
-      } else if (replace_format) {
-        const auto decoded = bsc_decompress_bytes(
-            std::vector<char>(contents.begin(), contents.end()));
-        const auto adjusted = text_format_without_checksum(
-            std::string(decoded.begin(), decoded.end()));
-        const auto compressed = bsc_compress_bytes(
-            std::vector<char>(adjusted.begin(), adjusted.end()));
-        contents.assign(compressed.begin(), compressed.end());
-      } else {
-        contents = rewrite_member_metadata(std::move(contents), note, strip_ids,
-                                           strip_quality, quality);
-      }
+      contents = rewrite_buffered_contents(std::move(contents), entry, actions,
+                                           note, strip_ids, strip_quality,
+                                           quality, long_quality);
       if (writer) {
         const auto offset = writer->add_file_bytes(entry.path, contents);
-        updated_index_entries.push_back({.path = entry.path,
-                                         .type = tar::EntryType::Regular,
-                                         .size = contents.size(),
-                                         .payload_offset = offset});
+        updated_index_entries.push_back({
+            .path = entry.path,
+            .type = tar::EntryType::Regular,
+            .size = contents.size(),
+            .payload_offset = offset,
+        });
         updated_digests.push_back(
             {.path = entry.path, .digest = sha256_bytes(contents)});
       }
@@ -462,10 +477,12 @@ void stream_rewrite_single(
                replacement == nullptr) {
       const auto offset =
           writer->add_file_source(entry.path, entry.size, read_chunk);
-      updated_index_entries.push_back({.path = entry.path,
-                                       .type = tar::EntryType::Regular,
-                                       .size = entry.size,
-                                       .payload_offset = offset});
+      updated_index_entries.push_back({
+          .path = entry.path,
+          .type = tar::EntryType::Regular,
+          .size = entry.size,
+          .payload_offset = offset,
+      });
     } else {
       while (read_chunk(buffer.data(), buffer.size()) != 0) {
         throw_if_interrupted();
@@ -473,10 +490,12 @@ void stream_rewrite_single(
       if (writer && replace_accessions) {
         const auto contents = serialize_sra_accessions(*accessions);
         const auto offset = writer->add_file_bytes(entry.path, contents);
-        updated_index_entries.push_back({.path = entry.path,
-                                         .type = tar::EntryType::Regular,
-                                         .size = contents.size(),
-                                         .payload_offset = offset});
+        updated_index_entries.push_back({
+            .path = entry.path,
+            .type = tar::EntryType::Regular,
+            .size = contents.size(),
+            .payload_offset = offset,
+        });
         updated_digests.push_back(
             {.path = entry.path, .digest = sha256_bytes(contents)});
       } else if (writer && replacement != nullptr) {
@@ -511,10 +530,12 @@ void stream_rewrite_single(
   if (accessions != nullptr && !found_accessions) {
     const auto contents = serialize_sra_accessions(*accessions);
     const auto offset = writer->add_file_bytes(kSraAccessionsMember, contents);
-    updated_index_entries.push_back({.path = std::string(kSraAccessionsMember),
-                                     .type = tar::EntryType::Regular,
-                                     .size = contents.size(),
-                                     .payload_offset = offset});
+    updated_index_entries.push_back({
+        .path = std::string(kSraAccessionsMember),
+        .type = tar::EntryType::Regular,
+        .size = contents.size(),
+        .payload_offset = offset,
+    });
     updated_digests.push_back({
         .path = std::string(kSraAccessionsMember),
         .digest = sha256_bytes(contents),
@@ -523,8 +544,10 @@ void stream_rewrite_single(
   if (original_index) {
     const auto index = serialize_archive_index(updated_index_entries);
     writer->add_file_bytes(kArchiveIndexName, index);
-    updated_digests.push_back({.path = std::string(kArchiveIndexName),
-                               .digest = sha256_bytes(index)});
+    updated_digests.push_back({
+        .path = std::string(kArchiveIndexName),
+        .digest = sha256_bytes(index),
+    });
   }
   if (manifest) {
     archive_integrity_manifest updated;

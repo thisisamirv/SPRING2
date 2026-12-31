@@ -11,6 +11,7 @@
 #include <cstring>
 #include <exception>
 #include <ios>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>

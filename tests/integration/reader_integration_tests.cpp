@@ -3,6 +3,7 @@
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "archive/integrity_utils.h"
+#include "archive/tar_utils.h"
 #include "archive_fixtures.h"
 #include "command_line.h"
 #include "common/params.h"
@@ -201,17 +202,21 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
                            spring::SpringReaderScope::FirstBlock);
   expect_read_ids(first_index, kGroupedReaderRecords);
 
-  for (const auto lane : {SpringReaderLane::Reads, SpringReaderLane::Read3,
-                          SpringReaderLane::Index}) {
+  constexpr int kRangeEnd = 5;
+  for (const auto lane : {
+           SpringReaderLane::Reads,
+           SpringReaderLane::Read3,
+           SpringReaderLane::Index,
+       }) {
     SpringReader sequential(archive_path, lane, 1);
     SpringReader range(archive_path, lane, 1,
-                       spring::SpringReaderRange{.start = 2, .end = 5});
+                       spring::SpringReaderRange{.start = 2, .end = kRangeEnd});
     REQUIRE(sequential.paired_end() == range.paired_end());
     ReadRecord expected;
     ReadRecord expected_mate;
     ReadRecord actual;
     ReadRecord actual_mate;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < kRangeEnd; ++i) {
       REQUIRE((sequential.paired_end()
                    ? sequential.next(expected, expected_mate)
                    : sequential.next(expected)));
@@ -238,17 +243,21 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
 
 TEST_CASE(
     "Range readers match sequential output for FASTA and stripped reads") {
+  constexpr int kRecordCount = 20;
+  constexpr int kFirstEnd = 5;
+  constexpr int kSecondEnd = 8;
+  constexpr int kEmptyPosition = 10;
   const fs::path dir = "reader_range_variants_tmp";
   fs::create_directories(dir);
   const test_support::ScopedDirectoryCleanup cleanup(dir);
   const auto fastq = (dir / "reads.fastq").string();
   const auto fasta = (dir / "reads.fasta").string();
   const auto archive = (dir / "reads.sp").string();
-  create_dummy_fastq(fastq, 20);
+  create_dummy_fastq(fastq, kRecordCount);
   {
     std::ofstream output(fasta, std::ios::binary);
     REQUIRE(output.is_open());
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < kRecordCount; ++i) {
       output << ">read_" << i << "\nACGTACGTACGTACGTACGTACGTACGTACGT\n";
     }
     REQUIRE(output.good());
@@ -257,12 +266,16 @@ TEST_CASE(
     const std::string *input;
     const char *strip;
   };
-  for (const auto &variant :
-       {Variant{&fasta, ""}, Variant{&fastq, "o"}, Variant{&fastq, "i"},
-        Variant{&fastq, "q"}, Variant{&fastq, "ioq"}}) {
+  for (const auto &variant : {
+           Variant{.input = &fasta, .strip = ""},
+           Variant{.input = &fastq, .strip = "o"},
+           Variant{.input = &fastq, .strip = "i"},
+           Variant{.input = &fastq, .strip = "q"},
+           Variant{.input = &fastq, .strip = "ioq"},
+       }) {
     std::vector<std::string> command{
-        spring_binary(), "-c", "--R1", *variant.input, "-o",
-        archive,         "-t", "1"};
+        spring_binary(), "-c", "--R1", *variant.input, "-o", archive, "-t", "1",
+    };
     if (*variant.strip != '\0') {
       command.insert(command.end(), {"--strip", variant.strip});
     }
@@ -270,15 +283,18 @@ TEST_CASE(
 
     SpringReader sequential(archive, SpringReaderLane::Reads, 1);
     SpringReader first(archive, SpringReaderLane::Reads, 1,
-                       spring::SpringReaderRange{.start = 2, .end = 5});
-    SpringReader second(archive, SpringReaderLane::Reads, 1,
-                        spring::SpringReaderRange{.start = 4, .end = 8});
+                       spring::SpringReaderRange{.start = 2, .end = kFirstEnd});
+    SpringReader second(
+        archive, SpringReaderLane::Reads, 1,
+        spring::SpringReaderRange{.start = 4, .end = kSecondEnd});
     ReadRecord expected;
     ReadRecord actual;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < kSecondEnd; ++i) {
       REQUIRE(sequential.next(expected));
-      for (auto *range :
-           {i >= 2 && i < 5 ? &first : nullptr, i >= 4 ? &second : nullptr}) {
+      for (auto *range : {
+               i >= 2 && i < kFirstEnd ? &first : nullptr,
+               i >= 4 ? &second : nullptr,
+           }) {
         if (range == nullptr) {
           continue;
         }
@@ -291,7 +307,10 @@ TEST_CASE(
     CHECK_FALSE(first.next(actual));
     CHECK_FALSE(second.next(actual));
     SpringReader empty(archive, SpringReaderLane::Reads, 1,
-                       spring::SpringReaderRange{.start = 10, .end = 10});
+                       spring::SpringReaderRange{
+                           .start = kEmptyPosition,
+                           .end = kEmptyPosition,
+                       });
     CHECK_FALSE(empty.next(actual));
   }
 
@@ -301,7 +320,7 @@ TEST_CASE(
   while (sequential.next(record)) {
     expected.push_back(record);
   }
-  REQUIRE(expected.size() == 20);
+  REQUIRE(expected.size() == kRecordCount);
   const auto read_range = [&archive](uint64_t start, uint64_t end) {
     SpringReader reader(archive, SpringReaderLane::Reads, 1,
                         spring::SpringReaderRange{.start = start, .end = end});
@@ -312,8 +331,8 @@ TEST_CASE(
     }
     return records;
   };
-  auto first = std::async(std::launch::async, read_range, 2, 5);
-  auto second = std::async(std::launch::async, read_range, 4, 8);
+  auto first = std::async(std::launch::async, read_range, 2, kFirstEnd);
+  auto second = std::async(std::launch::async, read_range, 4, kSecondEnd);
   const auto first_records = first.get();
   const auto second_records = second.get();
   REQUIRE(first_records.size() == 3);

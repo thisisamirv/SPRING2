@@ -14,6 +14,7 @@
 #include <fstream>
 #include <functional>
 #include <ios>
+#include <iosfwd>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -738,7 +739,7 @@ void Reader::skip_raw(uint64_t byte_count) {
       if (end == std::streampos(-1) || end < start) {
         throw std::runtime_error("Failed seeking tar archive.");
       }
-      if (byte_count > static_cast<uint64_t>(end - start)) {
+      if (std::cmp_greater(byte_count, end - start)) {
         throw std::runtime_error("Unexpected EOF in tar archive.");
       }
       if (byte_count >

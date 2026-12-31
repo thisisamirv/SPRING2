@@ -2,10 +2,13 @@
 
 #include "archive_integrity.h"
 #include "fs_utils.h"
+#include "sha256.h"
+#include "tar_utils.h"
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -19,13 +22,16 @@ namespace spring {
 namespace {
 
 constexpr std::string_view kHeader = "version=SPRING2_RANGE_INDEX_V1\n";
+constexpr uint64_t kTarBlockSize = 512;
 
 auto parse_number(std::string_view text) -> uint64_t {
   uint64_t value = 0;
-  const auto [end, error] =
-      std::from_chars(text.data(), text.data() + text.size(), value);
+  const auto *const text_begin = text.data();
+  const auto *const text_end =
+      std::next(text_begin, static_cast<std::ptrdiff_t>(text.size()));
+  const auto [end, error] = std::from_chars(text_begin, text_end, value);
   if (text.empty() || (text.size() > 1 && text.front() == '0') ||
-      error != std::errc{} || end != text.data() + text.size()) {
+      error != std::errc{} || end != text_end) {
     throw std::runtime_error("Invalid range index number.");
   }
   return value;
@@ -37,8 +43,9 @@ void check_entry(const tar::Entry &entry) {
       entry.path.find_first_of("\t\r\n") != std::string::npos ||
       entry.path.find('\0') != std::string::npos ||
       entry.path == kArchiveIndexName || entry.path == kIntegrityManifestName ||
-      entry.type != tar::EntryType::Regular || entry.payload_offset < 512 ||
-      entry.payload_offset % 512 != 0 ||
+      entry.type != tar::EntryType::Regular ||
+      entry.payload_offset < kTarBlockSize ||
+      entry.payload_offset % kTarBlockSize != 0 ||
       entry.size >
           std::numeric_limits<uint64_t>::max() - entry.payload_offset) {
     throw std::runtime_error("Invalid range index entry: " + entry.path);

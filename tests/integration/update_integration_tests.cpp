@@ -484,7 +484,8 @@ TEST_CASE("Update strips independent streams without recompressing reads") {
   options.verbosity = log_level::quiet;
   options.compression_route = spring::CompressionStorageRoute::disk;
   options.route_explicit = true;
-  options.note = std::string(800, 'N');
+  constexpr std::size_t kLargeNoteLength = 800;
+  options.note = std::string(kLargeNoteLength, 'N');
   SUBCASE("identifiers") { options.strip_ids = true; }
   SUBCASE("qualities") { options.strip_quality = true; }
   SUBCASE("identifiers and qualities") {

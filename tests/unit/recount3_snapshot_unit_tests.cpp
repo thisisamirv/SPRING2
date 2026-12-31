@@ -1,8 +1,10 @@
 #include "../../tools/dev/support/recount3_snapshot.h"
 #include "../support/doctest/doctest.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -30,7 +32,21 @@ TEST_CASE(
 
 TEST_CASE("Recount3 query encodes region and cohort parameters") {
   const std::vector<recount3_snapshot::Region> regions = {
-      {"t1", "chr1", 10, 100, "+"}, {"t2", "chr 2", 20, 200, "-"}};
+      {
+          .transcript = "t1",
+          .chromosome = "chr1",
+          .start = 10,
+          .end = 100,
+          .strand = "+",
+      },
+      {
+          .transcript = "t2",
+          .chromosome = "chr 2",
+          .start = 20,
+          .end = 200,
+          .strand = "-",
+      },
+  };
   CHECK(recount3_snapshot::request_path(regions, {2, 1}) ==
         "/srav3h/snaptron?regions=chr1%3A10-100%2Cchr%202%3A20-200"
         "&contains=1&fields=snaptron_id%2Cchromosome%2Cstart%2Cend%2Cstrand"
@@ -53,12 +69,12 @@ TEST_CASE("Recount3 regions match selected transcripts to GTF gene spans") {
   REQUIRE(output);
   const auto regions = recount3_snapshot::read_regions(path, {"t1", "t2"});
   REQUIRE(regions.size() == 2);
-  CHECK(regions[0].transcript == "t2");
-  CHECK(regions[0].chromosome == "chr2");
-  CHECK(regions[0].start == 20);
-  CHECK(regions[0].end == 200);
-  CHECK(regions[0].strand == "-");
-  CHECK(regions[1].transcript == "t1");
+  CHECK(regions.at(0).transcript == "t2");
+  CHECK(regions.at(0).chromosome == "chr2");
+  CHECK(regions.at(0).start == 20);
+  CHECK(regions.at(0).end == 200);
+  CHECK(regions.at(0).strand == "-");
+  CHECK(regions.at(1).transcript == "t1");
   CHECK_THROWS(recount3_snapshot::read_regions(path, {"t1", "missing"}));
   CHECK_THROWS(recount3_snapshot::read_regions(path, {"t1", "t1"}));
   std::ofstream extra(path, std::ios::app);
@@ -75,9 +91,28 @@ TEST_CASE(
   const std::string header = "DataSource:Type\tsnaptron_id\tchromosome\tstart\t"
                              "end\tstrand\tsamples\tsamples_count\n";
   const std::vector<recount3_snapshot::Region> regions = {
-      {"t1", "chr1", 10, 100, "+"},
-      {"t2", "chr1", 50, 150, "+"},
-      {"t3", "chr1", 10, 100, "-"}};
+      {
+          .transcript = "t1",
+          .chromosome = "chr1",
+          .start = 10,
+          .end = 100,
+          .strand = "+",
+      },
+      {
+          .transcript = "t2",
+          .chromosome = "chr1",
+          .start = 50,
+          .end = 150,
+          .strand = "+",
+      },
+      {
+          .transcript = "t3",
+          .chromosome = "chr1",
+          .start = 10,
+          .end = 100,
+          .strand = "-",
+      },
+  };
   std::istringstream input(header + "srav3h:I\t1\tchr1\t10\t49\t+\t,2:3\t1\n"
                                     "srav3h:I\t2\tchr1\t50\t90\t+\t,2:4\t1\n"
                                     "srav3h:I\t3\tchr1\t10\t100\t-\t,2:5\t1\n"

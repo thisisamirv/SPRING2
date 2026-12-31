@@ -5,7 +5,9 @@
 #include <array>
 #include <charconv>
 #include <cstddef>
+#include <filesystem>
 #include <istream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -19,8 +21,12 @@ namespace recount3_snapshot {
 namespace {
 
 constexpr std::array<std::string_view, 8> kFields = {
-    "DataSource:Type", "snaptron_id", "chromosome",   "start", "end",
-    "strand",          "samples",     "samples_count"};
+    "DataSource:Type", "snaptron_id", "chromosome",    "start", "end",
+    "strand",          "samples",     "samples_count",
+};
+constexpr std::size_t kGtfColumnCount = 9;
+constexpr std::size_t kGtfStrandColumn = 6;
+constexpr std::size_t kSnaptronStrandColumn = 5;
 
 auto split(std::string_view text, char delimiter) -> std::vector<std::string> {
   std::vector<std::string> result;
@@ -41,10 +47,10 @@ auto tsv_fields(std::string_view line) -> std::vector<std::string> {
   bool quoted = false;
   bool closed = false;
   for (std::size_t i = 0; i < line.size(); ++i) {
-    const char ch = line[i];
+    const char ch = line.at(i);
     if (quoted) {
       if (ch == '"') {
-        if (i + 1 < line.size() && line[i + 1] == '"') {
+        if (i + 1 < line.size() && line.at(i + 1) == '"') {
           field += '"';
           ++i;
         } else {
@@ -75,17 +81,17 @@ auto tsv_fields(std::string_view line) -> std::vector<std::string> {
 
 auto number(std::string_view text) -> std::size_t {
   std::size_t value = 0;
-  const auto result =
-      std::from_chars(text.data(), text.data() + text.size(), value);
-  if (text.empty() || result.ec != std::errc{} ||
-      result.ptr != text.data() + text.size()) {
+  const auto *const begin = text.data();
+  const auto *const end =
+      std::next(begin, static_cast<std::ptrdiff_t>(text.size()));
+  const auto result = std::from_chars(begin, end, value);
+  if (text.empty() || result.ec != std::errc{} || result.ptr != end) {
     throw std::runtime_error("Invalid integer: " + std::string(text));
   }
   return value;
 }
 
-auto attribute(std::string_view attributes, std::string_view name)
-    -> std::string {
+auto attribute(const std::string &attributes, const char *name) -> std::string {
   for (const auto &part : split(attributes, ';')) {
     const auto first = part.find_first_not_of(' ');
     if (first == std::string::npos) {
@@ -132,6 +138,7 @@ void strip_cr(std::string &line) {
 
 auto encode_query(std::string_view value) -> std::string {
   constexpr std::string_view hex = "0123456789ABCDEF";
+  constexpr unsigned int kHexDigitMask = 15U;
   std::string result;
   for (const unsigned char ch : value) {
     if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
@@ -140,8 +147,8 @@ auto encode_query(std::string_view value) -> std::string {
       result += static_cast<char>(ch);
     } else {
       result += '%';
-      result += hex[ch >> 4U];
-      result += hex[ch & 15U];
+      result += hex.at(ch >> 4U);
+      result += hex.at(ch & kHexDigitMask);
     }
   }
   return result;
@@ -157,8 +164,8 @@ auto read_regions(const std::filesystem::path &annotation,
   }
   struct Gene {
     std::string chromosome;
-    std::size_t start;
-    std::size_t end;
+    std::size_t start{};
+    std::size_t end{};
     std::string strand;
   };
   std::map<std::string, Gene> genes;
@@ -172,15 +179,15 @@ auto read_regions(const std::filesystem::path &annotation,
       continue;
     }
     const auto fields = split(line, '\t');
-    if (fields.size() != 9) {
+    if (fields.size() != kGtfColumnCount) {
       throw std::runtime_error("Malformed GTF row");
     }
-    if (fields[2] != "gene" && fields[2] != "transcript") {
+    if (fields.at(2) != "gene" && fields.at(2) != "transcript") {
       continue;
     }
-    const auto gene_id = attribute(fields[8], "gene_id");
-    if (fields[2] == "transcript") {
-      const auto transcript = attribute(fields[8], "transcript_id");
+    const auto gene_id = attribute(fields.at(8), "gene_id");
+    if (fields.at(2) == "transcript") {
+      const auto transcript = attribute(fields.at(8), "transcript_id");
       if (wanted.contains(transcript)) {
         if (gene_id.empty()) {
           throw std::runtime_error("Selected transcript has no gene ID");
@@ -196,8 +203,12 @@ auto read_regions(const std::filesystem::path &annotation,
       if (gene_id.empty()) {
         throw std::runtime_error("GTF gene row has no gene ID");
       }
-      genes.insert_or_assign(gene_id, Gene{fields[0], number(fields[3]),
-                                           number(fields[4]), fields[6]});
+      genes.insert_or_assign(gene_id, Gene{
+                                          .chromosome = fields.at(0),
+                                          .start = number(fields.at(3)),
+                                          .end = number(fields.at(4)),
+                                          .strand = fields.at(kGtfStrandColumn),
+                                      });
     }
   }
   if (selected.size() != transcripts.size()) {
@@ -210,9 +221,13 @@ auto read_regions(const std::filesystem::path &annotation,
     if (gene == genes.end()) {
       throw std::runtime_error("Missing GTF gene row for " + gene_id);
     }
-    result.push_back({selected.at(gene_id), gene->second.chromosome,
-                      gene->second.start, gene->second.end,
-                      gene->second.strand});
+    result.push_back({
+        .transcript = selected.at(gene_id),
+        .chromosome = gene->second.chromosome,
+        .start = gene->second.start,
+        .end = gene->second.end,
+        .strand = gene->second.strand,
+    });
   }
   return result;
 }
@@ -220,10 +235,15 @@ auto read_regions(const std::filesystem::path &annotation,
 auto read_samples(std::istream &input) -> std::vector<std::size_t> {
   const std::set<std::string> excluded_runs = {
       "SRR554369",   "SRR16559779", "SRR2876096",  "ENCFF000MNC", "ENCFF312AWH",
-      "ENCFF672ONG", "ENCFF951LHO", "ENCFF774CPY", "ENCFF160WRX"};
+      "ENCFF672ONG", "ENCFF951LHO", "ENCFF774CPY", "ENCFF160WRX",
+  };
   const std::set<std::string> excluded_studies = {"PRJNA774147", "PRJNA283282"};
   const std::array<std::string_view, 4> required = {
-      "rail_id", "run_accession", "study_accession", "library_strategy"};
+      "rail_id",
+      "run_accession",
+      "study_accession",
+      "library_strategy",
+  };
   std::array<std::size_t, 4> columns{};
   std::vector<std::size_t> result;
   std::set<std::size_t> seen;
@@ -237,12 +257,12 @@ auto read_samples(std::istream &input) -> std::vector<std::size_t> {
     const auto fields = tsv_fields(line);
     if (!header) {
       for (std::size_t i = 0; i < required.size(); ++i) {
-        const auto found = std::ranges::find(fields, required[i]);
+        const auto found = std::ranges::find(fields, required.at(i));
         if (found == fields.end()) {
           throw std::runtime_error("Missing cohort column: " +
-                                   std::string(required[i]));
+                                   std::string(required.at(i)));
         }
-        columns[i] = static_cast<std::size_t>(found - fields.begin());
+        columns.at(i) = static_cast<std::size_t>(found - fields.begin());
       }
       header = true;
       continue;
@@ -250,13 +270,13 @@ auto read_samples(std::istream &input) -> std::vector<std::size_t> {
     if (*std::ranges::max_element(columns) >= fields.size()) {
       throw std::runtime_error("Malformed sample cohort row");
     }
-    const auto id = number(fields[columns[0]]);
-    const auto &run = fields[columns[1]];
-    if (fields[columns[3]] != "RNA-Seq") {
+    const auto id = number(fields.at(columns.at(0)));
+    const auto &run = fields.at(columns.at(1));
+    if (fields.at(columns.at(3)) != "RNA-Seq") {
       throw std::runtime_error("Non-RNA-seq sample in cohort: " + run);
     }
     if (excluded_runs.contains(run) ||
-        excluded_studies.contains(fields[columns[2]])) {
+        excluded_studies.contains(fields.at(columns.at(2)))) {
       throw std::runtime_error("Benchmark sample in cohort: " + run);
     }
     if (!seen.insert(id).second) {
@@ -301,12 +321,17 @@ auto request_path(const std::vector<Region> &regions,
 auto annotate(std::istream &input, const std::vector<Region> &regions)
     -> Snapshot {
   Snapshot result{
-      "# Snaptron srav3h junction snapshot (recount3-derived human SRA v3)\n"
-      "# owner_transcript_id: unique GENCODE v49 selected-gene span and strand "
-      "match\n"
-      "DataSource:Type\tsnaptron_id\tchromosome\tstart\tend\tstrand\tsamples\t"
-      "samples_count\towner_transcript_id\n",
-      0, 0};
+      .text = "# Snaptron srav3h junction snapshot (recount3-derived human SRA "
+              "v3)\n"
+              "# owner_transcript_id: unique GENCODE v49 selected-gene span "
+              "and strand "
+              "match\n"
+              "DataSource:Type\tsnaptron_"
+              "id\tchromosome\tstart\tend\tstrand\tsamples\t"
+              "samples_count\towner_transcript_id\n",
+      .rows = 0,
+      .skipped = 0,
+  };
   std::string line;
   if (!std::getline(input, line)) {
     throw std::runtime_error("Missing Snaptron header");
@@ -326,15 +351,16 @@ auto annotate(std::istream &input, const std::vector<Region> &regions)
     if (fields.size() != kFields.size()) {
       throw std::runtime_error("Malformed Snaptron row");
     }
-    if (fields[0] != "srav3h:I") {
-      throw std::runtime_error("Unexpected Snaptron source: " + fields[0]);
+    if (fields.at(0) != "srav3h:I") {
+      throw std::runtime_error("Unexpected Snaptron source: " + fields.at(0));
     }
-    const auto start = number(fields[3]);
-    const auto end = number(fields[4]);
+    const auto start = number(fields.at(3));
+    const auto end = number(fields.at(4));
     const Region *owner = nullptr;
     bool ambiguous = false;
     for (const auto &region : regions) {
-      if (region.chromosome == fields[2] && region.strand == fields[5] &&
+      if (region.chromosome == fields.at(2) &&
+          region.strand == fields.at(kSnaptronStrandColumn) &&
           region.start <= start && start <= end && end <= region.end) {
         if (owner != nullptr) {
           ambiguous = true;
