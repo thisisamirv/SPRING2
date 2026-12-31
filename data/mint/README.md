@@ -8,6 +8,8 @@ Frozen archives that the **current** SPRING2 binary must still decompress, previ
 - `legacy/` — original Spring (SPRING1) archives with a `.spring` extension.
 - `<creator_version>/` — SPRING2 `.sp` goldens minted by that creator version, named by assay (for example `dna_se_fastq.sp`, `bisulfite_pe_fastq.sp`, `sc_rna.sp`). Never regenerate an older directory with a newer binary.
 
+The fixture set retains major/minor releases with patch version zero; patch-release archives are not included.
+
 ## Minting a new SPRING2 golden set
 
 Before tagging a release (or whenever on-disk archive layout changes in a backward-compatible way you still want locked):

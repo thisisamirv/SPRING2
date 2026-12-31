@@ -15,7 +15,7 @@ cp data/fixtures/fixture_4.fastq data/fixtures/fixture_2.fasta "$corpus/fastq/"
 cp "$fixture" "$corpus/tar/"
 cp "$fixture" "$fixture_dir/dna_se_fasta.sp" \
 	"$fixture_dir/dna_pe_fastq.sp" "$corpus/archive/"
-for version in 1.0.0 1.3.6 1.4.0; do
+for version in 1.0.0 1.3.0 1.4.0; do
 	for format in dna_se_fastq dna_pe_fastq dna_se_fasta; do
 		cp "data/mint/$version/$format.sp" \
 			"$corpus/archive/${version}_${format}.sp"
