@@ -32,6 +32,7 @@
 #define SPRING2_SPRING2_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -179,6 +180,20 @@ SPRING2_API int spring2_reader_open(const char *path,
                                     const spring2_reader_options *options,
                                     spring2_reader **out_reader);
 
+/* Opens the zero-based half-open [start, end) record range in the selected
+ * lane's sequential output order. Paired lanes count pairs. Empty in-bounds
+ * ranges are allowed. Indexed format 3 is required; older or unindexed
+ * archives return SPRING2_ERROR_UNSUPPORTED.
+ *
+ * Opening checks the index and selected member digests when a manifest is
+ * present, but does not verify unselected payloads. After the range ends,
+ * spring2_reader_verify() returns SPRING2_SKIPPED; use the archive audit for
+ * whole-archive verification. */
+SPRING2_API int spring2_reader_open_range(const char *path,
+                                          const spring2_reader_options *options,
+                                          uint64_t start, uint64_t end,
+                                          spring2_reader **out_reader);
+
 /* Releases a reader. NULL is allowed. May be called before the stream ends. */
 SPRING2_API void spring2_reader_close(spring2_reader *reader);
 
@@ -200,9 +215,10 @@ SPRING2_API int spring2_reader_next(spring2_reader *reader,
 /* After spring2_reader_next() returned SPRING2_END, compares the checksums of
  * everything that was streamed with the digests stored in the archive.
  *
- * Returns SPRING2_OK when verified, SPRING2_SKIPPED when the archive stores no
- * verifiable digests, SPRING2_ERROR_INTEGRITY on mismatch, or
- * SPRING2_ERROR_STATE if the stream has not been read to its end. */
+ * Returns SPRING2_OK when verified, SPRING2_SKIPPED for a range reader or
+ * when the archive stores no verifiable digests, SPRING2_ERROR_INTEGRITY on
+ * mismatch, or SPRING2_ERROR_STATE if the stream has not been read to its
+ * end. */
 SPRING2_API int spring2_reader_verify(spring2_reader *reader);
 
 #ifdef __cplusplus

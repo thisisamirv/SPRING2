@@ -24,7 +24,7 @@ The install contains:
 | `lib/cmake/spring2/` | CMake package (`find_package(spring2)`) |
 | `lib/pkgconfig/spring2.pc` | pkg-config file |
 
-The library contains the whole SPRING2 core and its vendored dependencies and exports **only** the twelve `spring2_*` functions, so loading it into another process cannot clash with that process's own zlib or libdeflate. On Windows with GCC it is linked with static runtimes (no `libstdc++`/`libgcc` DLL needed).
+The library contains the whole SPRING2 core and its vendored dependencies and exports **only** `spring2_*` functions, so loading it into another process cannot clash with that process's own zlib or libdeflate. On Windows with GCC it is linked with static runtimes (no `libstdc++`/`libgcc` DLL needed).
 
 ## Using it from C and C++
 
@@ -223,7 +223,7 @@ Always pass `argtypes`/`restype` for pointer arguments (including `spring2_reade
 | `spring2_archive_info_json()` | archive metadata as JSON (the `spring2 --preview --json` document) |
 | `spring2_archive_verify_json()` | full integrity check (the `spring2 --preview --audit --json` document) |
 | `spring2_string_free()` | release strings returned by the two functions above |
-| `spring2_reader_open()`, `spring2_reader_close()` | open or release a streaming reader for a lane (`READS`, `READ3`, `INDEX`) |
+| `spring2_reader_open()`, `spring2_reader_open_range()`, `spring2_reader_close()` | open a whole-lane or range reader, or release it |
 | `spring2_reader_is_paired()` | whether the lane yields read pairs |
 | `spring2_reader_next()` | next record or pair |
 | `spring2_reader_verify()` | after the stream ended, compare with the stored digests |
@@ -233,7 +233,7 @@ Rules of the road (the full contract is in the header):
 - **Status codes.** Success is `>= 0`: `SPRING2_OK`, `SPRING2_END` (stream exhausted) and `SPRING2_SKIPPED` (nothing verifiable, for example read order was stripped). Failures are negative: `INVALID_ARGUMENT`, `IO`, `FORMAT`, `UNSUPPORTED` (unsupported creator version or absent lane), `INTEGRITY`, `STATE`, `NO_MEMORY`, `INTERNAL`. The categories are coarse; the message from `spring2_last_error()` carries the detail.
 - **Records.** `id` is the header line exactly as in the original file (including `@` or `>`). Strings are not NUL-terminated; use the length fields. Pointers stay valid until the next `spring2_reader_next()` or `spring2_reader_close()` on the same reader. `quality_length` is 0 for FASTA or when quality was discarded.
 - **Pairs.** On paired lanes pass both `mate1` and `mate2`; on single lanes `mate2` must be `NULL`.
-- **Errors can appear late.** Decoding runs in background threads, so a corrupt archive may fail part-way through the stream. Opening already checks the container integrity manifest.
+- **Errors can appear late.** Decoding runs in background threads, so a corrupt archive may fail part-way through the stream. Whole-lane opening checks its container integrity manifest when present.
 - **Threads.** One reader must not be used from two threads at once. Different readers and the stateless functions are independent. `num_threads = 0` uses the thread count chosen at compression time.
 - **Output.** The library never prints to stdout or stderr.
 - **Paths** are passed to the platform's narrow-character file API (UTF-8 on Linux and macOS; on Windows the process code page, which is UTF-8 only if the application manifest opts in).
@@ -244,11 +244,61 @@ Rules of the road (the full contract is in the header):
 - Archive compatibility follows the [Archive Format Specification](ARCHIVE_MAINTENANCE.md): the library reads the same archives as the matching `spring2` release.
 - Only the C API is installed. The C++ classes behind it (`SpringReader` and friends) are internal for now, so their layout can change freely.
 
+## Positional ranges
+
+`spring2_reader_open_range(path, &options, start, end, &reader)` opens a
+zero-based half-open range `[start, end)` in the selected lane's sequential
+output order. Paired lanes count pairs; single lanes and aliased R3 count
+records. The order matches the input only when the archive preserved it.
+Empty in-bounds ranges are valid; reversed and out-of-bounds ranges are errors.
+Only indexed format 3 archives support ranges. Older and unindexed archives
+remain available through the sequential reader.
+
+For example, the C streaming example above can read records 100 through 199 by
+replacing its `spring2_reader_open()` call with:
+
+```c
+int status = spring2_reader_open_range(argv[1], &options, 100, 200, &reader);
+```
+
+Its existing loop handles the range like a whole-lane reader. Verification
+returns `SPRING2_SKIPPED` after the range ends.
+
+In the Python example, add this declaration in `load()`:
+
+```python
+lib.spring2_reader_open_range.argtypes = [
+    ctypes.c_char_p,
+    ctypes.POINTER(ReaderOptions),
+    ctypes.c_uint64,
+    ctypes.c_uint64,
+    ctypes.POINTER(reader_p),
+]
+lib.spring2_reader_open_range.restype = ctypes.c_int
+```
+
+Then open an indexed format 3 archive with
+`lib.spring2_reader_open_range(archive, ctypes.byref(options), 100, 200, ctypes.byref(reader))`.
+Check the returned status before reading, as in the Python example.
+
+Opening validates the selected inner directory against its tar headers and,
+when its integrity manifest is present, checks the manifest root and member
+list, directory digest, and selected member digests. For grouped archives it
+also checks the outer manifest root and member list and the `bundle.meta`
+digest when the outer manifest is present; it does not hash the entire inner
+archive as an outer member. If a manifest is absent, its checks are skipped.
+Unselected payloads and whole-stream record digests are not verified; after
+range EOF `spring2_reader_verify()` returns `SPRING2_SKIPPED`. Use the full
+archive audit for whole-archive verification.
+
+Only intersecting read blocks are reconstructed, but shared sequence or ID
+streams may still be read and decoded in full. Opening scans tar headers and
+may therefore read more than the requested block payloads.
+
 ## Current limits
 
 - Read side only: no compression, no writing of archives.
-- Not yet covered by the API: selecting a record range, random access, and the raw `cp.bin` fields (use the JSON documents instead).
-- New format 3 archives contain a positional directory, but the C API does not yet expose range reads.
+- Raw `cp.bin` fields are not exposed (use the JSON documents instead).
 - Platform status: the library is built and tested in CI on Linux and macOS (GCC/Clang) and Windows x64 with MinGW GCC, MSVC, and ClangCL.
 
 ## Developing the C API

@@ -12,12 +12,15 @@
 #include "doctest/doctest.h"
 #include "fastq_fixtures.h"
 #include "filesystem_helpers.h"
+#include "test_file_io.h"
 #include "test_paths.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <future>
 #include <ios>
 #include <iostream>
 #include <sstream>
@@ -37,6 +40,7 @@ using spring::SpringReader;
 using spring::SpringReaderLane;
 using test_support::create_dummy_fastq;
 using test_support::memory_tar_sources;
+using test_support::read_file_binary;
 using test_support::run_spring;
 using test_support::spring_binary;
 
@@ -197,7 +201,133 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
                            spring::SpringReaderScope::FirstBlock);
   expect_read_ids(first_index, kGroupedReaderRecords);
 
+  for (const auto lane : {SpringReaderLane::Reads, SpringReaderLane::Read3,
+                          SpringReaderLane::Index}) {
+    SpringReader sequential(archive_path, lane, 1);
+    SpringReader range(archive_path, lane, 1,
+                       spring::SpringReaderRange{.start = 2, .end = 5});
+    REQUIRE(sequential.paired_end() == range.paired_end());
+    ReadRecord expected;
+    ReadRecord expected_mate;
+    ReadRecord actual;
+    ReadRecord actual_mate;
+    for (int i = 0; i < 5; ++i) {
+      REQUIRE((sequential.paired_end()
+                   ? sequential.next(expected, expected_mate)
+                   : sequential.next(expected)));
+      if (i < 2) {
+        continue;
+      }
+      REQUIRE((range.paired_end() ? range.next(actual, actual_mate)
+                                  : range.next(actual)));
+      CHECK(actual.id == expected.id);
+      CHECK(actual.sequence == expected.sequence);
+      CHECK(actual.quality == expected.quality);
+      if (range.paired_end()) {
+        CHECK(actual_mate.id == expected_mate.id);
+        CHECK(actual_mate.sequence == expected_mate.sequence);
+        CHECK(actual_mate.quality == expected_mate.quality);
+      }
+    }
+    CHECK_FALSE((range.paired_end() ? range.next(actual, actual_mate)
+                                    : range.next(actual)));
+  }
+
   fs::remove_all(test_dir);
+}
+
+TEST_CASE(
+    "Range readers match sequential output for FASTA and stripped reads") {
+  const fs::path dir = "reader_range_variants_tmp";
+  fs::create_directories(dir);
+  const test_support::ScopedDirectoryCleanup cleanup(dir);
+  const auto fastq = (dir / "reads.fastq").string();
+  const auto fasta = (dir / "reads.fasta").string();
+  const auto archive = (dir / "reads.sp").string();
+  create_dummy_fastq(fastq, 20);
+  {
+    std::ofstream output(fasta, std::ios::binary);
+    REQUIRE(output.is_open());
+    for (int i = 0; i < 20; ++i) {
+      output << ">read_" << i << "\nACGTACGTACGTACGTACGTACGTACGTACGT\n";
+    }
+    REQUIRE(output.good());
+  }
+  struct Variant {
+    const std::string *input;
+    const char *strip;
+  };
+  for (const auto &variant :
+       {Variant{&fasta, ""}, Variant{&fastq, "o"}, Variant{&fastq, "i"},
+        Variant{&fastq, "q"}, Variant{&fastq, "ioq"}}) {
+    std::vector<std::string> command{
+        spring_binary(), "-c", "--R1", *variant.input, "-o",
+        archive,         "-t", "1"};
+    if (*variant.strip != '\0') {
+      command.insert(command.end(), {"--strip", variant.strip});
+    }
+    run_spring(command);
+
+    SpringReader sequential(archive, SpringReaderLane::Reads, 1);
+    SpringReader first(archive, SpringReaderLane::Reads, 1,
+                       spring::SpringReaderRange{.start = 2, .end = 5});
+    SpringReader second(archive, SpringReaderLane::Reads, 1,
+                        spring::SpringReaderRange{.start = 4, .end = 8});
+    ReadRecord expected;
+    ReadRecord actual;
+    for (int i = 0; i < 8; ++i) {
+      REQUIRE(sequential.next(expected));
+      for (auto *range :
+           {i >= 2 && i < 5 ? &first : nullptr, i >= 4 ? &second : nullptr}) {
+        if (range == nullptr) {
+          continue;
+        }
+        REQUIRE(range->next(actual));
+        CHECK(actual.id == expected.id);
+        CHECK(actual.sequence == expected.sequence);
+        CHECK(actual.quality == expected.quality);
+      }
+    }
+    CHECK_FALSE(first.next(actual));
+    CHECK_FALSE(second.next(actual));
+    SpringReader empty(archive, SpringReaderLane::Reads, 1,
+                       spring::SpringReaderRange{.start = 10, .end = 10});
+    CHECK_FALSE(empty.next(actual));
+  }
+
+  SpringReader sequential(archive, SpringReaderLane::Reads, 1);
+  std::vector<ReadRecord> expected;
+  ReadRecord record;
+  while (sequential.next(record)) {
+    expected.push_back(record);
+  }
+  REQUIRE(expected.size() == 20);
+  const auto read_range = [&archive](uint64_t start, uint64_t end) {
+    SpringReader reader(archive, SpringReaderLane::Reads, 1,
+                        spring::SpringReaderRange{.start = start, .end = end});
+    std::vector<ReadRecord> records;
+    ReadRecord item;
+    while (reader.next(item)) {
+      records.push_back(item);
+    }
+    return records;
+  };
+  auto first = std::async(std::launch::async, read_range, 2, 5);
+  auto second = std::async(std::launch::async, read_range, 4, 8);
+  const auto first_records = first.get();
+  const auto second_records = second.get();
+  REQUIRE(first_records.size() == 3);
+  REQUIRE(second_records.size() == 4);
+  for (size_t i = 0; i < first_records.size(); ++i) {
+    CHECK(first_records.at(i).id == expected.at(i + 2).id);
+    CHECK(first_records.at(i).sequence == expected.at(i + 2).sequence);
+    CHECK(first_records.at(i).quality == expected.at(i + 2).quality);
+  }
+  for (size_t i = 0; i < second_records.size(); ++i) {
+    CHECK(second_records.at(i).id == expected.at(i + 4).id);
+    CHECK(second_records.at(i).sequence == expected.at(i + 4).sequence);
+    CHECK(second_records.at(i).quality == expected.at(i + 4).quality);
+  }
 }
 
 TEST_CASE("First-block reader streams unused members and verifies them") {
@@ -211,6 +341,9 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
   const std::string corrupt = (dir / "corrupt.sp").string();
   const std::string missing = (dir / "missing.sp").string();
   const std::string extra = (dir / "extra.sp").string();
+  const std::string range_corrupt = (dir / "range-corrupt.sp").string();
+  const std::string range_unselected = (dir / "range-unselected.sp").string();
+  const std::string unindexed = (dir / "unindexed.sp").string();
   create_dummy_fastq(input, kRecordCount);
   run_spring({spring_binary(), "-c", "--R1", input, "-o", original, "-t", "1"});
   auto members = spring::read_all_files_from_tar_memory(original);
@@ -222,6 +355,47 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
   spring::append_integrity_manifest_to_sources(sources);
   spring::create_tar_archive_from_sources(archive, sources, true);
   members = spring::read_all_files_from_tar_memory(archive);
+  const auto entries = spring::parse_archive_index(
+      members.at(std::string(spring::kArchiveIndexName)));
+  const auto write_corrupt_member = [&](const std::string &name,
+                                        const std::string &output_path) {
+    const auto member =
+        std::ranges::find(entries, name, &spring::tar::Entry::path);
+    REQUIRE(member != entries.end());
+    REQUIRE(member->size > 0);
+    auto bytes = read_file_binary(archive);
+    auto &byte = bytes.at(static_cast<size_t>(member->payload_offset));
+    byte = byte == 'x' ? 'y' : 'x';
+    std::ofstream output(output_path, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    REQUIRE(output.good());
+  };
+  write_corrupt_member("quality_1.0", range_corrupt);
+  write_corrupt_member("quality_1.99", range_unselected);
+  CHECK_THROWS_AS(SpringReader(range_corrupt, SpringReaderLane::Reads, 1,
+                               spring::SpringReaderRange{.start = 0, .end = 1}),
+                  std::runtime_error);
+  {
+    SpringReader range(range_unselected, SpringReaderLane::Reads, 1,
+                       spring::SpringReaderRange{.start = 0, .end = 1});
+    ReadRecord record;
+    CHECK(range.next(record));
+    CHECK_FALSE(range.next(record));
+  }
+  auto unindexed_members = members;
+  unindexed_members.erase(std::string(spring::kArchiveIndexName));
+  auto unindexed_sources = memory_tar_sources(unindexed_members);
+  spring::append_integrity_manifest_to_sources(unindexed_sources);
+  spring::create_tar_archive_from_sources(unindexed, unindexed_sources);
+  CHECK_THROWS_AS(SpringReader(unindexed, SpringReaderLane::Reads, 1,
+                               spring::SpringReaderRange{.start = 0, .end = 1}),
+                  std::runtime_error);
+  {
+    SpringReader sequential(unindexed, 1);
+    ReadRecord record;
+    CHECK(sequential.next(record));
+  }
 
   std::ostringstream logs;
   struct CaptureDebug {
@@ -302,6 +476,23 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
                         spring::SpringReaderScope::FirstBlock);
     CHECK_FALSE(reader.paired_end());
     expect_read_ids(reader, kRecordCount);
+  }
+  {
+    SpringReader full(archive, SpringReaderLane::Read3, 1);
+    SpringReader range(archive, SpringReaderLane::Read3, 1,
+                       spring::SpringReaderRange{.start = 2, .end = 4});
+    ReadRecord expected;
+    ReadRecord actual;
+    for (int i = 0; i < 4; ++i) {
+      REQUIRE(full.next(expected));
+      if (i >= 2) {
+        REQUIRE(range.next(actual));
+        CHECK(actual.id == expected.id);
+        CHECK(actual.sequence == expected.sequence);
+        CHECK(actual.quality == expected.quality);
+      }
+    }
+    CHECK_FALSE(range.next(actual));
   }
   ++manifest.read3_alias_sequence_crc;
   members.at(spring::kBundleManifestName) =

@@ -3,8 +3,7 @@
  * proves that include/spring2.h is valid C and that nothing needs a C++
  * runtime on the caller's side.
  *
- * Usage: capi-tests <data/fixtures directory> <data/mint directory> <scratch
- * file path>
+ * Usage: capi-tests <fixtures> <mint> <scratch> <range archive> <grouped>
  */
 
 #include "spring2.h"
@@ -520,6 +519,130 @@ static void test_grouped_lanes(int *failures, const char *mint_dir) {
   free(archive);
 }
 
+static int equal_records(const spring2_record *left,
+                         const spring2_record *right) {
+  return left->id_length == right->id_length &&
+         left->sequence_length == right->sequence_length &&
+         left->quality_length == right->quality_length &&
+         memcmp(left->id, right->id, left->id_length) == 0 &&
+         memcmp(left->sequence, right->sequence, left->sequence_length) == 0 &&
+         memcmp(left->quality, right->quality, left->quality_length) == 0;
+}
+
+static void test_range_reader(int *failures, const char *archive,
+                              const char *mint_dir) {
+  spring2_reader *full = NULL;
+  spring2_reader *range = NULL;
+  spring2_record expected;
+  spring2_record actual;
+  spring2_reader_options options = {.lane = SPRING2_LANE_READS,
+                                    .num_threads = 1};
+  char *old_archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open_range(archive, &options, 0, 1, NULL));
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open_range(archive, NULL, 0, 1, &range));
+  CHECK(range == NULL);
+  options.num_threads = -1;
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open_range(archive, &options, 0, 1, &range));
+  CHECK(range == NULL);
+  options.num_threads = 1;
+  options.lane = SPRING2_LANE_READ3;
+  CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
+               spring2_reader_open_range(archive, &options, 0, 1, &range));
+  CHECK(range == NULL);
+  options.lane = SPRING2_LANE_INDEX;
+  CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
+               spring2_reader_open_range(archive, &options, 0, 1, &range));
+  CHECK(range == NULL);
+  options.lane = SPRING2_LANE_READS;
+  CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
+               spring2_reader_open_range(old_archive, &options, 0, 1, &range));
+  CHECK(range == NULL);
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open_range(archive, &options, 3, 2, &range));
+  CHECK(range == NULL);
+  CHECK_STATUS(
+      SPRING2_ERROR_INVALID_ARGUMENT,
+      spring2_reader_open_range(archive, &options, 0, UINT64_MAX, &range));
+  CHECK(range == NULL);
+  CHECK_STATUS(SPRING2_OK, spring2_reader_open(archive, &options, &full));
+  CHECK_STATUS(SPRING2_OK,
+               spring2_reader_open_range(archive, &options, 2, 5, &range));
+  if (full == NULL || range == NULL) {
+    goto cleanup;
+  }
+  CHECK_STATUS(SPRING2_ERROR_STATE, spring2_reader_verify(range));
+  for (int i = 0; i < 5; ++i) {
+    CHECK_STATUS(SPRING2_OK, spring2_reader_next(full, &expected, NULL));
+    if (i >= 2) {
+      CHECK_STATUS(SPRING2_OK, spring2_reader_next(range, &actual, NULL));
+      CHECK(equal_records(&expected, &actual));
+    }
+  }
+  CHECK_STATUS(SPRING2_END, spring2_reader_next(range, &actual, NULL));
+  CHECK_STATUS(SPRING2_SKIPPED, spring2_reader_verify(range));
+  spring2_reader_close(range);
+  range = NULL;
+  CHECK_STATUS(SPRING2_OK,
+               spring2_reader_open_range(archive, &options, 0, 0, &range));
+  if (range != NULL) {
+    CHECK_STATUS(SPRING2_END, spring2_reader_next(range, &actual, NULL));
+    CHECK_STATUS(SPRING2_SKIPPED, spring2_reader_verify(range));
+  }
+cleanup:
+  spring2_reader_close(full);
+  spring2_reader_close(range);
+  free(old_archive);
+}
+
+static void test_grouped_range_reader(int *failures, const char *archive) {
+  const lane_expectation lanes[] = {
+      {SPRING2_LANE_READS, 1},
+      {SPRING2_LANE_READ3, 0},
+      {SPRING2_LANE_INDEX, 0},
+  };
+  for (size_t lane = 0; lane < sizeof(lanes) / sizeof(lanes[0]); ++lane) {
+    spring2_reader *full = NULL;
+    spring2_reader *range = NULL;
+    spring2_record expected;
+    spring2_record expected_mate;
+    spring2_record actual;
+    spring2_record actual_mate;
+    const spring2_reader_options options = {.lane = lanes[lane].lane,
+                                            .num_threads = 1};
+    CHECK_STATUS(SPRING2_OK, spring2_reader_open(archive, &options, &full));
+    CHECK_STATUS(SPRING2_OK,
+                 spring2_reader_open_range(archive, &options, 2, 5, &range));
+    if (full != NULL && range != NULL) {
+      CHECK(spring2_reader_is_paired(range) == lanes[lane].paired);
+      for (int i = 0; i < 5; ++i) {
+        CHECK_STATUS(
+            SPRING2_OK,
+            spring2_reader_next(full, &expected,
+                                lanes[lane].paired ? &expected_mate : NULL));
+        if (i >= 2) {
+          CHECK_STATUS(
+              SPRING2_OK,
+              spring2_reader_next(range, &actual,
+                                  lanes[lane].paired ? &actual_mate : NULL));
+          CHECK(equal_records(&expected, &actual));
+          if (lanes[lane].paired) {
+            CHECK(equal_records(&expected_mate, &actual_mate));
+          }
+        }
+      }
+      CHECK_STATUS(SPRING2_END, spring2_reader_next(
+                                    range, &actual,
+                                    lanes[lane].paired ? &actual_mate : NULL));
+      CHECK_STATUS(SPRING2_SKIPPED, spring2_reader_verify(range));
+    }
+    spring2_reader_close(full);
+    spring2_reader_close(range);
+  }
+}
+
 static void test_json_documents(int *failures, const char *mint_dir) {
   char *archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
   char *grouped = join_path(mint_dir, "1.4.0/sc_atac.sp");
@@ -605,9 +728,11 @@ cleanup:
 int main(int argc, char **argv) {
   int failures = 0;
   test_paths paths;
-  if (argc != 4) {
+  if (argc != 6) {
     if (fputs("usage: ", stderr) == EOF || fputs(argv[0], stderr) == EOF ||
-        fputs(" <data dir> <mint dir> <scratch file>\n", stderr) == EOF) {
+        fputs(" <data dir> <mint dir> <scratch file> <range archive>"
+              " <grouped range archive>\n",
+              stderr) == EOF) {
       return 1;
     }
     return 2;
@@ -617,6 +742,8 @@ int main(int argc, char **argv) {
   test_single_end_stream(&failures, argv[1], argv[2]);
   test_paired_stream(&failures, argv[1], argv[2]);
   test_grouped_lanes(&failures, argv[2]);
+  test_range_reader(&failures, argv[4], argv[2]);
+  test_grouped_range_reader(&failures, argv[5]);
   test_json_documents(&failures, argv[2]);
   paths.mint_dir = argv[2];
   paths.scratch = argv[3];

@@ -524,15 +524,46 @@ TEST_CASE("First-block reader stops after one encoded block") {
     SpringReader full(archive, spring::SpringReaderLane::Reads, 1);
     spring::ReadRecord expected_first;
     spring::ReadRecord expected_last;
+    std::vector<spring::ReadRecord> boundary;
     int total = 0;
     while (full.next(record)) {
       if (total == 0) {
         expected_first = record;
       }
+      if (total >= expected - 1) {
+        boundary.push_back(record);
+      }
       expected_last = std::move(record);
       ++total;
     }
     REQUIRE(total == records);
+    REQUIRE(boundary.size() == 2);
+    {
+      SpringReader range(archive, spring::SpringReaderLane::Reads, 1,
+                         spring::SpringReaderRange{
+                             .start = static_cast<uint64_t>(expected - 1),
+                             .end = static_cast<uint64_t>(records)});
+      for (const auto &expected_record : boundary) {
+        REQUIRE(range.next(record));
+        CHECK(record.id == expected_record.id);
+        CHECK(record.sequence == expected_record.sequence);
+        CHECK(record.quality == expected_record.quality);
+      }
+      CHECK_FALSE(range.next(record));
+    }
+    {
+      SpringReader empty_range(
+          archive, spring::SpringReaderLane::Reads, 1,
+          spring::SpringReaderRange{.start = static_cast<uint64_t>(records),
+                                    .end = static_cast<uint64_t>(records)});
+      CHECK_FALSE(empty_range.next(record));
+    }
+    CHECK_THROWS_AS(
+        SpringReader(
+            archive, spring::SpringReaderLane::Reads, 1,
+            spring::SpringReaderRange{
+                .start = 0, .end = static_cast<uint64_t>(records) + 1}),
+        std::invalid_argument);
 
     spring::tar::Reader tar{spring::tar::FromFile{archive}};
     auto selected =
@@ -639,9 +670,32 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
   spring::ReadRecord second;
   spring::ReadRecord expected_first;
   spring::ReadRecord expected_second;
+  std::vector<std::array<spring::ReadRecord, 2>> boundary;
+  int index = 0;
   while (full.next(first, second)) {
+    if (index >= spring::NUM_READS_PER_BLOCK_LONG - 1) {
+      boundary.push_back({first, second});
+    }
     expected_first = std::move(first);
     expected_second = std::move(second);
+    ++index;
+  }
+  REQUIRE(boundary.size() == 2);
+  {
+    SpringReader range(
+        archive, spring::SpringReaderLane::Reads, 1,
+        spring::SpringReaderRange{.start = spring::NUM_READS_PER_BLOCK_LONG - 1,
+                                  .end = spring::NUM_READS_PER_BLOCK_LONG + 1});
+    for (const auto &expected : boundary) {
+      REQUIRE(range.next(first, second));
+      CHECK(first.id == expected.at(0).id);
+      CHECK(first.sequence == expected.at(0).sequence);
+      CHECK(first.quality == expected.at(0).quality);
+      CHECK(second.id == expected.at(1).id);
+      CHECK(second.sequence == expected.at(1).sequence);
+      CHECK(second.quality == expected.at(1).quality);
+    }
+    CHECK_FALSE(range.next(first, second));
   }
   spring::tar::Reader tar{spring::tar::FromFile{archive}};
   auto selected =
@@ -676,6 +730,49 @@ TEST_CASE("Block-range decoding preserves paired long reads") {
   CHECK(sink.records.at(1).id == expected_second.id);
   CHECK(sink.records.at(1).sequence == expected_second.sequence);
   CHECK(sink.records.at(1).quality == expected_second.quality);
+}
+
+TEST_CASE(
+    "Range reader preserves paired short reads across blocks without order") {
+  const fs::path dir = "paired_short_range_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const auto r1 = (dir / "r1.fastq").string();
+  const auto r2 = (dir / "r2.fastq").string();
+  const auto archive = (dir / "paired.sp").string();
+  const int count = spring::NUM_READS_PER_BLOCK + 1;
+  create_custom_fastq(r1, count, false, false, 36);
+  create_custom_fastq(r2, count, false, false, 36);
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--strip", "o",
+              "-o", archive, "-t", "2"});
+
+  SpringReader full(archive, spring::SpringReaderLane::Reads, 1);
+  spring::ReadRecord first;
+  spring::ReadRecord second;
+  std::vector<std::array<spring::ReadRecord, 2>> boundary;
+  int index = 0;
+  while (full.next(first, second)) {
+    if (index >= spring::NUM_READS_PER_BLOCK - 1) {
+      boundary.push_back({first, second});
+    }
+    ++index;
+  }
+  REQUIRE(index == count);
+  REQUIRE(boundary.size() == 2);
+  SpringReader range(
+      archive, spring::SpringReaderLane::Reads, 1,
+      spring::SpringReaderRange{.start = spring::NUM_READS_PER_BLOCK - 1,
+                                .end = spring::NUM_READS_PER_BLOCK + 1});
+  for (const auto &expected : boundary) {
+    REQUIRE(range.next(first, second));
+    CHECK(first.id == expected.at(0).id);
+    CHECK(first.sequence == expected.at(0).sequence);
+    CHECK(first.quality == expected.at(0).quality);
+    CHECK(second.id == expected.at(1).id);
+    CHECK(second.sequence == expected.at(1).sequence);
+    CHECK(second.quality == expected.at(1).quality);
+  }
+  CHECK_FALSE(range.next(first, second));
 }
 
 } // namespace

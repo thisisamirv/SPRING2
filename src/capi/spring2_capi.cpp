@@ -228,10 +228,15 @@ struct spring2_reader {
   spring2_reader(const std::string &path, spring::SpringReaderLane lane,
                  int num_threads)
       : reader(path, lane, num_threads), paired(reader.paired_end()) {}
+  spring2_reader(const std::string &path, spring::SpringReaderLane lane,
+                 int num_threads, spring::SpringReaderRange range)
+      : reader(path, lane, num_threads, range), paired(reader.paired_end()),
+        partial(true) {}
 
   spring::SpringReader reader;
   bool paired;
   bool finished = false;
+  bool partial = false;
   spring::ReadRecord mate1;
   spring::ReadRecord mate2;
 };
@@ -347,6 +352,37 @@ auto spring2_reader_open(const char *path,
   });
 }
 
+auto spring2_reader_open_range(const char *path,
+                               const spring2_reader_options *options,
+                               uint64_t start, uint64_t end,
+                               spring2_reader **out_reader) -> int {
+  return guarded([&]() -> int {
+    if (out_reader == nullptr) {
+      return fail(SPRING2_ERROR_INVALID_ARGUMENT, "out_reader is NULL");
+    }
+    *out_reader = nullptr;
+    if (options == nullptr) {
+      return fail(SPRING2_ERROR_INVALID_ARGUMENT, "options is NULL");
+    }
+    spring::SpringReaderLane reader_lane = spring::SpringReaderLane::Reads;
+    if (!to_reader_lane(options->lane, reader_lane)) {
+      return fail(SPRING2_ERROR_INVALID_ARGUMENT, "unknown lane");
+    }
+    if (options->num_threads < 0 || start > end) {
+      return fail(SPRING2_ERROR_INVALID_ARGUMENT,
+                  "invalid thread count or record range");
+    }
+    if (const int status = check_readable_file(path); status != SPRING2_OK) {
+      return status;
+    }
+    auto handle = std::make_unique<spring2_reader>(
+        path, reader_lane, options->num_threads,
+        spring::SpringReaderRange{.start = start, .end = end});
+    *out_reader = handle.release();
+    return SPRING2_OK;
+  });
+}
+
 void spring2_reader_close(spring2_reader *reader) {
   // The destructor joins the decoder thread; it must never throw out of C.
   try {
@@ -398,6 +434,9 @@ auto spring2_reader_verify(spring2_reader *reader) -> int {
     if (!reader->finished) {
       return fail(SPRING2_ERROR_STATE,
                   "verify requires reading the stream to SPRING2_END first");
+    }
+    if (reader->partial) {
+      return SPRING2_SKIPPED;
     }
     const spring::lossless_digest_check check = reader->reader.verify_digests();
     if (check.mismatch) {

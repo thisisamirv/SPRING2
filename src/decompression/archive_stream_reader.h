@@ -35,6 +35,11 @@ enum class SpringReaderScope : uint8_t {
   FirstBlock,
 };
 
+struct SpringReaderRange {
+  uint64_t start = 0;
+  uint64_t end = 0;
+};
+
 /**
  * @brief High-level streaming interface for decompressing SPRING2 archives.
  *
@@ -75,6 +80,10 @@ public:
   SpringReader(const std::string &archive_path, SpringReaderLane lane,
                int num_thr = 0,
                SpringReaderScope scope = SpringReaderScope::All);
+
+  // Opens the zero-based half-open range in the selected lane's output order.
+  SpringReader(const std::string &archive_path, SpringReaderLane lane,
+               int num_thr, SpringReaderRange range);
 
   ~SpringReader();
 

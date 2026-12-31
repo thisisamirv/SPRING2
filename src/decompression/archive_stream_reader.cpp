@@ -8,6 +8,7 @@
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "decompression/decompress_archive_io.h"
 #include "decompression/workflow/archive_decompression_plan.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
@@ -18,6 +19,7 @@
 #include "tar_utils.h"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -35,6 +37,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -45,6 +48,49 @@ namespace {
 constexpr std::size_t kProgressLogInterval = 128;
 constexpr uint64_t kNanosecondsPerMillisecond = 1'000'000ULL;
 
+constexpr std::array kBlockMemberPrefixes{
+    "read_flag.txt.",
+    "read_noise.txt.",
+    "read_noisepos.bin.",
+    "read_pos.bin.",
+    "read_pos_pair.bin.",
+    "read_rev.txt.",
+    "read_rev_pair.txt.",
+    "read_lengths.bin.",
+    "read_unaligned.txt.",
+    "read_1.",
+    "read_2.",
+    "readlength_1.",
+    "readlength_2.",
+    "quality_1.",
+    "quality_2.",
+    "id_1.",
+    "id_2.",
+    "fasta_layout_1.",
+    "fasta_layout_2.",
+};
+
+auto range_member_needed(std::string_view name,
+                         const decompression_block_range &blocks) -> bool {
+  for (const std::string_view prefix : kBlockMemberPrefixes) {
+    if (!name.starts_with(prefix)) {
+      continue;
+    }
+    auto suffix = name.substr(prefix.size());
+    if (suffix.ends_with(".bsc")) {
+      suffix.remove_suffix(4);
+    }
+    uint32_t number = 0;
+    const auto [end, error] =
+        std::from_chars(suffix.data(), suffix.data() + suffix.size(), number);
+    if (error == std::errc{} && end == suffix.data() + suffix.size()) {
+      return number >= blocks.first && number < blocks.end;
+    }
+    break;
+  }
+  return true;
+}
+
 auto first_block_member_needed(std::string_view name) -> bool {
   if (name == "cp.bin" || name.starts_with("read_seq.bin") ||
       name == "id_1.bsc" || name == "id_2.bsc" || name == "format_1.bsc" ||
@@ -53,32 +99,11 @@ auto first_block_member_needed(std::string_view name) -> bool {
       name == "cb_prefix.dna.bsc" || name == "cb_prefix.qual.bsc") {
     return true;
   }
-  constexpr std::array prefixes{
-      "read_flag.txt.",
-      "read_noise.txt.",
-      "read_noisepos.bin.",
-      "read_pos.bin.",
-      "read_pos_pair.bin.",
-      "read_rev.txt.",
-      "read_rev_pair.txt.",
-      "read_lengths.bin.",
-      "read_unaligned.txt.",
-      "read_1.",
-      "read_2.",
-      "readlength_1.",
-      "readlength_2.",
-      "quality_1.",
-      "quality_2.",
-      "id_1.",
-      "id_2.",
-      "fasta_layout_1.",
-      "fasta_layout_2.",
-  };
   const auto prefix =
-      std::ranges::find_if(prefixes, [name](std::string_view item) {
+      std::ranges::find_if(kBlockMemberPrefixes, [name](std::string_view item) {
         return name.starts_with(item);
       });
-  if (prefix == prefixes.end()) {
+  if (prefix == kBlockMemberPrefixes.end()) {
     return false;
   }
   const auto suffix = name.substr(std::string_view(*prefix).size());
@@ -359,43 +384,48 @@ public:
   auto operator=(Impl &&) -> Impl & = delete;
 
   Impl(std::string archive_path, SpringReaderLane lane, int num_thr,
-       SpringReaderScope scope)
+       SpringReaderScope scope, std::optional<SpringReaderRange> range = {})
       : archive_path_(std::move(archive_path)), lane_(lane),
-        user_num_thr_(num_thr), scope_(scope) {
+        user_num_thr_(num_thr), scope_(scope), range_(range) {
     artifact_.scratch_dir.clear();
-    const auto manifest_contents =
-        scope_ == SpringReaderScope::FirstBlock
-            ? read_files_from_nested_tars(archive_path_, {kBundleManifestName},
-                                          {})
-            : read_files_from_tar_memory(archive_path_, {kBundleManifestName});
     std::optional<bundle_manifest> alias_manifest;
-    if (manifest_contents.contains(kBundleManifestName)) {
-      const bundle_manifest manifest = read_bundle_manifest_from_string(
-          manifest_contents.at(kBundleManifestName));
-      if (scope_ == SpringReaderScope::FirstBlock) {
-        open_grouped_first_block(manifest);
-        if (lane_ == SpringReaderLane::Read3 &&
-            !manifest.read3_alias_source.empty()) {
-          alias_manifest = manifest;
+    if (range_) {
+      open_range(alias_manifest);
+    } else {
+      const auto manifest_contents =
+          scope_ == SpringReaderScope::FirstBlock
+              ? read_files_from_nested_tars(archive_path_,
+                                            {kBundleManifestName}, {})
+              : read_files_from_tar_memory(archive_path_,
+                                           {kBundleManifestName});
+      if (manifest_contents.contains(kBundleManifestName)) {
+        const bundle_manifest manifest = read_bundle_manifest_from_string(
+            manifest_contents.at(kBundleManifestName));
+        if (scope_ == SpringReaderScope::FirstBlock) {
+          open_grouped_first_block(manifest);
+          if (lane_ == SpringReaderLane::Read3 &&
+              !manifest.read3_alias_source.empty()) {
+            alias_manifest = manifest;
+          }
+        } else {
+          open_grouped_member(manifest);
         }
       } else {
-        open_grouped_member(manifest);
-      }
-    } else {
-      if (lane_ != SpringReaderLane::Reads) {
-        throw std::runtime_error(
-            "SpringReaderLane::Read3 and SpringReaderLane::Index require a "
-            "grouped SPRING2 bundle archive.");
-      }
-      if (scope_ == SpringReaderScope::FirstBlock) {
-        tar::Reader reader{tar::FromFile{archive_path_}};
-        artifact_.files = load_first_block_members(reader, archive_path_);
-      } else {
-        artifact_.files = read_all_files_from_tar_memory(archive_path_);
+        if (lane_ != SpringReaderLane::Reads) {
+          throw std::runtime_error(
+              "SpringReaderLane::Read3 and SpringReaderLane::Index require a "
+              "grouped SPRING2 bundle archive.");
+        }
+        if (scope_ == SpringReaderScope::FirstBlock) {
+          tar::Reader reader{tar::FromFile{archive_path_}};
+          artifact_.files = load_first_block_members(reader, archive_path_);
+        } else {
+          artifact_.files = read_all_files_from_tar_memory(archive_path_);
+        }
       }
     }
 
-    if (scope_ != SpringReaderScope::FirstBlock) {
+    if (!range_ && scope_ != SpringReaderScope::FirstBlock) {
       require_archive_integrity(artifact_.files, archive_path_,
                                 /*warn_if_absent=*/true);
     }
@@ -459,6 +489,31 @@ public:
   }
 
   auto next(ReadRecord &mate1, ReadRecord *mate2) -> bool {
+    if (!range_) {
+      return next_untrimmed(mate1, mate2);
+    }
+    if (range_remaining_ == 0) {
+      if (!range_drained_) {
+        while (next_untrimmed(mate1, mate2)) {
+        }
+        range_drained_ = true;
+      }
+      return false;
+    }
+    while (range_skip_ > 0) {
+      if (!next_untrimmed(mate1, mate2)) {
+        throw std::runtime_error("Archive ended before requested range.");
+      }
+      --range_skip_;
+    }
+    if (!next_untrimmed(mate1, mate2)) {
+      throw std::runtime_error("Archive ended before requested range.");
+    }
+    --range_remaining_;
+    return true;
+  }
+
+  auto next_untrimmed(ReadRecord &mate1, ReadRecord *mate2) -> bool {
     for (;;) {
       if (!current_step_cache_.first.empty() &&
           cache_pos_ < current_step_cache_.first.size()) {
@@ -649,7 +704,7 @@ private:
           params_.read_info.digest_length_framed, emit_stream_only_);
       execute_archive_decompression_plan(
           artifact_, sink, params_, decompression_plan_, decode_num_thr_,
-          scope_ == SpringReaderScope::FirstBlock);
+          scope_ == SpringReaderScope::FirstBlock, range_blocks_);
       sink.log_summary();
       sink.copy_digests(decompression_digest_buffers{
           .sequence = sequence_crc_,
@@ -665,7 +720,7 @@ private:
                 "finished: elapsed_ms=" +
                 std::to_string(elapsed_ms));
       });
-      mark_worker_done(nullptr, scope_ == SpringReaderScope::All);
+      mark_worker_done(nullptr, !range_ && scope_ == SpringReaderScope::All);
     } catch (const SpringReaderShutdown &) {
       mark_worker_done(nullptr, false);
     } catch (...) {
@@ -700,6 +755,167 @@ private:
       return "index";
     }
     return "unknown";
+  }
+
+  auto load_range_selection(const std::function<bool(std::string_view)> &select)
+      -> indexed_archive_selection {
+    if (range_group_member_.empty()) {
+      tar::Reader reader{tar::FromFile{archive_path_}};
+      return read_indexed_archive_selection(reader, select);
+    }
+    tar::Reader outer{tar::FromFile{archive_path_}};
+    std::unordered_set<std::string> names;
+    std::optional<indexed_archive_selection> selected;
+    tar::Entry entry;
+    while (outer.next(entry)) {
+      const std::string name = normalize_archive_entry_name(entry.path);
+      if (name.empty() || entry.type == tar::EntryType::Directory) {
+        outer.skip_payload();
+        continue;
+      }
+      if (entry.type != tar::EntryType::Regular) {
+        throw std::runtime_error("Archive contains unsupported entry type: " +
+                                 name);
+      }
+      validate_archive_entry_name(name);
+      if (!names.insert(name).second) {
+        throw std::runtime_error("Duplicate archive member: " + name);
+      }
+      if (name == range_group_member_) {
+        tar::Reader nested(
+            [&](char *dst, size_t count) {
+              return outer.read_payload_chunk(dst, count);
+            },
+            [&](uint64_t count) { outer.skip_payload_chunk(count); });
+        selected = read_indexed_archive_selection(nested, select);
+        outer.skip_payload();
+      } else if (name == kBundleManifestName) {
+        if (outer.read_payload() != range_bundle_contents_) {
+          throw std::runtime_error("Grouped archive metadata changed.");
+        }
+      } else if (name == kIntegrityManifestName) {
+        if (!range_outer_integrity_ ||
+            outer.read_payload() != *range_outer_integrity_) {
+          throw std::runtime_error(
+              "Grouped archive integrity metadata changed.");
+        }
+      } else {
+        outer.skip_payload();
+      }
+    }
+    if (!selected || !names.contains(kBundleManifestName) ||
+        names.contains(kIntegrityManifestName) !=
+            range_outer_integrity_.has_value()) {
+      throw std::runtime_error(
+          "Grouped archive members changed or are missing.");
+    }
+    if (range_outer_integrity_) {
+      const auto manifest = parse_integrity_manifest(*range_outer_integrity_);
+      if (manifest.members.size() != names.size() - 1) {
+        throw std::runtime_error(
+            "Grouped integrity manifest member count mismatch.");
+      }
+      for (const auto &member : manifest.members) {
+        if (!names.contains(member.path) ||
+            member.path == kIntegrityManifestName) {
+          throw std::runtime_error(
+              "Grouped integrity manifest member mismatch.");
+        }
+        if (member.path == kBundleManifestName &&
+            member.digest != sha256_bytes(range_bundle_contents_)) {
+          throw std::runtime_error(
+              "Grouped metadata integrity digest mismatch.");
+        }
+      }
+    }
+    return std::move(*selected);
+  }
+
+  void open_range(std::optional<bundle_manifest> &alias_manifest) {
+    if (range_->start > range_->end) {
+      throw std::invalid_argument("Record range is reversed.");
+    }
+    const auto outer = read_files_from_tar_memory(
+        archive_path_, {kBundleManifestName, kIntegrityManifestName});
+    if (const auto bundle = outer.find(kBundleManifestName);
+        bundle != outer.end()) {
+      range_bundle_contents_ = bundle->second;
+      if (const auto integrity = outer.find(kIntegrityManifestName);
+          integrity != outer.end()) {
+        range_outer_integrity_ = integrity->second;
+      }
+      const auto manifest = read_bundle_manifest_from_string(bundle->second);
+      switch (lane_) {
+      case SpringReaderLane::Reads:
+        range_group_member_ = manifest.read_archive_name;
+        break;
+      case SpringReaderLane::Read3:
+        if (!manifest.has_r3) {
+          throw std::runtime_error(
+              "Grouped archive does not contain an R3 lane.");
+        }
+        if (manifest.read3_alias_source.empty()) {
+          range_group_member_ = manifest.read3_archive_name;
+        } else {
+          range_group_member_ = manifest.read_archive_name;
+          emit_stream_only_ = manifest.read3_alias_source == "R2" ? 1 : 0;
+          expose_as_single_end_ = true;
+          alias_manifest = manifest;
+        }
+        break;
+      case SpringReaderLane::Index:
+        if (!manifest.has_index) {
+          throw std::runtime_error(
+              "Grouped archive does not contain an index lane.");
+        }
+        range_group_member_ = manifest.index_archive_name;
+        break;
+      }
+    } else if (lane_ != SpringReaderLane::Reads) {
+      throw std::runtime_error("Selected lane is unsupported for a standard "
+                               "archive.");
+    }
+    auto metadata = load_range_selection(
+        [](std::string_view name) { return name == "cp.bin"; });
+    artifact_.files = std::move(metadata.members);
+    read_archive_compression_params(artifact_, params_);
+    if (params_.read_info.archive_format_version != ARCHIVE_FORMAT_VERSION_V3 ||
+        params_.read_info.legacy_spring ||
+        params_.encoding.cb_prefix_stripped ||
+        params_.encoding.poly_at_stripped ||
+        params_.encoding.atac_adapter_stripped) {
+      throw std::runtime_error("Unsupported archive format for range reads.");
+    }
+    ensure_archive_decompression_plan_supported(
+        build_archive_decompression_plan(params_));
+    const uint64_t count = params_.encoding.paired_end
+                               ? params_.read_info.num_reads / 2
+                               : params_.read_info.num_reads;
+    const uint32_t block_size =
+        resolve_num_reads_per_block(params_, params_.encoding.long_flag);
+    if (range_->end > count) {
+      throw std::invalid_argument("Record range is out of bounds.");
+    }
+    decompression_block_range blocks;
+    if (range_->start != range_->end) {
+      blocks.first = static_cast<uint32_t>(range_->start / block_size);
+      blocks.end = static_cast<uint32_t>((range_->end - 1) / block_size + 1);
+      range_skip_ =
+          range_->start - static_cast<uint64_t>(blocks.first) * block_size;
+    }
+    range_remaining_ = range_->end - range_->start;
+    range_blocks_ = blocks;
+    const auto metadata_bytes = artifact_.require("cp.bin");
+    auto selected = load_range_selection([&](std::string_view name) {
+      return name == "cp.bin" ||
+             (range_remaining_ > 0 && range_member_needed(name, blocks));
+    });
+    const auto cp = selected.members.find("cp.bin");
+    if (cp == selected.members.end() || cp->second != metadata_bytes) {
+      throw std::runtime_error(
+          "Archive metadata changed during range opening.");
+    }
+    artifact_.files = std::move(selected.members);
   }
 
   void open_grouped_first_block(const bundle_manifest &manifest) {
@@ -806,6 +1022,14 @@ private:
   archive_decompression_plan decompression_plan_;
   int user_num_thr_;
   SpringReaderScope scope_;
+  std::optional<SpringReaderRange> range_;
+  std::optional<decompression_block_range> range_blocks_;
+  std::string range_group_member_;
+  std::string range_bundle_contents_;
+  std::optional<std::string> range_outer_integrity_;
+  uint64_t range_skip_ = 0;
+  uint64_t range_remaining_ = 0;
+  bool range_drained_ = false;
   int decode_num_thr_ = 1;
   int emit_stream_only_ = -1;
   bool expose_as_single_end_ = false;
@@ -839,6 +1063,12 @@ SpringReader::SpringReader(const std::string &archive_path,
                            SpringReaderLane lane, int num_thr,
                            SpringReaderScope scope)
     : impl_(std::make_unique<Impl>(archive_path, lane, num_thr, scope)) {}
+
+SpringReader::SpringReader(const std::string &archive_path,
+                           SpringReaderLane lane, int num_thr,
+                           SpringReaderRange range)
+    : impl_(std::make_unique<Impl>(archive_path, lane, num_thr,
+                                   SpringReaderScope::All, range)) {}
 
 SpringReader::~SpringReader() = default;
 
