@@ -16,8 +16,8 @@ SPRING2 v2.0.0 brings a MAJOR upgrade to SPRING2. It improves performance and re
 - **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
 - **Smart compression planning:** Automatically selects memory or disk for each compression stage based on the available budget, making effective use of both backends to maximize speed within available resources.
 - **SRA metadata:** Automatically retains detected run accessions and can fetch their metadata online from ENA during archive preview.
-- **REMOVED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 - **Reduced dependencies:** SPRING2 no longer depends on OpenMP, indexed_bzip2, and zstd libraries, while building SPRING2 no longer depends on NASM or Python.
+- **REMOVED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 
 ### Added
 
@@ -28,7 +28,7 @@ SPRING2 v2.0.0 brings a MAJOR upgrade to SPRING2. It improves performance and re
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Expand the assay reference with strand-correct, study-recurrent Snaptron/recount3 splice-junction markers and fixture benchmarks.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.
-- Write indexed format 3 by default.
+- Add the indexed format 3 compression format.
 - Add an experimental read-side C API for streaming records and retrieving preview and audit JSON. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the library, header, and CMake package.
 - Add scheduler-aware memory detection for environments such as SLURM and LSF.
 - Publish release checksums, a software bill of materials, and build-provenance and SBOM attestations.
@@ -49,12 +49,13 @@ SPRING2 v2.0.0 brings a MAJOR upgrade to SPRING2. It improves performance and re
 - Build the application core once for the executable and tests. Tests are disabled by default and can be enabled with `-DSPRING_BUILD_TESTS=ON`.
 - Require SSE4.1 in default GNU-style x86 builds; MSVC-compatible frontends retain their toolchain defaults, and an explicit SSE2 build remains available.
 - Restore Release optimization for ClangCL x64 and MSVC ARM64 builds.
+- Changed SPRING2 logo.
 
 ### Removed
 
 - Drop support for 32-bit Windows builds.
-- Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
 - Remove the vendored NASM binaries and NASM detection, including the `SPRING_NASM_EXECUTABLE` CMake option.
+- Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms.
 - Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 
 ### Fixed
@@ -164,7 +165,7 @@ SPRING2 v2.0.0 brings a MAJOR upgrade to SPRING2. It improves performance and re
 - Hardened the ENA benchmark download path with retries, transfer validation, and checksums to handle transient HTTP failures safely.
 - Extended vendor-only clang-tidy compatibility handling for newer LLVM checks without weakening first-party lint coverage.
 
-## V1.3.5
+## V1.3.5 - 2026-09-22
 
 ### Changed
 

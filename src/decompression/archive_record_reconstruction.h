@@ -250,16 +250,25 @@ public:
   }
 };
 
+// Zero-based, half-open encoded block range. It emits whole blocks, not
+// trimmed record ranges, and does not verify whole-stream record digests.
+struct decompression_block_range {
+  uint32_t first = 0;
+  uint32_t end = 0;
+};
+
 // Short-read archives reconstruct aligned and unaligned records separately.
 void decompress_short(const decompression_archive_artifact &artifact,
                       DecompressionSink &sink, const compression_params &cp,
-                      int decoding_thread_count, bool first_block_only = false);
+                      int decoding_thread_count, bool first_block_only = false,
+                      std::optional<decompression_block_range> blocks = {});
 
 // Long-read archives store read streams directly, without reference-based
 // reconstruction.
 void decompress_long(const decompression_archive_artifact &artifact,
                      DecompressionSink &sink, const compression_params &cp,
-                     int decoding_thread_count, bool first_block_only = false);
+                     int decoding_thread_count, bool first_block_only = false,
+                     std::optional<decompression_block_range> blocks = {});
 
 // Packed reference chunks are decoded once, then concatenated by callers.
 auto decompress_unpack_seq_chunks(

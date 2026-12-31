@@ -6,6 +6,7 @@
 #include "archive_record_reconstruction.h"
 #include "params.h"
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace spring {
@@ -33,11 +34,14 @@ auto build_archive_decompression_plan(const compression_params &cp)
     -> archive_decompression_plan;
 auto archive_decompression_route_name(
     const archive_decompression_plan &decompression_plan) -> std::string;
+// Block ranges emit canonical records without restoring whole-stream text
+// exceptions or verifying whole-stream record digests.
 void execute_archive_decompression_plan(
     const decompression_archive_artifact &artifact, DecompressionSink &sink,
     const compression_params &cp,
     const archive_decompression_plan &decompression_plan,
-    int decoding_thread_count = 0, bool first_block_only = false);
+    int decoding_thread_count = 0, bool first_block_only = false,
+    std::optional<decompression_block_range> blocks = {});
 
 } // namespace spring
 

@@ -1240,12 +1240,40 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
   }
 }
 
+auto block_range_start(const compression_params &cp, uint32_t block_size,
+                       bool first_block_only,
+                       const std::optional<decompression_block_range> &blocks)
+    -> uint32_t {
+  if (!blocks) {
+    return 0;
+  }
+  if (first_block_only) {
+    throw std::invalid_argument("Conflicting block decoding scopes.");
+  }
+  if (cp.read_info.archive_format_version != ARCHIVE_FORMAT_VERSION_V3 ||
+      cp.read_info.legacy_spring || cp.encoding.cb_prefix_stripped ||
+      cp.encoding.poly_at_stripped || cp.encoding.atac_adapter_stripped) {
+    throw std::runtime_error(
+        "Unsupported archive encoding for block-range decoding.");
+  }
+  const uint32_t total = cp.encoding.paired_end ? cp.read_info.num_reads / 2
+                                                : cp.read_info.num_reads;
+  const uint64_t count =
+      (static_cast<uint64_t>(total) + block_size - 1) / block_size;
+  if (blocks->first > blocks->end || blocks->end > count) {
+    throw std::invalid_argument("Block decoding range is out of bounds.");
+  }
+  return static_cast<uint32_t>(std::min<uint64_t>(
+      static_cast<uint64_t>(blocks->first) * block_size, total));
+}
+
 } // namespace
 
 void decompress_short(const decompression_archive_artifact &artifact,
                       DecompressionSink &sink, const compression_params &cp,
                       const int decoding_thread_count,
-                      const bool first_block_only) {
+                      const bool first_block_only,
+                      const std::optional<decompression_block_range> blocks) {
   reject_unsupported_assay_extensions(artifact, cp);
   spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
     return ("decompress_short start: scratch_dir=" + artifact.scratch_dir +
@@ -1281,6 +1309,11 @@ void decompress_short(const decompression_archive_artifact &artifact,
   const bool paired_id_match = cp.read_info.paired_id_match;
   const uint32_t num_reads_per_block =
       resolve_num_reads_per_block(cp, /*long_mode=*/false);
+  const uint32_t starting_read =
+      block_range_start(cp, num_reads_per_block, first_block_only, blocks);
+  if (blocks && blocks->first == blocks->end) {
+    return;
+  }
   const bool paired_end = cp.encoding.paired_end;
   const bool preserve_id = cp.encoding.preserve_id;
   const bool preserve_quality = cp.encoding.preserve_quality;
@@ -1352,7 +1385,8 @@ void decompress_short(const decompression_archive_artifact &artifact,
       compute_num_reads_per_step(reads_per_step_request{
           .num_reads = num_reads,
           .num_reads_per_block = num_reads_per_block,
-          .thread_count = first_block_only ? 1 : archive_encoding_thread_count,
+          .thread_count =
+              (first_block_only || blocks) ? 1 : archive_encoding_thread_count,
           .paired_end = paired_end,
       });
 
@@ -1426,8 +1460,8 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .num_reads_per_block = num_reads_per_block,
   };
 
-  uint32_t num_blocks_done = 0;
-  uint32_t num_reads_done = 0;
+  uint32_t num_blocks_done = blocks ? blocks->first : 0;
+  uint32_t num_reads_done = starting_read;
   for (;;) {
     throw_if_interrupted();
     const uint32_t num_reads_cur_step =
@@ -1497,8 +1531,8 @@ void decompress_short(const decompression_archive_artifact &artifact,
                                          .reads_total = num_reads,
                                          .paired_end = paired_end,
                                      });
-    num_blocks_done += archive_encoding_thread_count;
-    if (first_block_only) {
+    num_blocks_done += blocks ? 1 : archive_encoding_thread_count;
+    if (first_block_only || (blocks && num_blocks_done >= blocks->end)) {
       return;
     }
   }
@@ -1513,7 +1547,8 @@ void decompress_short(const decompression_archive_artifact &artifact,
 void decompress_long(const decompression_archive_artifact &artifact,
                      DecompressionSink &sink, const compression_params &cp,
                      const int decoding_thread_count,
-                     const bool first_block_only) {
+                     const bool first_block_only,
+                     const std::optional<decompression_block_range> blocks) {
   reject_unsupported_assay_extensions(artifact, cp);
   spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
     return ("decompress_long start: scratch_dir=" + artifact.scratch_dir +
@@ -1542,6 +1577,11 @@ void decompress_long(const decompression_archive_artifact &artifact,
   const bool paired_id_match = cp.read_info.paired_id_match;
   const uint32_t num_reads_per_block =
       resolve_num_reads_per_block(cp, /*long_mode=*/true);
+  const uint32_t starting_read =
+      block_range_start(cp, num_reads_per_block, first_block_only, blocks);
+  if (blocks && blocks->first == blocks->end) {
+    return;
+  }
   const bool paired_end = cp.encoding.paired_end;
   const bool preserve_id = cp.encoding.preserve_id;
   const bool preserve_quality = cp.encoding.preserve_quality;
@@ -1555,7 +1595,8 @@ void decompress_long(const decompression_archive_artifact &artifact,
       compute_num_reads_per_step(reads_per_step_request{
           .num_reads = num_reads,
           .num_reads_per_block = num_reads_per_block,
-          .thread_count = first_block_only ? 1 : archive_encoding_thread_count,
+          .thread_count =
+              (first_block_only || blocks) ? 1 : archive_encoding_thread_count,
           .paired_end = paired_end,
       });
 
@@ -1586,8 +1627,8 @@ void decompress_long(const decompression_archive_artifact &artifact,
       .num_reads_per_block = num_reads_per_block,
   };
 
-  uint32_t num_blocks_done = 0;
-  uint32_t num_reads_done = 0;
+  uint32_t num_blocks_done = blocks ? blocks->first : 0;
+  uint32_t num_reads_done = starting_read;
   for (;;) {
     throw_if_interrupted();
     const uint32_t num_reads_cur_step =
@@ -1668,8 +1709,8 @@ void decompress_long(const decompression_archive_artifact &artifact,
                                          .reads_total = num_reads,
                                          .paired_end = paired_end,
                                      });
-    num_blocks_done += archive_encoding_thread_count;
-    if (first_block_only) {
+    num_blocks_done += blocks ? 1 : archive_encoding_thread_count;
+    if (first_block_only || (blocks && num_blocks_done >= blocks->end)) {
       return;
     }
   }

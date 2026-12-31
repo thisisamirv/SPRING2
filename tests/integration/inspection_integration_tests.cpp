@@ -11,6 +11,7 @@
 #include "common/version.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
+#include "decompression/workflow/archive_decompression_plan.h"
 #include "doctest/doctest.h"
 #include "fastq_fixtures.h"
 #include "filesystem_helpers.h"
@@ -24,6 +25,7 @@
 #include <fstream>
 #include <ios>
 #include <iostream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -518,7 +520,162 @@ TEST_CASE("First-block reader stops after one encoded block") {
     CHECK(lengths_match);
     CHECK_THROWS_AS(static_cast<void>(reader.verify_digests()),
                     std::runtime_error);
+
+    SpringReader full(archive, spring::SpringReaderLane::Reads, 1);
+    spring::ReadRecord expected_first;
+    spring::ReadRecord expected_last;
+    int total = 0;
+    while (full.next(record)) {
+      if (total == 0) {
+        expected_first = record;
+      }
+      expected_last = std::move(record);
+      ++total;
+    }
+    REQUIRE(total == records);
+
+    spring::tar::Reader tar{spring::tar::FromFile{archive}};
+    auto selected =
+        spring::read_indexed_archive_selection(tar, [](std::string_view name) {
+          return name.starts_with("read_seq.bin") ||
+                 (!name.ends_with(".0") && !name.ends_with(".0.bsc"));
+        });
+    REQUIRE(selected.selected_integrity_verified);
+    spring::decompression_archive_artifact artifact{
+        .files = std::move(selected.members), .scratch_dir = {}};
+    spring::compression_params cp{};
+    spring::read_archive_compression_params(artifact, cp);
+    const auto plan = spring::build_archive_decompression_plan(cp);
+    class CollectSink final : public spring::DecompressionSink {
+    public:
+      void consume_step(std::string *ids, int stream, std::string *reads,
+                        uint32_t count, const std::string *qualities) override {
+        REQUIRE(stream == 0);
+        const std::span<const std::string> id_values(ids, count);
+        const std::span<const std::string> read_values(reads, count);
+        const std::span<const std::string> quality_values(
+            qualities, qualities != nullptr ? count : 0);
+        for (uint32_t i = 0; i < count; ++i) {
+          spring::ReadRecord record{
+              .id = spring::at(id_values, i),
+              .sequence = spring::at(read_values, i),
+              .quality =
+                  quality_values.empty() ? "" : spring::at(quality_values, i)};
+          if (record_count == 0) {
+            first = record;
+          }
+          last = std::move(record);
+          ++record_count;
+        }
+      }
+      uint64_t record_count = 0;
+      spring::ReadRecord first;
+      spring::ReadRecord last;
+    } sink;
+    spring::execute_archive_decompression_plan(
+        artifact, sink, cp, plan, 1, false,
+        spring::decompression_block_range{.first = 1, .end = 2});
+    REQUIRE(sink.record_count == 1);
+    CHECK(sink.last.id == expected_last.id);
+    CHECK(sink.last.sequence == expected_last.sequence);
+    CHECK(sink.last.quality == expected_last.quality);
+
+    CollectSink empty;
+    spring::execute_archive_decompression_plan(
+        artifact, empty, cp, plan, 1, false,
+        spring::decompression_block_range{.first = 2, .end = 2});
+    CHECK(empty.record_count == 0);
+    CHECK_THROWS_AS(
+        spring::execute_archive_decompression_plan(
+            artifact, empty, cp, plan, 1, false,
+            spring::decompression_block_range{.first = 2, .end = 3}),
+        std::invalid_argument);
+    CHECK_THROWS_AS(
+        spring::execute_archive_decompression_plan(
+            artifact, empty, cp, plan, 1, false,
+            spring::decompression_block_range{.first = 1, .end = 0}),
+        std::invalid_argument);
+
+    artifact.files = spring::read_all_files_from_tar_memory(archive);
+    CollectSink both;
+    spring::execute_archive_decompression_plan(
+        artifact, both, cp, plan, 1, false,
+        spring::decompression_block_range{.first = 0, .end = 2});
+    CHECK(both.record_count == static_cast<uint64_t>(records));
+    CHECK(both.first.id == expected_first.id);
+    CHECK(both.first.sequence == expected_first.sequence);
+    CHECK(both.last.id == expected_last.id);
+    CHECK(both.last.sequence == expected_last.sequence);
+    CHECK(both.last.quality == expected_last.quality);
   }
+}
+
+TEST_CASE("Block-range decoding preserves paired long reads") {
+  const fs::path dir = "paired_block_decode_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string r1 = (dir / "r1.fastq").string();
+  const std::string r2 = (dir / "r2.fastq").string();
+  const std::string archive = (dir / "paired.sp").string();
+  {
+    std::ofstream first(r1, std::ios::binary);
+    std::ofstream second(r2, std::ios::binary);
+    REQUIRE(first.is_open());
+    REQUIRE(second.is_open());
+    for (int i = 0; i <= spring::NUM_READS_PER_BLOCK_LONG; ++i) {
+      const auto id = "@pair_" + std::to_string(i);
+      test_support::write_fastq_record(first, id + "/1", std::string(600, 'A'),
+                                       std::string(600, 'I'), false, false);
+      test_support::write_fastq_record(second, id + "/2", std::string(600, 'C'),
+                                       std::string(600, 'J'), false, false);
+    }
+    REQUIRE(first.good());
+    REQUIRE(second.good());
+  }
+  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
+              "-t", "2"});
+  SpringReader full(archive, spring::SpringReaderLane::Reads, 1);
+  spring::ReadRecord first;
+  spring::ReadRecord second;
+  spring::ReadRecord expected_first;
+  spring::ReadRecord expected_second;
+  while (full.next(first, second)) {
+    expected_first = std::move(first);
+    expected_second = std::move(second);
+  }
+  spring::tar::Reader tar{spring::tar::FromFile{archive}};
+  auto selected =
+      spring::read_indexed_archive_selection(tar, [](std::string_view name) {
+        return !name.ends_with(".0") && !name.ends_with(".0.bsc");
+      });
+  spring::decompression_archive_artifact artifact{
+      .files = std::move(selected.members), .scratch_dir = {}};
+  spring::compression_params cp{};
+  spring::read_archive_compression_params(artifact, cp);
+  const auto plan = spring::build_archive_decompression_plan(cp);
+  class PairSink final : public spring::DecompressionSink {
+  public:
+    void consume_step(std::string *ids, int stream, std::string *reads,
+                      uint32_t count, const std::string *qualities) override {
+      REQUIRE(count == 1);
+      REQUIRE(qualities != nullptr);
+      records.at(static_cast<size_t>(stream)) = {
+          .id = *ids, .sequence = *reads, .quality = *qualities};
+      ++calls;
+    }
+    std::array<spring::ReadRecord, 2> records;
+    int calls = 0;
+  } sink;
+  spring::execute_archive_decompression_plan(
+      artifact, sink, cp, plan, 1, false,
+      spring::decompression_block_range{.first = 1, .end = 2});
+  REQUIRE(sink.calls == 2);
+  CHECK(sink.records.at(0).id == expected_first.id);
+  CHECK(sink.records.at(0).sequence == expected_first.sequence);
+  CHECK(sink.records.at(0).quality == expected_first.quality);
+  CHECK(sink.records.at(1).id == expected_second.id);
+  CHECK(sink.records.at(1).sequence == expected_second.sequence);
+  CHECK(sink.records.at(1).quality == expected_second.quality);
 }
 
 } // namespace
