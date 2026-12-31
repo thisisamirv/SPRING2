@@ -246,23 +246,15 @@ Rules of the road (the full contract is in the header):
 
 ## Positional ranges
 
-`spring2_reader_open_range(path, &options, start, end, &reader)` opens a
-zero-based half-open range `[start, end)` in the selected lane's sequential
-output order. Paired lanes count pairs; single lanes and aliased R3 count
-records. The order matches the input only when the archive preserved it.
-Empty in-bounds ranges are valid; reversed and out-of-bounds ranges are errors.
-Only indexed format 3 archives support ranges. Older and unindexed archives
-remain available through the sequential reader.
+`spring2_reader_open_range(path, &options, start, end, &reader)` opens a zero-based half-open range `[start, end)` in the selected lane's sequential output order. Paired lanes count pairs; single lanes and aliased R3 count records. The order matches the input only when the archive preserved it. Empty in-bounds ranges are valid; reversed and out-of-bounds ranges are errors. Only indexed format 3 archives support ranges. Older and unindexed archives remain available through the sequential reader.
 
-For example, the C streaming example above can read records 100 through 199 by
-replacing its `spring2_reader_open()` call with:
+For example, the C streaming example above can read records 100 through 199 by replacing its `spring2_reader_open()` call with:
 
 ```c
 int status = spring2_reader_open_range(argv[1], &options, 100, 200, &reader);
 ```
 
-Its existing loop handles the range like a whole-lane reader. Verification
-returns `SPRING2_SKIPPED` after the range ends.
+Its existing loop handles the range like a whole-lane reader. Verification returns `SPRING2_SKIPPED` after the range ends.
 
 In the Python example, add this declaration in `load()`:
 
@@ -277,23 +269,11 @@ lib.spring2_reader_open_range.argtypes = [
 lib.spring2_reader_open_range.restype = ctypes.c_int
 ```
 
-Then open an indexed format 3 archive with
-`lib.spring2_reader_open_range(archive, ctypes.byref(options), 100, 200, ctypes.byref(reader))`.
-Check the returned status before reading, as in the Python example.
+Then open an indexed format 3 archive with `lib.spring2_reader_open_range(archive, ctypes.byref(options), 100, 200, ctypes.byref(reader))`. Check the returned status before reading, as in the Python example.
 
-Opening validates the selected inner directory against its tar headers and,
-when its integrity manifest is present, checks the manifest root and member
-list, directory digest, and selected member digests. For grouped archives it
-also checks the outer manifest root and member list and the `bundle.meta`
-digest when the outer manifest is present; it does not hash the entire inner
-archive as an outer member. If a manifest is absent, its checks are skipped.
-Unselected payloads and whole-stream record digests are not verified; after
-range EOF `spring2_reader_verify()` returns `SPRING2_SKIPPED`. Use the full
-archive audit for whole-archive verification.
+Opening validates the selected inner directory against its tar headers and, when its integrity manifest is present, checks the manifest root and member list, directory digest, and selected member digests. For grouped archives it also checks the outer manifest root and member list and the `bundle.meta` digest when the outer manifest is present; it does not hash the entire inner archive as an outer member. If a manifest is absent, its checks are skipped. Unselected payloads and whole-stream record digests are not verified; after range EOF `spring2_reader_verify()` returns `SPRING2_SKIPPED`. Use the full archive audit for whole-archive verification.
 
-Only intersecting read blocks are reconstructed, but shared sequence or ID
-streams may still be read and decoded in full. Opening scans tar headers and
-may therefore read more than the requested block payloads.
+Only intersecting read blocks are reconstructed, but shared sequence or ID streams may still be read and decoded in full. Opening scans tar headers and may therefore read more than the requested block payloads.
 
 ## Current limits
 

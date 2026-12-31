@@ -127,23 +127,9 @@ The optional `sra_accessions.txt` is UTF-8/ASCII text. Its first line is `versio
 
 ### 4.1 Positional directory
 
-`range_index.meta` is ASCII/UTF-8 text with `\n` line endings. Its first line
-is `version=SPRING2_RANGE_INDEX_V1`. Each following line is
-`<path><TAB><payload offset><TAB><payload size>`, where the two numbers are
-unsigned decimal bytes without leading zeros (except `0`). Offsets are measured from the beginning of the
-standard archive tar, including when that tar is nested in a grouped bundle.
-Entries are in tar order and cover every regular member except the directory
-itself and `integrity.meta`; paths are normalized, unique, and cannot contain
-tabs or newlines. Offsets point past any pax headers to the actual payload and
-are 512-byte aligned. Entries MUST NOT overflow or overlap.
+`range_index.meta` is ASCII/UTF-8 text with `\n` line endings. Its first line is `version=SPRING2_RANGE_INDEX_V1`. Each following line is `<path><TAB><payload offset><TAB><payload size>`, where the two numbers are unsigned decimal bytes without leading zeros (except `0`). Offsets are measured from the beginning of the standard archive tar, including when that tar is nested in a grouped bundle. Entries are in tar order and cover every regular member except the directory itself and `integrity.meta`; paths are normalized, unique, and cannot contain tabs or newlines. Offsets point past any pax headers to the actual payload and are 512-byte aligned. Entries MUST NOT overflow or overlap.
 
-The directory is written before `integrity.meta` and is covered by that
-manifest. Readers using it MUST check its version, syntax, member names,
-sizes and offsets against the archive before trusting it. A directory only
-locates member payloads: it is not an ID index and does not guarantee that
-shared streams can be decoded independently. Archive updates that change
-member positions MUST regenerate the directory and integrity manifest.
-Existing unindexed archives remain valid for sequential access.
+The directory is written before `integrity.meta` and is covered by that manifest. Readers using it MUST check its version, syntax, member names, sizes and offsets against the archive before trusting it. A directory only locates member payloads: it is not an ID index and does not guarantee that shared streams can be decoded independently. Archive updates that change member positions MUST regenerate the directory and integrity manifest. Existing unindexed archives remain valid for sequential access.
 
 ## 5. `integrity.meta`
 
