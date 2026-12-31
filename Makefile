@@ -1,7 +1,8 @@
-.PHONY: help build dev test test-unit test-integration test-capi test-smoke test-fuzz clang-tidy cppcheck mint valgrind configure-tests build-bench bench bench-quick bench-regression bench-thread-crc bench-memory bench-disk bench-legacy bench-vendor bench-prepare-inputs bench-report
+.PHONY: help build dev test test-unit test-integration test-capi test-smoke test-fuzz fmt clang-tidy cppcheck mint valgrind configure-tests build-bench bench bench-quick bench-regression bench-thread-crc bench-memory bench-disk bench-legacy bench-vendor bench-prepare-inputs bench-report
 
 CMAKE ?= cmake
 CTEST ?= ctest
+CLANG_FORMAT ?= clang-format
 VENDOR_ARGS ?=
 MINT_ARGS ?=
 
@@ -46,6 +47,7 @@ help:
 	@$(CMAKE) -E echo "  bench-thread-crc, bench-memory, bench-disk, bench-legacy"
 	@$(CMAKE) -E echo "  bench-prepare-inputs, bench-report"
 	@$(CMAKE) -E echo "  bench-vendor-<library>  Run one vendor benchmark"
+	@$(CMAKE) -E echo "  fmt                Format C and C++ source files"
 	@$(CMAKE) -E echo "  clang-tidy         Run clang-tidy on the project"
 	@$(CMAKE) -E echo "  cppcheck           Run extended cppcheck configurations and style checks"
 	@$(CMAKE) -E echo "  mint               Mint fixtures with MINT_ARGS=..."
@@ -108,6 +110,9 @@ VENDOR_LIBRARIES = libbsc libsais libdeflate zlib pthash bits xxhash
 .PHONY: $(addprefix bench-vendor-,$(VENDOR_LIBRARIES))
 $(addprefix bench-vendor-,$(VENDOR_LIBRARIES)): bench-vendor-%: build-bench
 	$(CMAKE) -E env "SPRING_BIN=$(SPRING_BIN)" "$(BENCH)" vendor $* $(VENDOR_ARGS)
+
+fmt:
+	$(CMAKE) "-DCLANG_FORMAT=$(CLANG_FORMAT)" -P cmake/Format.cmake
 
 clang-tidy: configure-tests
 	$(CMAKE_DEV) --build --preset make-dev --target spring-clang-tidy
