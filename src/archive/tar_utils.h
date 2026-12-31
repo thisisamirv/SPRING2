@@ -23,12 +23,16 @@ struct Entry {
   EntryType type = EntryType::Other;
   uint64_t size = 0;
   uint32_t mode = kDefaultEntryMode;
+  // Offset of the payload from the beginning of this tar stream.
+  uint64_t payload_offset = 0;
 };
 
 // Byte source for streaming nested-tar payloads without buffering the outer
 // entry. read() returns bytes copied (0 = EOF).
 using ByteSource =
     std::function<std::size_t(char *dst, std::size_t byte_count)>;
+// Discard exactly byte_count bytes or throw on EOF.
+using ByteSkip = std::function<void(uint64_t byte_count)>;
 
 // Construction tags avoid overload ambiguity between memory buffers and paths
 // (both can bind from std::string).
@@ -63,22 +67,25 @@ public:
   auto operator=(Writer &&) -> Writer & = delete;
   ~Writer();
 
-  void add_file_bytes(std::string_view archive_path, std::string_view contents);
-  void add_file_path(std::string_view archive_path,
-                     const std::string &disk_path);
-  void add_file_source(std::string_view archive_path, uint64_t size,
-                       const ByteSource &source);
+  // Return the payload offset relative to the beginning of this tar stream.
+  auto add_file_bytes(std::string_view archive_path, std::string_view contents)
+      -> uint64_t;
+  auto add_file_path(std::string_view archive_path,
+                     const std::string &disk_path) -> uint64_t;
+  auto add_file_source(std::string_view archive_path, uint64_t size,
+                       const ByteSource &source) -> uint64_t;
   void finish();
 
 private:
   void write_raw(const void *data, size_t byte_count);
   void write_padding(uint64_t payload_size);
-  void write_file_entry(std::string_view archive_path, uint64_t size,
-                        const std::function<void()> &write_payload);
+  auto write_file_entry(std::string_view archive_path, uint64_t size,
+                        const std::function<void()> &write_payload) -> uint64_t;
 
   std::string *memory_out_ = nullptr;
   std::string disk_path_;
   std::fstream file_;
+  uint64_t position_ = 0;
   bool finished_ = false;
 };
 
@@ -86,7 +93,7 @@ class Reader {
 public:
   explicit Reader(const FromMemory &memory);
   explicit Reader(const FromFile &disk_path);
-  explicit Reader(ByteSource source);
+  explicit Reader(ByteSource source, ByteSkip skip = {});
   Reader(const Reader &) = delete;
   auto operator=(const Reader &) -> Reader & = delete;
   Reader(Reader &&) = delete;
@@ -105,9 +112,12 @@ public:
   void finish_payload();
   // Discard remaining payload + tar block padding.
   void skip_payload();
+  // Discard exactly byte_count payload bytes, consuming padding if exhausted.
+  void skip_payload_chunk(uint64_t byte_count);
 
 private:
   auto read_raw(char *dst, size_t byte_count) -> size_t;
+  void skip_raw(uint64_t byte_count);
   void read_exact(char *dst, size_t byte_count);
   void consume_padding(uint64_t payload_size);
   auto parse_header(Entry &entry, uint64_t &payload_size) -> bool;
@@ -116,6 +126,8 @@ private:
   size_t memory_pos_ = 0;
   std::fstream file_;
   ByteSource source_;
+  ByteSkip skip_;
+  uint64_t position_ = 0;
   uint64_t remaining_payload_ = 0;
   uint64_t entry_payload_size_ = 0;
   bool at_end_ = false;

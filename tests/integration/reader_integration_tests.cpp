@@ -1,3 +1,4 @@
+#include "archive/archive_index.h"
 #include "archive/archive_integrity.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
@@ -12,6 +13,7 @@
 #include "fastq_fixtures.h"
 #include "filesystem_helpers.h"
 #include "test_paths.h"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -214,10 +216,12 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
   auto members = spring::read_all_files_from_tar_memory(original);
   constexpr std::size_t unused_bytes = std::size_t{16} * 1024U * 1024U;
   members["quality_1.99"] = std::string(unused_bytes, 'x');
-  members[spring::kIntegrityManifestName] =
-      spring::serialize_integrity_manifest(
-          spring::build_integrity_manifest_from_memory(members));
-  spring::create_tar_archive_from_sources(archive, memory_tar_sources(members));
+  members.erase(std::string(spring::kArchiveIndexName));
+  auto sources = memory_tar_sources(members);
+  std::ranges::sort(sources, {}, &spring::tar_archive_source::archive_path);
+  spring::append_integrity_manifest_to_sources(sources);
+  spring::create_tar_archive_from_sources(archive, sources, true);
+  members = spring::read_all_files_from_tar_memory(archive);
 
   std::ostringstream logs;
   struct CaptureDebug {

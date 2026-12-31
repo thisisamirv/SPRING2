@@ -3,6 +3,8 @@
 // in-memory member loading.
 
 #include "fs_utils.h"
+#include "archive_index.h"
+#include "archive_integrity.h"
 #include "bounded_access.h"
 #include "io_utils.h"
 #include "progress.h"
@@ -61,22 +63,56 @@ namespace {
 
 auto create_tar_archive_from_sources_impl(
     const std::vector<tar_archive_source> &sources, const bool to_memory,
-    const std::string *archive_path) -> std::string {
+    const std::string *archive_path, const bool indexed) -> std::string {
   uint64_t archived_file_count = 0;
   uint64_t archived_total_bytes = 0;
   std::string archive_bytes;
 
   auto const write_all = [&](tar::Writer &writer) -> void {
+    std::vector<tar::Entry> index_entries;
+    bool wrote_manifest = false;
     for (const tar_archive_source &source : sources) {
       validate_archive_entry_name(source.archive_path);
+      if (indexed && source.archive_path == kArchiveIndexName) {
+        throw std::runtime_error(
+            "Archive sources already contain a range index.");
+      }
+      if (indexed && wrote_manifest) {
+        throw std::runtime_error("Archive integrity manifest must be last.");
+      }
+      if (indexed && source.archive_path == kIntegrityManifestName) {
+        if (!source.from_memory || index_entries.empty() ||
+            index_entries.front().path != "cp.bin") {
+          throw std::runtime_error(
+              "Indexed archive requires an integrity manifest.");
+        }
+        const auto index = serialize_archive_index(index_entries);
+        writer.add_file_bytes(kArchiveIndexName, index);
+        auto manifest = parse_integrity_manifest(source.contents);
+        manifest.members.push_back({.path = std::string(kArchiveIndexName),
+                                    .digest = sha256_bytes(index)});
+        std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
+        manifest.root = compute_integrity_root(manifest.members);
+        const auto manifest_contents = serialize_integrity_manifest(manifest);
+        writer.add_file_bytes(kIntegrityManifestName, manifest_contents);
+        archived_file_count += 2;
+        archived_total_bytes += index.size() + manifest_contents.size();
+        wrote_manifest = true;
+        continue;
+      }
       if (source.from_memory) {
-        writer.add_file_bytes(source.archive_path, source.contents);
+        const auto offset =
+            writer.add_file_bytes(source.archive_path, source.contents);
+        if (indexed) {
+          index_entries.push_back({.path = source.archive_path,
+                                   .type = tar::EntryType::Regular,
+                                   .size = source.contents.size(),
+                                   .payload_offset = offset});
+        }
         archived_file_count++;
         archived_total_bytes += static_cast<uint64_t>(source.contents.size());
         continue;
       }
-      writer.add_file_path(source.archive_path, source.disk_path);
-      archived_file_count++;
       std::error_code file_ec;
       const uint64_t file_size =
           std::filesystem::file_size(source.disk_path, file_ec);
@@ -84,7 +120,25 @@ auto create_tar_archive_from_sources_impl(
         throw std::runtime_error("Failed to stat archive input '" +
                                  source.disk_path + "': " + file_ec.message());
       }
+      const auto offset =
+          writer.add_file_path(source.archive_path, source.disk_path);
+      archived_file_count++;
+      if (indexed) {
+        const uint64_t final_size =
+            std::filesystem::file_size(source.disk_path, file_ec);
+        if (file_ec || final_size != file_size) {
+          throw std::runtime_error(
+              "Archive input size changed while writing: " + source.disk_path);
+        }
+        index_entries.push_back({.path = source.archive_path,
+                                 .type = tar::EntryType::Regular,
+                                 .size = file_size,
+                                 .payload_offset = offset});
+      }
       archived_total_bytes += file_size;
+    }
+    if (indexed && !wrote_manifest) {
+      throw std::runtime_error("Indexed archive is missing integrity.meta.");
     }
     writer.finish();
   };
@@ -226,6 +280,8 @@ auto read_files_from_tar_reader(
   std::unordered_map<std::string, std::string> results;
   std::unordered_set<std::string> targets;
   const bool read_all = target_filenames == nullptr;
+  std::vector<tar::Entry> index_entries;
+  bool duplicate_member = false;
 
   if (!read_all) {
     targets.insert(target_filenames->begin(), target_filenames->end());
@@ -246,13 +302,35 @@ auto read_files_from_tar_reader(
           entry_name);
     }
     validate_archive_entry_name(entry_name);
+    if (read_all && entry_name == kArchiveIndexName &&
+        entry.size > max_archive_index_size(index_entries)) {
+      throw std::runtime_error("Range index is too large for archive members.");
+    }
+    if (read_all && entry_name != kArchiveIndexName &&
+        entry_name != kIntegrityManifestName) {
+      auto indexed_entry = entry;
+      indexed_entry.path = entry_name;
+      index_entries.push_back(std::move(indexed_entry));
+    }
     if (!read_all && !targets.contains(entry_name)) {
       reader.skip_payload();
       continue;
     }
-    results.emplace(entry_name, reader.read_payload());
+    const auto [member, inserted] =
+        results.emplace(entry_name, reader.read_payload());
+    static_cast<void>(member);
+    duplicate_member |= !inserted;
     if (!read_all && results.size() == targets.size()) {
       break;
+    }
+  }
+  if (read_all) {
+    const auto index = results.find(std::string(kArchiveIndexName));
+    if (index != results.end()) {
+      if (duplicate_member) {
+        throw std::runtime_error("Indexed archive has duplicate members.");
+      }
+      validate_archive_index(index->second, index_entries);
     }
   }
   return results;
@@ -382,13 +460,14 @@ void write_archive_member_file(const std::filesystem::path &root_dir,
 
 void create_tar_archive_from_sources(
     const std::string &archive_path,
-    const std::vector<tar_archive_source> &sources) {
-  create_tar_archive_from_sources_impl(sources, false, &archive_path);
+    const std::vector<tar_archive_source> &sources, bool indexed) {
+  create_tar_archive_from_sources_impl(sources, false, &archive_path, indexed);
 }
 
 auto create_tar_archive_from_sources_bytes(
-    const std::vector<tar_archive_source> &sources) -> std::string {
-  return create_tar_archive_from_sources_impl(sources, true, nullptr);
+    const std::vector<tar_archive_source> &sources, bool indexed)
+    -> std::string {
+  return create_tar_archive_from_sources_impl(sources, true, nullptr, indexed);
 }
 
 void extract_tar_archive(const std::string &archive_path,
@@ -563,11 +642,12 @@ auto read_files_from_nested_tars(
       continue;
     }
 
-    // Stream the outer entry into an inner tar reader without buffering the
-    // whole member. Outer padding is consumed by finish_payload inside chunks.
-    tar::Reader nested_reader([&](char *dst, size_t byte_count) -> size_t {
-      return outer.read_payload_chunk(dst, byte_count);
-    });
+    // Keep nested reads and seeks bounded by the outer member.
+    tar::Reader nested_reader(
+        [&](char *dst, size_t byte_count) -> size_t {
+          return outer.read_payload_chunk(dst, byte_count);
+        },
+        [&](uint64_t byte_count) { outer.skip_payload_chunk(byte_count); });
     auto inner_results =
         read_files_from_tar_reader(nested_reader, &nested_it->second);
     for (auto &[inner_name, inner_content] : inner_results) {

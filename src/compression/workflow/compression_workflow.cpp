@@ -1923,10 +1923,7 @@ void compress_standard(
     // Choose the layout encoding before preprocessing starts: blocks can be
     // produced before text-format exceptions or large records are discovered.
     cp.encoding.uses_fasta_layout_v3 =
-        setup.fasta_input && setup.preserve_order &&
-        (source_metadata == nullptr ||
-         source_metadata->minimum_archive_format == 0 ||
-         source_metadata->minimum_archive_format >= ARCHIVE_FORMAT_VERSION_V3);
+        setup.fasta_input && setup.preserve_order;
     bool long_flag = setup.long_flag;
     const bool fasta_input = setup.fasta_input;
     const bool preserve_order = setup.preserve_order;
@@ -2058,10 +2055,10 @@ void compress_standard(
                          {.start_pct = kStageStreamsEnd, .end_pct = 1.0F});
       if (archive_bytes_output != nullptr) {
         *archive_bytes_output =
-            create_tar_archive_from_sources_bytes(archive_sources);
+            create_tar_archive_from_sources_bytes(archive_sources, true);
       } else {
-        create_tar_archive_from_sources(io_config.archive_path,
-                                        archive_sources);
+        create_tar_archive_from_sources(io_config.archive_path, archive_sources,
+                                        true);
       }
     });
     if (archive_bytes_output != nullptr) {

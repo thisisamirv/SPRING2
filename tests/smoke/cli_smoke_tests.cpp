@@ -632,7 +632,7 @@ TEST_CASE("Smoke preview --json emits a single JSON document") {
   CHECK(result.output.find("\"assay\"") == std::string::npos);
   CHECK(result.output.find("\"SRR554369\"") != std::string::npos);
   CHECK(result.output.find("JSON_NOTE") != std::string::npos);
-  CHECK(result.output.find("\"archive_format_version\": 2") !=
+  CHECK(result.output.find("\"archive_format_version\": 3") !=
         std::string::npos);
 }
 
@@ -911,7 +911,7 @@ TEST_CASE("Smoke update rejects redundant format and applies other changes") {
         std::string::npos);
   const auto preview = run_spring_capture({"-p", stripped});
   REQUIRE(preview.status == 0);
-  CHECK(preview.output.find("Archive Format:    2") != std::string::npos);
+  CHECK(preview.output.find("Archive Format:    3") != std::string::npos);
   CHECK(preview.output.find("Preserve IDs:      No") != std::string::npos);
   expect_files_identical(source, backup);
 

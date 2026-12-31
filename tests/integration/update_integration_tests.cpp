@@ -1,4 +1,5 @@
 #include "app/command_api.h"
+#include "archive/archive_index.h"
 #include "archive/archive_integrity.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
@@ -54,9 +55,11 @@ namespace {
 auto without_accessions(const std::string &bytes) -> std::string {
   auto members = spring::read_all_files_from_tar_bytes(bytes);
   members.erase(std::string(spring::kSraAccessionsMember));
+  members.erase(std::string(spring::kArchiveIndexName));
   auto sources = memory_tar_sources(members);
+  std::ranges::sort(sources, {}, &spring::tar_archive_source::archive_path);
   spring::append_integrity_manifest_to_sources(sources);
-  return spring::create_tar_archive_from_sources_bytes(sources);
+  return spring::create_tar_archive_from_sources_bytes(sources, true);
 }
 
 TEST_CASE("Update samples accession IDs only when requested") {
@@ -107,11 +110,14 @@ TEST_CASE("Update samples accession IDs only when requested") {
   CHECK(read_file_binary(decoded) == read_file_binary(input));
 
   auto existing = spring::read_all_files_from_tar_memory(original);
+  existing.erase(std::string(spring::kArchiveIndexName));
   existing[std::string(spring::kSraAccessionsMember)] =
       spring::serialize_sra_accessions({"SRR42"});
   auto merge_sources = memory_tar_sources(existing);
+  std::ranges::sort(merge_sources, {},
+                    &spring::tar_archive_source::archive_path);
   spring::append_integrity_manifest_to_sources(merge_sources);
-  spring::create_tar_archive_from_sources(merge_source, merge_sources);
+  spring::create_tar_archive_from_sources(merge_source, merge_sources, true);
   run_spring({
       spring_binary(),
       "--update",
@@ -368,7 +374,7 @@ TEST_CASE("Update restores in-place source if publication fails") {
   const auto damaged = std::ranges::find_if(corrupted, [](const auto &member) {
     return member.first != "cp.bin" &&
            member.first != spring::kIntegrityManifestName &&
-           !member.second.empty();
+           member.first != spring::kArchiveIndexName && !member.second.empty();
   });
   REQUIRE(damaged != corrupted.end());
   damaged->second.at(0) = damaged->second.at(0) == 'x' ? 'y' : 'x';
@@ -466,9 +472,10 @@ TEST_CASE("Update strips independent streams without recompressing reads") {
       {spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", source, "-t", "1"});
   const SpringReader before(source, 1);
   REQUIRE(before.params().read_info.archive_format_version ==
-          spring::ARCHIVE_FORMAT_VERSION_V2);
+          spring::ARCHIVE_FORMAT_VERSION_V3);
   const auto source_bytes = read_file_binary(source);
   const auto original = spring::read_all_files_from_tar_bytes(source_bytes);
+  REQUIRE(original.contains(std::string(spring::kArchiveIndexName)));
 
   spring::UpdateOptions options;
   options.input_path = source;
@@ -477,7 +484,7 @@ TEST_CASE("Update strips independent streams without recompressing reads") {
   options.verbosity = log_level::quiet;
   options.compression_route = spring::CompressionStorageRoute::disk;
   options.route_explicit = true;
-  options.note = "updated";
+  options.note = std::string(800, 'N');
   SUBCASE("identifiers") { options.strip_ids = true; }
   SUBCASE("qualities") { options.strip_quality = true; }
   SUBCASE("identifiers and qualities") {
@@ -509,11 +516,15 @@ TEST_CASE("Update strips independent streams without recompressing reads") {
   const SpringReader after(output, 1);
   CHECK(after.params().encoding.preserve_id == !options.strip_ids);
   CHECK(after.params().encoding.preserve_quality == !options.strip_quality);
-  CHECK(after.params().read_info.note == "updated");
+  CHECK(after.params().read_info.note == *options.note);
   const auto updated =
       spring::read_all_files_from_tar_bytes(read_file_binary(output));
+  REQUIRE(updated.contains(std::string(spring::kArchiveIndexName)));
+  CHECK(updated.at(std::string(spring::kArchiveIndexName)) !=
+        original.at(std::string(spring::kArchiveIndexName)));
   for (const auto &[name, contents] : original) {
-    if (name == "cp.bin" || name == spring::kIntegrityManifestName) {
+    if (name == "cp.bin" || name == spring::kIntegrityManifestName ||
+        name == spring::kArchiveIndexName) {
       continue;
     }
     const bool removed =
@@ -606,7 +617,8 @@ TEST_CASE("Update strips format-three FASTA identifiers independently") {
   CHECK_FALSE(after.params().encoding.preserve_id);
   const auto updated = spring::read_all_files_from_tar_memory(output);
   for (const auto &[name, contents] : original) {
-    if (name == "cp.bin" || name == spring::kIntegrityManifestName) {
+    if (name == "cp.bin" || name == spring::kIntegrityManifestName ||
+        name == spring::kArchiveIndexName) {
       continue;
     }
     if (name.starts_with("id_1.")) {
@@ -667,7 +679,8 @@ TEST_CASE(
         spring::archive_integrity_status::verified);
   for (const auto &[name, contents] : original) {
     if (name == "cp.bin" || name == "format_1.bsc" ||
-        name == spring::kIntegrityManifestName) {
+        name == spring::kIntegrityManifestName ||
+        name == spring::kArchiveIndexName) {
       continue;
     }
     if (name.starts_with("quality_1.")) {
@@ -722,7 +735,7 @@ TEST_CASE("Update strips binned qualities from unordered long reads") {
   REQUIRE_FALSE(before.params().encoding.preserve_order);
   REQUIRE(before.params().quality.bin_thr_flag);
   REQUIRE(before.params().read_info.archive_format_version ==
-          spring::ARCHIVE_FORMAT_VERSION_V2);
+          spring::ARCHIVE_FORMAT_VERSION_V3);
   spring::UpdateOptions options;
   options.input_path = source;
   options.output_path = output;
@@ -746,7 +759,8 @@ TEST_CASE("Update strips binned qualities from unordered long reads") {
   const auto updated =
       spring::read_all_files_from_tar_bytes(read_file_binary(output));
   for (const auto &[name, contents] : original) {
-    if (name == "cp.bin" || name == spring::kIntegrityManifestName) {
+    if (name == "cp.bin" || name == spring::kIntegrityManifestName ||
+        name == spring::kArchiveIndexName) {
       continue;
     }
     if (name.starts_with("quality_1.")) {
@@ -794,7 +808,7 @@ TEST_CASE("Update requantizes quality streams independently") {
   const SpringReader before(source, 1);
   REQUIRE(before.params().encoding.long_flag == (length == kLongReadLength));
   REQUIRE(before.params().read_info.archive_format_version ==
-          spring::ARCHIVE_FORMAT_VERSION_V2);
+          spring::ARCHIVE_FORMAT_VERSION_V3);
   const auto original = spring::read_all_files_from_tar_memory(source);
   spring::UpdateOptions options;
   options.input_path = source;
@@ -817,7 +831,8 @@ TEST_CASE("Update requantizes quality streams independently") {
         spring::archive_integrity_status::verified);
   bool quality_changed = false;
   for (const auto &[name, contents] : original) {
-    if (name == "cp.bin" || name == spring::kIntegrityManifestName) {
+    if (name == "cp.bin" || name == spring::kIntegrityManifestName ||
+        name == spring::kArchiveIndexName) {
       continue;
     }
     REQUIRE(updated.contains(name));
@@ -912,10 +927,12 @@ TEST_CASE("Update strips grouped streams without recompressing") {
     const auto before =
         spring::read_all_files_from_tar_bytes(original.at(name));
     const auto after = spring::read_all_files_from_tar_bytes(updated.at(name));
+    REQUIRE(after.contains(std::string(spring::kArchiveIndexName)));
     CHECK(spring::verify_archive_integrity(after).status ==
           spring::archive_integrity_status::verified);
     for (const auto &[path, bytes] : before) {
-      if (path == "cp.bin" || path == spring::kIntegrityManifestName) {
+      if (path == "cp.bin" || path == spring::kIntegrityManifestName ||
+          path == spring::kArchiveIndexName) {
         continue;
       }
       if (path.starts_with("id_1.") || path.starts_with("id_2.") ||
@@ -951,7 +968,8 @@ TEST_CASE("Update strips grouped streams without recompressing") {
           spring::archive_integrity_status::verified);
     for (const auto &[path, bytes] : before) {
       if (path == "cp.bin" || path == spring::kIntegrityManifestName ||
-          path.starts_with("quality_1.") || path.starts_with("quality_2.")) {
+          path == spring::kArchiveIndexName || path.starts_with("quality_1.") ||
+          path.starts_with("quality_2.")) {
         continue;
       }
       REQUIRE(after.contains(path));
@@ -1031,7 +1049,7 @@ TEST_CASE("Update changes grouped notes and quality values") {
   const auto damaged = std::ranges::find_if(nested, [](const auto &member) {
     return member.first != "cp.bin" &&
            member.first != spring::kIntegrityManifestName &&
-           !member.second.empty();
+           member.first != spring::kArchiveIndexName && !member.second.empty();
   });
   REQUIRE(damaged != nested.end());
   damaged->second.at(0) = damaged->second.at(0) == 'x' ? 'y' : 'x';

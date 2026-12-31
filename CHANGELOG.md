@@ -6,16 +6,18 @@
 
 ### Highlights
 
-SPRING2 v2.0.0 improves performance and reliability, adds integration features, and simplifies the build:
+SPRING2 v2.0.0 brings a MAJOR upgrade to SPRING2. It improves performance and reliability, adds integration features, and simplifies the library:
 
 - **Much faster performance:** Up to ~70% faster compression than v1.4.0. Compression is also up to ~55% faster and decompression ~60% faster than legacy SPRING.
 - **Smaller archives and faster builds:** Older short-read archives with reads longer than 100 bp (e.g., 151 bp paired-end Illumina reads) are up to 35% smaller than v1.4.0. Builds are ~50% faster than v1.4.0.
-- **Better integration:** An optional read-side C API and JSON output are available for archive preview and audit.
+- **Better integration:** Pipeline support connects SPRING2 with other command-line tools without manually managing intermediate files. An optional read-side C API and JSON output are available for archive preview and audit.
+- **Indexed archive format:** New archives use format 3 with a positional directory, allowing range access.
 - **Archive updates:** Supported older archives can be converted, and existing archives can be updated in place.
-- **FASTA formatting preservation:** FASTA wrapping and blank lines are preserved when keeping read order.
 - **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
+- **Smart compression planning:** Automatically selects memory or disk for each compression stage based on the available budget, making effective use of both backends to maximize speed within available resources.
+- **SRA metadata:** Automatically retains detected run accessions and can fetch their metadata online from ENA during archive preview.
 - **REMOVED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
-- **Reduced dependencies:** SPRING2 no longer depends on OpenMP library, while building SPRING2 no longer depends on NASM or Python.
+- **Reduced dependencies:** SPRING2 no longer depends on OpenMP, indexed_bzip2, and zstd libraries, while building SPRING2 no longer depends on NASM or Python.
 
 ### Added
 
@@ -26,7 +28,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Expand the assay reference with strand-correct, study-recurrent Snaptron/recount3 splice-junction markers and fixture benchmarks.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.
-- Write format 3 for order-preserving FASTA or when text-format exception metadata is needed; other archives continue to use format 2. Older builds without format 3 support reject format 3 archives.
+- Write indexed format 3 by default.
 - Add an experimental read-side C API for streaming records and retrieving preview and audit JSON. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the library, header, and CMake package.
 - Add scheduler-aware memory detection for environments such as SLURM and LSF.
 - Publish release checksums, a software bill of materials, and build-provenance and SBOM attestations.

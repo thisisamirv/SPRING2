@@ -1,3 +1,4 @@
+#include "archive/archive_index.h"
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
@@ -333,6 +334,7 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
   spring::write_compression_params(modern_output, modern_params);
   modern_members.at("cp.bin") = modern_output.str();
   modern_members.erase("integrity.meta");
+  modern_members.erase(std::string(spring::kArchiveIndexName));
   const std::string modern_archive = (dir / "modern-metadata.sp").string();
   spring::create_tar_archive_from_sources(modern_archive,
                                           memory_tar_sources(modern_members));

@@ -19,6 +19,7 @@
 #endif
 
 #include "../../src/app/command_internal.h"
+#include "../../src/archive/archive_index.h"
 #include "../../src/archive/archive_integrity.h"
 #include "../../src/archive/bundle_manifest.h"
 #include "../../src/archive/fs_utils.h"
@@ -48,13 +49,15 @@
 #include <array>
 #include <atomic>
 #include <charconv>
-#ifdef __linux__
 #include <chrono>
+#ifdef __linux__
 #include <cstdio>
 #endif
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <ios>
 #include <limits>
 #include <memory>
@@ -80,7 +83,7 @@ TEST_CASE("Tar writer streams complete sources and rejects short reads") {
   std::string bytes;
   spring::tar::Writer writer(&bytes);
   std::size_t offset = 0;
-  writer.add_file_source(
+  const auto payload_offset = writer.add_file_source(
       "payload", input.size(), [&](char *dst, std::size_t requested) {
         const auto count =
             std::min({requested, std::size_t{2}, input.size() - offset});
@@ -94,12 +97,386 @@ TEST_CASE("Tar writer streams complete sources and rejects short reads") {
   spring::tar::Entry entry;
   REQUIRE(reader.next(entry));
   CHECK(entry.path == "payload");
+  CHECK(entry.payload_offset == payload_offset);
+  CHECK(bytes.substr(static_cast<size_t>(payload_offset), input.size()) ==
+        input);
   CHECK(reader.read_payload() == input);
   std::string incomplete;
   spring::tar::Writer short_writer(&incomplete);
   CHECK_THROWS_AS(short_writer.add_file_source(
                       "payload", 1, [](char *, std::size_t) { return 0U; }),
                   std::runtime_error);
+}
+
+TEST_CASE("Tar payload offsets account for padding, pax and nested streams") {
+  const std::string long_name(120, 'x');
+  std::string nested;
+  spring::tar::Writer nested_writer(&nested);
+  const auto empty_offset = nested_writer.add_file_bytes("empty", "");
+  const auto first_offset = nested_writer.add_file_bytes("first", "abc");
+  const auto long_offset = nested_writer.add_file_bytes(long_name, "payload");
+  nested_writer.finish();
+  CHECK(nested.substr(static_cast<size_t>(first_offset), 3) == "abc");
+  CHECK(nested.substr(static_cast<size_t>(long_offset), 7) == "payload");
+
+  std::string outer;
+  spring::tar::Writer outer_writer(&outer);
+  const auto nested_offset = outer_writer.add_file_bytes("nested.sp", nested);
+  outer_writer.finish();
+  spring::tar::Reader outer_reader{spring::tar::FromMemory{outer}};
+  spring::tar::Entry outer_entry;
+  REQUIRE(outer_reader.next(outer_entry));
+  CHECK(outer_entry.payload_offset == nested_offset);
+  spring::tar::Reader nested_reader{[&](char *dst, std::size_t count) {
+    return outer_reader.read_payload_chunk(dst, count);
+  }};
+  spring::tar::Entry entry;
+  REQUIRE(nested_reader.next(entry));
+  CHECK(entry.payload_offset == empty_offset);
+  CHECK(nested_reader.read_payload().empty());
+  REQUIRE(nested_reader.next(entry));
+  CHECK(entry.payload_offset == first_offset);
+  nested_reader.skip_payload();
+  REQUIRE(nested_reader.next(entry));
+  CHECK(entry.path == long_name);
+  CHECK(entry.payload_offset == long_offset);
+  CHECK(nested_reader.read_payload() == "payload");
+}
+
+TEST_CASE("Nested tar readers skip within the enclosing member") {
+  std::string inner;
+  spring::tar::Writer inner_writer(&inner);
+  const std::string large_payload(200001, 'x');
+  inner_writer.add_file_bytes("large", large_payload);
+  const auto wanted_offset = inner_writer.add_file_bytes("wanted", "result");
+  inner_writer.finish();
+  std::string outer_bytes;
+  spring::tar::Writer outer_writer(&outer_bytes);
+  outer_writer.add_file_bytes("inner", inner);
+  outer_writer.add_file_bytes("after", "outside");
+  outer_writer.finish();
+
+  spring::tar::Reader outer{spring::tar::FromMemory{outer_bytes}};
+  spring::tar::Entry entry;
+  REQUIRE(outer.next(entry));
+  uint64_t skipped = 0;
+  spring::tar::Reader nested(
+      [&](char *dst, size_t count) {
+        return outer.read_payload_chunk(dst, count);
+      },
+      [&](uint64_t count) {
+        skipped += count;
+        outer.skip_payload_chunk(count);
+      });
+  REQUIRE(nested.next(entry));
+  nested.skip_payload();
+  CHECK(skipped == large_payload.size());
+  REQUIRE(nested.next(entry));
+  CHECK(entry.payload_offset == wanted_offset);
+  CHECK(nested.read_payload() == "result");
+  outer.skip_payload();
+  REQUIRE(outer.next(entry));
+  CHECK(entry.path == "after");
+  CHECK(outer.read_payload() == "outside");
+
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("spring2-nested-skip-" + std::to_string(tick));
+  {
+    std::ofstream output(path, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(outer_bytes.data(),
+                 static_cast<std::streamsize>(outer_bytes.size()));
+    REQUIRE(output.good());
+  }
+  const auto selected = spring::read_files_from_nested_tars(
+      path.string(), {"after"}, {{"inner", {"wanted"}}});
+  CHECK(selected.at("inner/wanted") == "result");
+  CHECK(selected.at("after") == "outside");
+  std::filesystem::remove(path);
+
+  std::string truncated_outer;
+  spring::tar::Writer truncated_writer(&truncated_outer);
+  truncated_writer.add_file_bytes("inner", inner.substr(0, 515));
+  truncated_writer.add_file_bytes("after", "outside");
+  truncated_writer.finish();
+  spring::tar::Reader truncated{spring::tar::FromMemory{truncated_outer}};
+  REQUIRE(truncated.next(entry));
+  spring::tar::Reader truncated_nested(
+      [&](char *dst, size_t count) {
+        return truncated.read_payload_chunk(dst, count);
+      },
+      [&](uint64_t count) { truncated.skip_payload_chunk(count); });
+  REQUIRE(truncated_nested.next(entry));
+  CHECK_THROWS_AS(truncated_nested.skip_payload(), std::runtime_error);
+}
+
+TEST_CASE(
+    "Tar skips payloads without losing position or accepting truncation") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("spring2-tar-skip-" + std::to_string(tick));
+  std::string bytes;
+  spring::tar::Writer writer(&bytes);
+  const std::string payload(200001, 'x');
+  writer.add_file_bytes("first", payload);
+  const auto second_offset = writer.add_file_bytes("second", "next");
+  writer.finish();
+
+  const auto write_file = [&](std::string_view contents) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    REQUIRE(output.is_open());
+    output.write(contents.data(),
+                 static_cast<std::streamsize>(contents.size()));
+    REQUIRE(output.good());
+  };
+  const auto check_reader = [&](spring::tar::Reader &reader) {
+    spring::tar::Entry entry;
+    REQUIRE(reader.next(entry));
+    std::array<char, 3> prefix{};
+    CHECK(reader.read_payload_chunk(prefix.data(), prefix.size()) ==
+          prefix.size());
+    reader.skip_payload();
+    REQUIRE(reader.next(entry));
+    CHECK(entry.path == "second");
+    CHECK(entry.payload_offset == second_offset);
+    CHECK(reader.read_payload() == "next");
+    CHECK_FALSE(reader.next(entry));
+  };
+  SUBCASE("File-backed and memory readers preserve offsets") {
+    write_file(bytes);
+    {
+      spring::tar::Reader reader{spring::tar::FromFile{path.string()}};
+      check_reader(reader);
+    }
+    spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
+    check_reader(reader);
+  }
+  SUBCASE("Truncated payload and padding are rejected") {
+    for (const auto size : {std::size_t{513}, 512 + payload.size()}) {
+      const auto truncated = bytes.substr(0, size);
+      write_file(truncated);
+      {
+        spring::tar::Reader reader{spring::tar::FromFile{path.string()}};
+        spring::tar::Entry entry;
+        REQUIRE(reader.next(entry));
+        CHECK_THROWS_AS(reader.skip_payload(), std::runtime_error);
+      }
+      spring::tar::Reader reader{spring::tar::FromMemory{truncated}};
+      spring::tar::Entry entry;
+      REQUIRE(reader.next(entry));
+      CHECK_THROWS_AS(reader.skip_payload(), std::runtime_error);
+    }
+  }
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("Indexed archives record and validate tar member positions") {
+  std::vector<tar_archive_source> sources{
+      {.archive_path = "cp.bin",
+       .disk_path = {},
+       .contents = "params",
+       .from_memory = true},
+      {.archive_path = "read_1.0.bsc",
+       .disk_path = {},
+       .contents = "data",
+       .from_memory = true},
+  };
+  spring::append_integrity_manifest_to_sources(sources);
+  const auto archive =
+      spring::create_tar_archive_from_sources_bytes(sources, true);
+  const auto members = spring::read_all_files_from_tar_bytes(archive);
+  REQUIRE(members.contains(std::string(spring::kArchiveIndexName)));
+  const auto &index = members.at(std::string(spring::kArchiveIndexName));
+  const auto entries = spring::parse_archive_index(index);
+  REQUIRE(entries.size() == 2);
+  CHECK(archive.substr(static_cast<size_t>(entries.at(0).payload_offset),
+                       static_cast<size_t>(entries.at(0).size)) == "params");
+  CHECK(archive.substr(static_cast<size_t>(entries.at(1).payload_offset),
+                       static_cast<size_t>(entries.at(1).size)) == "data");
+  CHECK(spring::verify_archive_integrity(members).status ==
+        archive_integrity_status::verified);
+
+  auto corrupt_archive = archive;
+  const auto index_offset = corrupt_archive.find(index);
+  REQUIRE(index_offset != std::string::npos);
+  const auto number_offset = corrupt_archive.find("\t512\t", index_offset);
+  REQUIRE(number_offset != std::string::npos);
+  corrupt_archive.at(number_offset + 3) = '3';
+  CHECK_THROWS_AS(spring::read_all_files_from_tar_bytes(corrupt_archive),
+                  std::runtime_error);
+
+  auto incorrect = entries;
+  incorrect.at(0).payload_offset += 512;
+  CHECK_THROWS_AS(spring::validate_archive_index(index, incorrect),
+                  std::runtime_error);
+  CHECK_THROWS_AS(
+      spring::parse_archive_index(index.substr(0, index.size() - 1)),
+      std::runtime_error);
+  CHECK_THROWS_AS(spring::parse_archive_index(
+                      "version=SPRING2_RANGE_INDEX_V1\ncp.bin\t-1\t0\n"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::parse_archive_index(
+                      "version=SPRING2_RANGE_INDEX_V1\ncp.bin\t0512\t0\n"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::parse_archive_index(
+                      "version=SPRING2_RANGE_INDEX_V1\ncp.bin\t512\t1024\n"
+                      "read_1.0\t1024\t1\n"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::parse_archive_index(
+                      "version=SPRING2_RANGE_INDEX_V1\ncp.bin\t512\t0\n"
+                      "cp.bin\t1024\t0\n"),
+                  std::runtime_error);
+}
+
+TEST_CASE("Indexed selection checks only retained payloads") {
+  std::vector<tar_archive_source> sources{
+      {.archive_path = "cp.bin",
+       .disk_path = {},
+       .contents = "params",
+       .from_memory = true},
+      {.archive_path = "read_1.0.bsc",
+       .disk_path = {},
+       .contents = std::string(200001, 'x'),
+       .from_memory = true},
+  };
+  spring::append_integrity_manifest_to_sources(sources);
+  const auto original =
+      spring::create_tar_archive_from_sources_bytes(sources, true);
+  auto bytes = original;
+  const auto files = spring::read_all_files_from_tar_bytes(original);
+  const auto &index = files.at(std::string(spring::kArchiveIndexName));
+  const auto entries = spring::parse_archive_index(index);
+  const auto select_metadata = [](std::string_view name) {
+    return name == "cp.bin";
+  };
+  SUBCASE("Skips unselected payloads and verifies selected members") {
+    std::size_t offset = 0;
+    uint64_t skipped = 0;
+    spring::tar::Reader reader(
+        [&](char *dst, std::size_t count) {
+          const auto size = std::min(count, bytes.size() - offset);
+          std::copy_n(bytes.data() + offset, size, dst);
+          offset += size;
+          return size;
+        },
+        [&](uint64_t count) {
+          REQUIRE(count <= bytes.size() - offset);
+          offset += static_cast<std::size_t>(count);
+          skipped += count;
+        });
+    const auto selected =
+        spring::read_indexed_archive_selection(reader, select_metadata);
+    CHECK(selected.members.size() == 1);
+    CHECK(selected.members.at("cp.bin") == "params");
+    CHECK(selected.selected_integrity_verified);
+    CHECK(skipped == sources.at(1).contents.size());
+  }
+  SUBCASE("An unselected corrupt payload is not reported as verified") {
+    bytes.at(static_cast<size_t>(entries.at(1).payload_offset)) = 'z';
+    spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
+    const auto selected =
+        spring::read_indexed_archive_selection(reader, select_metadata);
+    CHECK(selected.selected_integrity_verified);
+    CHECK(selected.members.at("cp.bin") == "params");
+    CHECK(spring::verify_archive_integrity(
+              spring::read_all_files_from_tar_bytes(bytes))
+              .status == archive_integrity_status::mismatch);
+  }
+  SUBCASE("A selected corrupt payload fails integrity") {
+    bytes.at(static_cast<size_t>(entries.at(0).payload_offset)) = 'z';
+    spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
+    CHECK_THROWS_AS(
+        spring::read_indexed_archive_selection(reader, select_metadata),
+        std::runtime_error);
+  }
+  SUBCASE("An inconsistent index is rejected") {
+    const auto position = bytes.find("\t512\t", bytes.find(index));
+    REQUIRE(position != std::string::npos);
+    bytes.at(position + 3) = '3';
+    spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
+    CHECK_THROWS_AS(
+        spring::read_indexed_archive_selection(reader, select_metadata),
+        std::runtime_error);
+  }
+  SUBCASE("A corrupt manifest root is rejected") {
+    const auto position = bytes.find("root=");
+    REQUIRE(position != std::string::npos);
+    auto &digit = bytes.at(position + 5);
+    digit = digit == '0' ? '1' : '0';
+    spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
+    CHECK_THROWS_AS(
+        spring::read_indexed_archive_selection(reader, select_metadata),
+        std::runtime_error);
+  }
+  SUBCASE("An incorrect index digest is rejected") {
+    auto manifest = spring::parse_integrity_manifest(
+        files.at(spring::kIntegrityManifestName));
+    const auto index_digest =
+        std::ranges::find(manifest.members, spring::kArchiveIndexName,
+                          &spring::archive_member_digest::path);
+    REQUIRE(index_digest != manifest.members.end());
+    index_digest->digest.at(0) ^= 1U;
+    manifest.root = spring::compute_integrity_root(manifest.members);
+    std::string mismatched;
+    spring::tar::Writer writer(&mismatched);
+    writer.add_file_bytes("cp.bin", sources.at(0).contents);
+    writer.add_file_bytes("read_1.0.bsc", sources.at(1).contents);
+    writer.add_file_bytes(spring::kArchiveIndexName, index);
+    writer.add_file_bytes(spring::kIntegrityManifestName,
+                          spring::serialize_integrity_manifest(manifest));
+    writer.finish();
+    spring::tar::Reader reader{spring::tar::FromMemory{mismatched}};
+    CHECK_THROWS_AS(
+        spring::read_indexed_archive_selection(reader, select_metadata),
+        std::runtime_error);
+  }
+  SUBCASE("Nested selections use offsets relative to the inner tar") {
+    std::string outer_bytes;
+    spring::tar::Writer writer(&outer_bytes);
+    writer.add_file_bytes("nested.sp", bytes);
+    writer.add_file_bytes("after", "outside");
+    writer.finish();
+    spring::tar::Reader outer{spring::tar::FromMemory{outer_bytes}};
+    spring::tar::Entry entry;
+    REQUIRE(outer.next(entry));
+    spring::tar::Reader nested(
+        [&](char *dst, size_t count) {
+          return outer.read_payload_chunk(dst, count);
+        },
+        [&](uint64_t count) { outer.skip_payload_chunk(count); });
+    const auto selected =
+        spring::read_indexed_archive_selection(nested, select_metadata);
+    CHECK(selected.members.at("cp.bin") == "params");
+    CHECK(selected.selected_integrity_verified);
+    outer.skip_payload();
+    REQUIRE(outer.next(entry));
+    CHECK(entry.path == "after");
+    CHECK(outer.read_payload() == "outside");
+  }
+  SUBCASE("A missing manifest is reported as unverified") {
+    std::string unverified;
+    spring::tar::Writer writer(&unverified);
+    writer.add_file_bytes("cp.bin", sources.at(0).contents);
+    writer.add_file_bytes("read_1.0.bsc", sources.at(1).contents);
+    writer.add_file_bytes(spring::kArchiveIndexName, index);
+    writer.finish();
+    spring::tar::Reader reader{spring::tar::FromMemory{unverified}};
+    const auto selected =
+        spring::read_indexed_archive_selection(reader, select_metadata);
+    CHECK(selected.members.at("cp.bin") == "params");
+    CHECK_FALSE(selected.selected_integrity_verified);
+  }
+  SUBCASE("An unindexed archive is rejected") {
+    std::string unindexed;
+    spring::tar::Writer writer(&unindexed);
+    writer.add_file_bytes("cp.bin", "params");
+    writer.finish();
+    spring::tar::Reader reader{spring::tar::FromMemory{unindexed}};
+    CHECK_THROWS_AS(
+        spring::read_indexed_archive_selection(reader, select_metadata),
+        std::runtime_error);
+  }
 }
 
 TEST_CASE("Bisulfite pair detection ignores adapter read-through") {
@@ -982,6 +1359,7 @@ TEST_CASE("Format v1 peek-based digest trailer remains readable") {
 TEST_CASE("Replacing a note preserves archive metadata format and fields") {
   for (const int version : {1, 2, 3}) {
     spring::compression_params cp = make_sample_params();
+    cp.read_info.archive_format_version = static_cast<std::uint32_t>(version);
     cp.encoding.has_text_format = version == 3;
     const std::string bytes = version == 1
                                   ? serialize_v1_peek_archive_metadata(cp)
@@ -1001,7 +1379,8 @@ TEST_CASE("Replacing a note preserves archive metadata format and fields") {
 
 TEST_CASE("Format v2 rejects truncated extension trailer") {
   constexpr size_t kTruncatedBytes = 8;
-  const spring::compression_params cp = make_sample_params();
+  spring::compression_params cp = make_sample_params();
+  cp.read_info.archive_format_version = spring::ARCHIVE_FORMAT_VERSION_V2;
   std::string bytes = serialize_current_archive_metadata(cp);
   REQUIRE(bytes.size() > 20);
   // Chop the last few trailer bytes while leaving a still-valid length prefix
@@ -1015,7 +1394,8 @@ TEST_CASE("Format v2 rejects truncated extension trailer") {
 }
 
 TEST_CASE("Format v2 rejects truncated digest block inside trailer") {
-  const spring::compression_params cp = make_sample_params();
+  spring::compression_params cp = make_sample_params();
+  cp.read_info.archive_format_version = spring::ARCHIVE_FORMAT_VERSION_V2;
   std::string bytes = serialize_current_archive_metadata(cp);
 
   const v2_trailer_search trailer = find_v2_trailer(bytes);
@@ -1037,6 +1417,9 @@ TEST_CASE("Format v2 rejects truncated digest block inside trailer") {
 TEST_CASE("Versioned metadata rejects bytes after the extension trailer") {
   for (const bool format_v3 : {false, true}) {
     spring::compression_params cp = make_sample_params();
+    cp.read_info.archive_format_version =
+        format_v3 ? spring::ARCHIVE_FORMAT_VERSION_V3
+                  : spring::ARCHIVE_FORMAT_VERSION_V2;
     cp.encoding.has_text_format = format_v3;
     std::string bytes = serialize_current_archive_metadata(cp);
     bytes.push_back('\0');

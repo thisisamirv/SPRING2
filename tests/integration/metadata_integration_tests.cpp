@@ -1,3 +1,4 @@
+#include "archive/archive_index.h"
 #include "archive/archive_integrity.h"
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_preview.h"
@@ -420,8 +421,8 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
     write_compression_params(cp_output, cp);
   }
 
-  // Mutating cp.bin invalidates the stored member digest; rebuild
-  // integrity.meta so decompress still passes container SHA-256 checks.
+  // Repacking changes member offsets, so discard the index and rebuild hashes.
+  fs::remove(fs::path(extract_dir) / spring::kArchiveIndexName);
   rewrite_integrity_manifest(extract_dir);
 
   fs::remove(fs::path(extract_dir) / "_repack_tmp.tar");

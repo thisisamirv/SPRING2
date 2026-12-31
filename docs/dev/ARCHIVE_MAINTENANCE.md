@@ -16,9 +16,9 @@ Run `spring2 --preview --input archive.sp` and look for **Archive Format**. The 
 | `0` | SPRING2 1.0.0-rc.1 (earliest supported pre-release) | Headerless core followed by optional, unlength-prefixed trailer groups. Missing fields use historical defaults. |
 | `1` | SPRING2 1.0.0-rc.2 | Adds the magic and version header to the core; retains the format 0 trailer rules. |
 | `2` | SPRING2 1.4.0 | Replaces the optional-group trailer with a length-prefixed trailer and explicit digest-presence flag. The trailer is parsed strictly. |
-| `3` | SPRING2 2.0.0 | Uses the same `cp.bin` layout as format 2 and supports text-format exception members needed for exact restoration of non-default input formatting. |
+| `3` | SPRING2 2.0.0 | Uses the same `cp.bin` layout as format 2 and supports text-format exceptions and a positional member directory. |
 
-SPRING2 2.0 writes **format 2 or 3**, choosing format 3 for order-preserving FASTA or when a stream needs text-format exception metadata. Other new archives use format 2. Formats 2 and 3 do not imply an assay-specific encoding; new archives do not record an assay or enable those historical transforms. Format 3 alone does not guarantee byte-for-byte restoration: stripping and quality binning can still discard information. See [Exact Text Restoration](../user/DECOMPRESSION.md#exact-text-restoration).
+SPRING2 2.0 writes **indexed format 3** for new archives, including each stored member of a grouped bundle. Formats 2 and 3 do not imply an assay-specific encoding; new archives do not record an assay or enable those historical transforms. Format 3 alone does not guarantee byte-for-byte restoration: stripping and quality binning can still discard information. See [Exact Text Restoration](../user/DECOMPRESSION.md#exact-text-restoration).
 
 Archives from releases 1.0.0–1.3.6 have been observed using format 1, and archives from release 1.4.0 using format 2. Do not infer the format solely from the creator version. Format 0 predates the header. See [versioning and compatibility](#9-versioning-and-compatibility) for the decoder's separate creator-version restrictions, including the rejection of post-1.4.0 assay-specific encodings.
 
@@ -28,7 +28,7 @@ Archives from releases 1.0.0–1.3.6 have been observed using format 1, and arch
 | --- | --- | --- |
 | Archive format | `cp.bin` header, or headerless format 0 | How to parse metadata and which format-specific members are supported. |
 | Creator version | `compressor_version` in `cp.bin` | Which payload decoder policies apply; it is not the archive-format version. |
-| Side-car version | `integrity.meta` or `bundle.meta` | How to interpret that manifest, independently of the `cp.bin` version. |
+| Side-car version | `integrity.meta`, `bundle.meta`, or `range_index.meta` | How to interpret that member, independently of the `cp.bin` version. |
 
 The presence of an integrity manifest, a grouped bundle, or record digests must be checked separately; do not infer it solely from the format number. Unknown archive-format or side-car versions are rejected.
 
@@ -107,6 +107,7 @@ Standard-archive writers emit `cp.bin` first and `integrity.meta` last, with the
 | --- | --- | --- |
 | `cp.bin` | always | parameter block (§7) |
 | `integrity.meta` | written by creators 1.4.0 and later; absent from known 1.0.0–1.3.6 archives | integrity manifest (§5) |
+| `range_index.meta` | indexed format 3 | positional directory of the other payload members (§4.1) |
 | `id_<s>.<N>` | short reads unless identifiers are stripped (`-s i`); `id_2.*` is omitted when the paired identifiers match | identifier stream |
 | `quality_<s>.<N>` | short reads unless quality is stripped (`-s q`) | quality stream |
 | `read_*.bsc`, `read_seq.bin.bsc` | short reads | sequence and layout streams |
@@ -123,6 +124,26 @@ Rules:
 3. Unknown members are not an error for verification; they are covered by the integrity manifest like any other member.
 
 The optional `sra_accessions.txt` is UTF-8/ASCII text. Its first line is `version=SPRING2_SRA_V1`, followed by one or more distinct `accession=SRR<digits>`, `accession=ERR<digits>`, or `accession=DRR<digits>` lines, each terminated by `\n`. Writers sort the accessions lexicographically. The values come from read headers, not an external lookup. For grouped archives, each inner archive records its own accessions; preview reports their union.
+
+### 4.1 Positional directory
+
+`range_index.meta` is ASCII/UTF-8 text with `\n` line endings. Its first line
+is `version=SPRING2_RANGE_INDEX_V1`. Each following line is
+`<path><TAB><payload offset><TAB><payload size>`, where the two numbers are
+unsigned decimal bytes without leading zeros (except `0`). Offsets are measured from the beginning of the
+standard archive tar, including when that tar is nested in a grouped bundle.
+Entries are in tar order and cover every regular member except the directory
+itself and `integrity.meta`; paths are normalized, unique, and cannot contain
+tabs or newlines. Offsets point past any pax headers to the actual payload and
+are 512-byte aligned. Entries MUST NOT overflow or overlap.
+
+The directory is written before `integrity.meta` and is covered by that
+manifest. Readers using it MUST check its version, syntax, member names,
+sizes and offsets against the archive before trusting it. A directory only
+locates member payloads: it is not an ID index and does not guarantee that
+shared streams can be decoded independently. Archive updates that change
+member positions MUST regenerate the directory and integrity manifest.
+Existing unindexed archives remain valid for sequential access.
 
 ## 5. `integrity.meta`
 
@@ -311,9 +332,9 @@ Three independent version axes exist; each fails differently.
 | --- | --- | --- | --- |
 | `cp.bin` layout | `format_version` | 0 (headerless), 1, 2, 3 | reject when greater than 3 |
 | Creator version | `compressor_version` | `MAJOR.MINOR[.PATCH]`; a trailing suffix such as `-rc.1` is ignored | decoder policy, below |
-| Side-car formats | `integrity.meta`, `bundle.meta` | `SPRING2_INTEGRITY_V1`, `SPRING2_BUNDLE_V1` | reject (fail closed) |
+| Side-car formats | `integrity.meta`, `bundle.meta`, `range_index.meta` | `SPRING2_INTEGRITY_V1`, `SPRING2_BUNDLE_V1`, `SPRING2_RANGE_INDEX_V1` | reject (fail closed) |
 
-**Format version history.** See the [comparison above](#start-here-which-format-is-this). Headerless format 0 archives without a stored creator version are treated as `1.0.0-rc.1`. SPRING2 2.0 selects format 3 for order-preserving FASTA and text-format exceptions; builds without format 3 support reject format 3 archives. The application version and archive-format version are independent.
+**Format version history.** See the [comparison above](#start-here-which-format-is-this). Headerless format 0 archives without a stored creator version are treated as `1.0.0-rc.1`. SPRING2 2.0 writes indexed format 3; builds without format 3 support reject format 3 archives. The application version and archive-format version are independent.
 
 **Creator-version gate (decoder policy, not a format property).** A SPRING2 release decodes a bounded family of creator versions. SPRING2 2.0.x decodes generic archives from creators `1.0` through `1.4` and `2.0` (any patch), plus format-version-0 archives. Assay-specific archives are supported through 1.4.0 only. Other creator versions (including `1.6` and `2.1`) and missing or malformed creator versions for format versions 1 through 3 are rejected.
 

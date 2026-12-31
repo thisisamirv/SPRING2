@@ -69,6 +69,7 @@ set(core_source_files
 
 # Archive, compression, concurrency, and resource management
 list(APPEND core_source_files
+	${source_dir}/archive/archive_index.cpp
 	${source_dir}/archive/archive_integrity.cpp
 	${source_dir}/archive/fs_utils.cpp
 	${source_dir}/archive/sha256.cpp

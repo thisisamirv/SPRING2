@@ -1,4 +1,5 @@
 #include "app/command_api.h"
+#include "archive/archive_index.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_audit.h"
@@ -163,6 +164,7 @@ TEST_CASE("Malformed text-format metadata fails audit and decompression") {
   const auto invalid = spring::bsc_compress_bytes(format);
   members.at("format_1.bsc") = std::string(invalid.begin(), invalid.end());
   members.erase("integrity.meta");
+  members.erase(std::string(spring::kArchiveIndexName));
   spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
 
   std::ostringstream audit;
@@ -197,6 +199,7 @@ void check_invalid_short_stream(
   const auto invalid = spring::bsc_compress_bytes(bytes);
   members.at(member) = std::string(invalid.begin(), invalid.end());
   members.erase("integrity.meta");
+  members.erase(std::string(spring::kArchiveIndexName));
   spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
   std::ostringstream audit;
   CHECK(report_archive_audit(corrupt, audit, false) ==
@@ -254,6 +257,7 @@ TEST_CASE("Invalid short-read control streams fail audit") {
   single_members.at("read_flag.txt.0.bsc") =
       std::string(invalid_flags.begin(), invalid_flags.end());
   single_members.erase("integrity.meta");
+  single_members.erase(std::string(spring::kArchiveIndexName));
   spring::create_tar_archive_from_sources(corrupt,
                                           memory_tar_sources(single_members));
   std::ostringstream audit;

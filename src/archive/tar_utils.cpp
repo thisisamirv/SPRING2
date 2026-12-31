@@ -14,6 +14,7 @@
 #include <fstream>
 #include <functional>
 #include <ios>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -343,13 +344,17 @@ void Writer::write_raw(const void *data, size_t byte_count) {
   if (byte_count == 0) {
     return;
   }
+  if (byte_count > std::numeric_limits<uint64_t>::max() - position_) {
+    throw std::runtime_error("Tar output position overflow.");
+  }
   if (memory_out_ != nullptr) {
     memory_out_->append(static_cast<const char *>(data), byte_count);
-    return;
+  } else {
+    spring::write_disk_bytes(
+        file_, disk_path_,
+        std::string_view(static_cast<const char *>(data), byte_count));
   }
-  spring::write_disk_bytes(
-      file_, disk_path_,
-      std::string_view(static_cast<const char *>(data), byte_count));
+  position_ += byte_count;
 }
 
 void Writer::write_padding(uint64_t payload_size) {
@@ -361,8 +366,9 @@ void Writer::write_padding(uint64_t payload_size) {
   write_raw(pad.data(), static_cast<size_t>(kBlock - rem));
 }
 
-void Writer::write_file_entry(std::string_view archive_path, uint64_t size,
-                              const std::function<void()> &write_payload) {
+auto Writer::write_file_entry(std::string_view archive_path, uint64_t size,
+                              const std::function<void()> &write_payload)
+    -> uint64_t {
   if (finished_) {
     throw std::runtime_error("Tar writer already finished.");
   }
@@ -416,19 +422,21 @@ void Writer::write_file_entry(std::string_view archive_path, uint64_t size,
       .mode = kDefaultMode,
   });
   write_raw(header.data(), kBlock);
+  const uint64_t payload_offset = position_;
   write_payload();
   write_padding(size);
+  return payload_offset;
 }
 
-void Writer::add_file_bytes(std::string_view archive_path,
-                            std::string_view contents) {
-  write_file_entry(archive_path, static_cast<uint64_t>(contents.size()),
-                   [&] { write_raw(contents.data(), contents.size()); });
+auto Writer::add_file_bytes(std::string_view archive_path,
+                            std::string_view contents) -> uint64_t {
+  return write_file_entry(archive_path, static_cast<uint64_t>(contents.size()),
+                          [&] { write_raw(contents.data(), contents.size()); });
 }
 
-void Writer::add_file_source(std::string_view archive_path, uint64_t size,
-                             const ByteSource &source) {
-  write_file_entry(archive_path, size, [&] {
+auto Writer::add_file_source(std::string_view archive_path, uint64_t size,
+                             const ByteSource &source) -> uint64_t {
+  return write_file_entry(archive_path, size, [&] {
     std::vector<char> buffer(kFileCopyBufferBytes);
     uint64_t remaining = size;
     while (remaining > 0) {
@@ -445,8 +453,8 @@ void Writer::add_file_source(std::string_view archive_path, uint64_t size,
   });
 }
 
-void Writer::add_file_path(std::string_view archive_path,
-                           const std::string &disk_path) {
+auto Writer::add_file_path(std::string_view archive_path,
+                           const std::string &disk_path) -> uint64_t {
   std::error_code ec;
   const uint64_t file_size = std::filesystem::file_size(disk_path, ec);
   if (ec) {
@@ -458,7 +466,7 @@ void Writer::add_file_path(std::string_view archive_path,
     throw std::runtime_error("Failed to open archive input '" + disk_path +
                              "'.");
   }
-  write_file_entry(archive_path, file_size, [&] {
+  return write_file_entry(archive_path, file_size, [&] {
     std::vector<char> buffer(kFileCopyBufferBytes);
     uint64_t written = 0;
     while (input) {
@@ -508,7 +516,8 @@ Reader::Reader(const FromFile &disk_path) {
   }
 }
 
-Reader::Reader(ByteSource source) : source_(std::move(source)) {
+Reader::Reader(ByteSource source, ByteSkip skip)
+    : source_(std::move(source)), skip_(std::move(skip)) {
   if (!source_) {
     throw std::runtime_error("Tar reader requires a byte source.");
   }
@@ -520,27 +529,32 @@ auto Reader::read_raw(char *dst, size_t byte_count) -> size_t {
   if (byte_count == 0) {
     return 0;
   }
+  size_t bytes_read = 0;
   if (source_) {
-    return source_(dst, byte_count);
-  }
-  if (file_.is_open()) {
+    bytes_read = source_(dst, byte_count);
+    if (bytes_read > byte_count) {
+      throw std::runtime_error("Tar source returned too many bytes.");
+    }
+  } else if (file_.is_open()) {
     file_.read(dst, static_cast<std::streamsize>(byte_count));
-    const auto bytes_read = static_cast<size_t>(file_.gcount());
+    bytes_read = static_cast<size_t>(file_.gcount());
     if (file_.bad()) {
       throw std::runtime_error("Failed reading tar archive.");
     }
     file_.clear();
-    return bytes_read;
+  } else if (memory_pos_ < memory_.size()) {
+    const size_t avail = memory_.size() - memory_pos_;
+    bytes_read = std::min(avail, byte_count);
+    const std::span<const char> memory(memory_);
+    std::memcpy(dst, memory.subspan(memory_pos_, bytes_read).data(),
+                bytes_read);
+    memory_pos_ += bytes_read;
   }
-  if (memory_pos_ >= memory_.size()) {
-    return 0;
+  if (bytes_read > std::numeric_limits<uint64_t>::max() - position_) {
+    throw std::runtime_error("Tar input position overflow.");
   }
-  const size_t avail = memory_.size() - memory_pos_;
-  const size_t take = std::min(avail, byte_count);
-  const std::span<const char> memory(memory_);
-  std::memcpy(dst, memory.subspan(memory_pos_, take).data(), take);
-  memory_pos_ += take;
-  return take;
+  position_ += bytes_read;
+  return bytes_read;
 }
 
 void Reader::read_exact(char *dst, size_t byte_count) {
@@ -629,6 +643,7 @@ auto Reader::parse_header(Entry &entry, uint64_t &payload_size) -> bool {
     }
 
     apply_pending_overrides(entry, payload_size, pending);
+    entry.payload_offset = position_;
     if (typeflag == '5') {
       entry.type = EntryType::Directory;
     } else if (typeflag == '0' || typeflag == '\0') {
@@ -703,6 +718,71 @@ void Reader::finish_payload() {
   have_entry_ = false;
 }
 
+void Reader::skip_raw(uint64_t byte_count) {
+  if (byte_count == 0) {
+    return;
+  }
+  if (byte_count > std::numeric_limits<uint64_t>::max() - position_) {
+    throw std::runtime_error("Tar input position overflow.");
+  }
+  if (source_ && skip_) {
+    skip_(byte_count);
+    position_ += byte_count;
+    return;
+  }
+  if (file_.is_open()) {
+    const auto start = file_.tellg();
+    if (start != std::streampos(-1)) {
+      file_.seekg(0, std::ios::end);
+      const auto end = file_.tellg();
+      if (end == std::streampos(-1) || end < start) {
+        throw std::runtime_error("Failed seeking tar archive.");
+      }
+      if (byte_count > static_cast<uint64_t>(end - start)) {
+        throw std::runtime_error("Unexpected EOF in tar archive.");
+      }
+      if (byte_count >
+          static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max())) {
+        throw std::runtime_error("Tar input position overflow.");
+      }
+      file_.seekg(start + static_cast<std::streamoff>(byte_count));
+      if (!file_) {
+        throw std::runtime_error("Failed seeking tar archive.");
+      }
+      position_ += byte_count;
+      return;
+    }
+    file_.clear();
+  }
+  if (!source_ && !file_.is_open()) {
+    if (byte_count > memory_.size() - memory_pos_) {
+      throw std::runtime_error("Unexpected EOF in tar archive.");
+    }
+    memory_pos_ += static_cast<size_t>(byte_count);
+    position_ += byte_count;
+    return;
+  }
+  constexpr std::size_t kSkipBufferBytes = 65536;
+  std::array<char, kSkipBufferBytes> buf{};
+  while (byte_count > 0) {
+    const size_t chunk =
+        static_cast<size_t>(std::min<uint64_t>(byte_count, buf.size()));
+    read_exact(buf.data(), chunk);
+    byte_count -= chunk;
+  }
+}
+
+void Reader::skip_payload_chunk(uint64_t byte_count) {
+  if (!have_entry_ || byte_count > remaining_payload_) {
+    throw std::runtime_error("Unexpected EOF in tar archive.");
+  }
+  skip_raw(byte_count);
+  remaining_payload_ -= byte_count;
+  if (remaining_payload_ == 0) {
+    finish_payload();
+  }
+}
+
 void Reader::skip_payload() {
   if (!have_entry_) {
     return;
@@ -711,15 +791,7 @@ void Reader::skip_payload() {
     have_entry_ = false;
     return;
   }
-  constexpr std::size_t kSkipBufferBytes = 65536;
-  std::array<char, kSkipBufferBytes> buf{};
-  while (remaining_payload_ > 0) {
-    const size_t chunk =
-        static_cast<size_t>(std::min<uint64_t>(remaining_payload_, buf.size()));
-    read_exact(buf.data(), chunk);
-    remaining_payload_ -= chunk;
-  }
-  finish_payload();
+  skip_payload_chunk(remaining_payload_);
 }
 
 } // namespace spring::tar

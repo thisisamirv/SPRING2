@@ -3,6 +3,7 @@
 // records out of SPRING archives for library-style consumers.
 #include "archive_stream_reader.h"
 #include "app/command_internal.h"
+#include "archive_index.h"
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
@@ -89,6 +90,8 @@ auto load_first_block_members(tar::Reader &reader, const std::string &label)
   std::unordered_map<std::string, std::string> members;
   std::unordered_map<std::string, sha256_digest> digests;
   std::optional<std::string> manifest;
+  std::optional<std::string> index_contents;
+  std::vector<tar::Entry> index_entries;
   constexpr std::size_t kReadBufferBytes = 65536;
   std::array<char, kReadBufferBytes> buffer{};
   tar::Entry entry;
@@ -104,13 +107,23 @@ auto load_first_block_members(tar::Reader &reader, const std::string &label)
                                name);
     }
     validate_archive_entry_name(name);
+    if (name == kArchiveIndexName &&
+        entry.size > max_archive_index_size(index_entries)) {
+      throw std::runtime_error("Range index is too large for archive members.");
+    }
+    if (name != kArchiveIndexName && name != kIntegrityManifestName) {
+      auto indexed_entry = entry;
+      indexed_entry.path = name;
+      index_entries.push_back(std::move(indexed_entry));
+    }
     if (members.contains(name)) {
       throw std::runtime_error("Duplicate archive member: " + name);
     }
     auto [member, inserted] = members.emplace(name, std::string{});
     static_cast<void>(inserted);
-    const bool retain =
-        name == kIntegrityManifestName || first_block_member_needed(name);
+    const bool retain = name == kIntegrityManifestName ||
+                        name == kArchiveIndexName ||
+                        first_block_member_needed(name);
     Sha256 hash;
     for (;;) {
       const auto count =
@@ -126,12 +139,18 @@ auto load_first_block_members(tar::Reader &reader, const std::string &label)
     }
     if (name == kIntegrityManifestName) {
       manifest = std::move(member->second);
+    } else if (name == kArchiveIndexName) {
+      index_contents = member->second;
+      digests.emplace(name, hash.final());
     } else {
       digests.emplace(name, hash.final());
     }
   }
   require_archive_integrity_digests(digests, manifest ? &*manifest : nullptr,
                                     label);
+  if (index_contents) {
+    validate_archive_index(*index_contents, index_entries);
+  }
   spring::Logger::log_debug_lazy([&]() -> decltype(auto) {
     return ("First-block archive members retained: " +
             std::to_string(retained_bytes) + " bytes");

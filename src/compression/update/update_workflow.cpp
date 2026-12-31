@@ -2,6 +2,7 @@
 
 #include "archive_audit_internal.h"
 #include "archive_decompression_plan.h"
+#include "archive_index.h"
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "archive_stream_reader.h"
@@ -270,15 +271,17 @@ auto rewrite_member_metadata(std::string contents,
 }
 
 auto write_replacement_member(tar::Writer &writer, const tar::Entry &entry,
-                              const std::string &replacement) -> sha256_digest {
+                              const std::string &replacement,
+                              std::vector<tar::Entry> &index_entries)
+    -> sha256_digest {
   std::ifstream input(replacement, std::ios::binary);
   if (!input) {
     throw std::runtime_error("Cannot read replacement member: " + entry.path);
   }
   Sha256 replacement_hash;
-  writer.add_file_source(
-      entry.path, fs::file_size(replacement),
-      [&](char *dst, std::size_t count) {
+  const auto size = fs::file_size(replacement);
+  const auto offset = writer.add_file_source(
+      entry.path, size, [&](char *dst, std::size_t count) {
         input.read(dst, static_cast<std::streamsize>(count));
         const auto read = static_cast<std::size_t>(input.gcount());
         if (input.bad()) {
@@ -288,6 +291,10 @@ auto write_replacement_member(tar::Writer &writer, const tar::Entry &entry,
         replacement_hash.update(dst, read);
         return read;
       });
+  index_entries.push_back({.path = entry.path,
+                           .type = tar::EntryType::Regular,
+                           .size = size,
+                           .payload_offset = offset});
   return replacement_hash.final();
 }
 
@@ -369,7 +376,10 @@ void stream_rewrite_single(
   std::unordered_set<std::string> names;
   std::unordered_map<std::string, sha256_digest> original_digests;
   std::vector<archive_member_digest> updated_digests;
+  std::vector<tar::Entry> original_index_entries;
+  std::vector<tar::Entry> updated_index_entries;
   std::optional<std::string> manifest;
+  std::optional<std::string> original_index;
   bool found_metadata = false;
   bool found_accessions = false;
   std::array<char, kRewriteBufferBytes> buffer{};
@@ -389,6 +399,10 @@ void stream_rewrite_single(
     if (!names.insert(entry.path).second) {
       throw std::runtime_error("Duplicate archive member: " + entry.path);
     }
+    if (entry.path != kArchiveIndexName &&
+        entry.path != kIntegrityManifestName) {
+      original_index_entries.push_back(entry);
+    }
     const auto [is_manifest, is_metadata, is_accessions, remove,
                 replace_metadata, replace_accessions, replace_format,
                 replace_quality] =
@@ -404,6 +418,15 @@ void stream_rewrite_single(
       hash.update(dst, read);
       return read;
     };
+    if (entry.path == kArchiveIndexName) {
+      if (entry.size > max_archive_index_size(original_index_entries)) {
+        throw std::runtime_error(
+            "Range index is too large for archive members.");
+      }
+      original_index = read_buffered_member(entry, read_chunk, false, false);
+      original_digests.emplace(entry.path, hash.final());
+      continue;
+    }
     if (is_manifest || replace_metadata || replace_format || replace_quality) {
       auto contents = read_buffered_member(
           entry, read_chunk, is_manifest || replace_metadata, replace_quality);
@@ -427,26 +450,40 @@ void stream_rewrite_single(
                                            strip_quality, quality);
       }
       if (writer) {
-        writer->add_file_bytes(entry.path, contents);
+        const auto offset = writer->add_file_bytes(entry.path, contents);
+        updated_index_entries.push_back({.path = entry.path,
+                                         .type = tar::EntryType::Regular,
+                                         .size = contents.size(),
+                                         .payload_offset = offset});
         updated_digests.push_back(
             {.path = entry.path, .digest = sha256_bytes(contents)});
       }
     } else if (writer && !remove && !replace_accessions &&
                replacement == nullptr) {
-      writer->add_file_source(entry.path, entry.size, read_chunk);
+      const auto offset =
+          writer->add_file_source(entry.path, entry.size, read_chunk);
+      updated_index_entries.push_back({.path = entry.path,
+                                       .type = tar::EntryType::Regular,
+                                       .size = entry.size,
+                                       .payload_offset = offset});
     } else {
       while (read_chunk(buffer.data(), buffer.size()) != 0) {
         throw_if_interrupted();
       }
       if (writer && replace_accessions) {
         const auto contents = serialize_sra_accessions(*accessions);
-        writer->add_file_bytes(entry.path, contents);
+        const auto offset = writer->add_file_bytes(entry.path, contents);
+        updated_index_entries.push_back({.path = entry.path,
+                                         .type = tar::EntryType::Regular,
+                                         .size = contents.size(),
+                                         .payload_offset = offset});
         updated_digests.push_back(
             {.path = entry.path, .digest = sha256_bytes(contents)});
       } else if (writer && replacement != nullptr) {
         updated_digests.push_back({
             .path = entry.path,
-            .digest = write_replacement_member(*writer, entry, *replacement),
+            .digest = write_replacement_member(*writer, entry, *replacement,
+                                               updated_index_entries),
         });
       }
     }
@@ -465,16 +502,29 @@ void stream_rewrite_single(
     require_archive_integrity_digests(original_digests, &*manifest,
                                       paths.input);
   }
+  if (original_index) {
+    validate_archive_index(*original_index, original_index_entries);
+  }
   if (!writer) {
     return;
   }
   if (accessions != nullptr && !found_accessions) {
     const auto contents = serialize_sra_accessions(*accessions);
-    writer->add_file_bytes(kSraAccessionsMember, contents);
+    const auto offset = writer->add_file_bytes(kSraAccessionsMember, contents);
+    updated_index_entries.push_back({.path = std::string(kSraAccessionsMember),
+                                     .type = tar::EntryType::Regular,
+                                     .size = contents.size(),
+                                     .payload_offset = offset});
     updated_digests.push_back({
         .path = std::string(kSraAccessionsMember),
         .digest = sha256_bytes(contents),
     });
+  }
+  if (original_index) {
+    const auto index = serialize_archive_index(updated_index_entries);
+    writer->add_file_bytes(kArchiveIndexName, index);
+    updated_digests.push_back({.path = std::string(kArchiveIndexName),
+                               .digest = sha256_bytes(index)});
   }
   if (manifest) {
     archive_integrity_manifest updated;
@@ -1211,7 +1261,7 @@ auto is_current_archive(const UpgradeLayout &source) -> bool {
   return std::ranges::all_of(source.lanes, [](const UpgradeLane &lane) {
     const auto &info = lane.params.read_info;
     return !info.legacy_spring &&
-           info.archive_format_version >= ARCHIVE_FORMAT_VERSION_V2 &&
+           info.archive_format_version >= ARCHIVE_FORMAT_VERSION_V3 &&
            info.compressor_version == VERSION;
   });
 }
@@ -1729,8 +1779,13 @@ void update_impl(const UpdateOptions &options, bool force_format) {
   const bool stream_records =
       selective && !source.manifest && source.reads.encoding.preserve_order &&
       !source.reads.encoding.fasta_mode &&
-      source.reads.read_info.archive_format_version ==
-          ARCHIVE_FORMAT_VERSION_V2 &&
+      (source.reads.read_info.archive_format_version ==
+           ARCHIVE_FORMAT_VERSION_V2 ||
+       (source.reads.read_info.archive_format_version ==
+            ARCHIVE_FORMAT_VERSION_V3 &&
+        read_files_from_tar_memory(staging.snapshot,
+                                   {"format_1.bsc", "format_2.bsc"})
+            .empty())) &&
       fs::file_size(staging.snapshot) <= kStreamingArchiveLimit;
   if (!stream_records) {
     decompress({staging.snapshot}, staged, options.num_threads,

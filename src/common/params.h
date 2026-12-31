@@ -20,10 +20,10 @@ inline constexpr uint32_t LEGACY_ARCHIVE_FORMAT_VERSION = 0;
 // v2: length-prefixed extension trailer with an explicit digests_present flag.
 inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V1 = 1;
 inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V2 = 2;
-inline constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION =
-    ARCHIVE_FORMAT_VERSION_V2;
 // v3: v2 layout plus text-format metadata.
 inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
+inline constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION =
+    ARCHIVE_FORMAT_VERSION_V3;
 
 // Shared bounds and sentinel values used across the compression pipeline.
 inline constexpr uint16_t MAX_READ_LEN = 511;

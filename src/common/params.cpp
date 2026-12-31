@@ -3,6 +3,7 @@
 
 #include "params.h"
 #include "core_utils.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -670,10 +671,16 @@ void read_compression_params_body(std::istream &input, compression_params &cp,
 } // namespace
 
 void write_compression_params(std::ostream &out, const compression_params &cp) {
+  if (cp.read_info.archive_format_version > ARCHIVE_FORMAT_VERSION_V3) {
+    throw std::runtime_error(
+        "Unsupported archive metadata format version: " +
+        std::to_string(cp.read_info.archive_format_version));
+  }
   const uint32_t version =
       cp.encoding.uses_fasta_layout_v3 || cp.encoding.has_text_format
           ? ARCHIVE_FORMAT_VERSION_V3
-          : CURRENT_ARCHIVE_FORMAT_VERSION;
+          : std::max(cp.read_info.archive_format_version,
+                     ARCHIVE_FORMAT_VERSION_V2);
   write_archive_metadata_header(out, version);
   write_compression_params_body(out, cp);
 }

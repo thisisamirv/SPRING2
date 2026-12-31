@@ -1,4 +1,5 @@
 #include "app/command_api.h"
+#include "archive/archive_index.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "archive_fixtures.h"
@@ -113,6 +114,7 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
         spring::write_compression_params(output, cp);
         members.at("cp.bin") = output.str();
         members.erase("integrity.meta");
+        members.erase(std::string(spring::kArchiveIndexName));
         return spring::create_tar_archive_from_sources_bytes(
             memory_tar_sources(members));
       };
@@ -292,6 +294,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     spring::write_compression_params(output, cp);
     members.at("cp.bin") = output.str();
     members.erase("integrity.meta");
+    members.erase(std::string(spring::kArchiveIndexName));
     return spring::create_tar_archive_from_sources_bytes(
         memory_tar_sources(members));
   };

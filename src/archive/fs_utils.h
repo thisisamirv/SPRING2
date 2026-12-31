@@ -37,9 +37,10 @@ void write_archive_member_file(const std::filesystem::path &root_dir,
                                std::string_view contents);
 void create_tar_archive_from_sources(
     const std::string &archive_path,
-    const std::vector<tar_archive_source> &sources);
+    const std::vector<tar_archive_source> &sources, bool indexed = false);
 auto create_tar_archive_from_sources_bytes(
-    const std::vector<tar_archive_source> &sources) -> std::string;
+    const std::vector<tar_archive_source> &sources, bool indexed = false)
+    -> std::string;
 void extract_tar_archive(const std::string &archive_path,
                          const std::string &target_dir);
 

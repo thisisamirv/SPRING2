@@ -1,5 +1,6 @@
 #include "archive_fixtures.h"
 
+#include "archive/archive_index.h"
 #include "archive/fs_utils.h"
 #include "archive/tar_utils.h"
 #include "common/params.h"
@@ -25,6 +26,7 @@ void corrupt_sequence_digest(
   spring::write_compression_params(cp_output, cp);
   members.at("cp.bin") = cp_output.str();
   members.erase("integrity.meta");
+  members.erase(std::string(spring::kArchiveIndexName));
 }
 
 auto memory_tar_sources(
