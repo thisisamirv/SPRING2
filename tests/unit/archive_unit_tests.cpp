@@ -27,6 +27,7 @@
 #include "../../src/archive/inspection/metadata_http.h"
 #include "../../src/archive/inspection/sra_metadata.h"
 #include "../../src/archive/sha256.h"
+#include "../../src/archive/tar_utils.h"
 #include "../../src/common/bounded_access.h"
 #include "../../src/common/core_utils.h"
 #include "../../src/common/params.h"
@@ -72,6 +73,33 @@
 using spring::archive_integrity_status;
 using spring::sha256_digest;
 using spring::tar_archive_source;
+
+TEST_CASE("Tar writer streams complete sources and rejects short reads") {
+  const std::string input = "streamed payload";
+  std::string bytes;
+  spring::tar::Writer writer(&bytes);
+  std::size_t offset = 0;
+  writer.add_file_source(
+      "payload", input.size(), [&](char *dst, std::size_t requested) {
+        const auto count =
+            std::min({requested, std::size_t{2}, input.size() - offset});
+        std::copy_n(input.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                    dst);
+        offset += count;
+        return count;
+      });
+  writer.finish();
+  spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
+  spring::tar::Entry entry;
+  REQUIRE(reader.next(entry));
+  CHECK(entry.path == "payload");
+  CHECK(reader.read_payload() == input);
+  std::string incomplete;
+  spring::tar::Writer short_writer(&incomplete);
+  CHECK_THROWS_AS(short_writer.add_file_source(
+                      "payload", 1, [](char *, std::size_t) { return 0U; }),
+                  std::runtime_error);
+}
 
 TEST_CASE("Bisulfite pair detection ignores adapter read-through") {
   const std::string c_depleted = std::string(20, 'T') + std::string(20, 'G');

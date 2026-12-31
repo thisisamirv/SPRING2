@@ -60,26 +60,35 @@ TEST_CASE(
   create_dummy_fastq(r3_fastq, kGroupedNoteRecords);
   create_dummy_fastq(i1_fastq, kGroupedNoteRecords);
 
-  const std::vector<std::string> compress_cmd{spring_binary(),
-                                              "-c",
-                                              "--R1",
-                                              r1_fastq,
-                                              "--R2",
-                                              r2_fastq,
-                                              "--R3",
-                                              r3_fastq,
-                                              "--I1",
-                                              i1_fastq,
-                                              "-n",
-                                              "GROUPED_TEST_NOTE",
-                                              "-o",
-                                              archive_path,
-                                              "-t",
-                                              "1",};
-  const std::vector<std::string> preview_cmd{spring_binary(), "-p",
-                                             archive_path,};
-  const std::vector<std::string> audit_cmd{spring_binary(), "-p", "-a",
-                                           archive_path,};
+  const std::vector<std::string> compress_cmd{
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "--R2",
+      r2_fastq,
+      "--R3",
+      r3_fastq,
+      "--I1",
+      i1_fastq,
+      "-n",
+      "GROUPED_TEST_NOTE",
+      "-o",
+      archive_path,
+      "-t",
+      "1",
+  };
+  const std::vector<std::string> preview_cmd{
+      spring_binary(),
+      "-p",
+      archive_path,
+  };
+  const std::vector<std::string> audit_cmd{
+      spring_binary(),
+      "-p",
+      "-a",
+      archive_path,
+  };
 
   run_spring(compress_cmd);
   REQUIRE(system_status(preview_cmd, preview_log) == 0);
@@ -117,9 +126,9 @@ TEST_CASE(
   fs::resize_file(cp_path, cp_size / 2);
 
   fs::remove(fs::path(nested_read_dir) / "_repack_tmp.tar");
-  REQUIRE(tar_create({.directory = nested_read_dir,
-                      .archive = fs::path(nested_read_dir) / "_repack_tmp.tar"}) ==
-          0);
+  REQUIRE(tar_create(
+              {.directory = nested_read_dir,
+               .archive = fs::path(nested_read_dir) / "_repack_tmp.tar"}) == 0);
   fs::rename(fs::path(nested_read_dir) / "_repack_tmp.tar", read_archive);
   fs::remove(fs::path(corrupt_dir) / "_repack_tmp.tar");
   REQUIRE(tar_create({.directory = corrupt_dir,
@@ -127,10 +136,17 @@ TEST_CASE(
           0);
   fs::rename(fs::path(corrupt_dir) / "_repack_tmp.tar", corrupted_archive_path);
 
-  const std::vector<std::string> corrupt_audit_cmd{spring_binary(), "-p", "-a",
-                                                   corrupted_archive_tar_path,};
+  const std::vector<std::string> corrupt_audit_cmd{
+      spring_binary(),
+      "-p",
+      "-a",
+      corrupted_archive_tar_path,
+  };
   const std::vector<std::string> corrupt_preview_cmd{
-      spring_binary(), "-p", corrupted_archive_tar_path,};
+      spring_binary(),
+      "-p",
+      corrupted_archive_tar_path,
+  };
   CHECK(system_status(corrupt_audit_cmd, corrupt_log) != 0);
   CHECK(system_status(corrupt_preview_cmd, corrupt_preview_log) != 0);
 
@@ -163,25 +179,28 @@ TEST_CASE("Grouped decompression accepts five explicit output files") {
   });
   create_dummy_fastq(r3_fastq, kFiveOutputRecords);
 
-  const std::vector<std::string> compress_cmd{spring_binary(),
-                                              "-c",
-                                              "--R1",
-                                              r1_fastq,
-                                              "--R2",
-                                              r2_fastq,
-                                              "--R3",
-                                              r3_fastq,
-                                              "--I1",
-                                              i1_fastq,
-                                              "--I2",
-                                              i2_fastq,
-                                              "-o",
-                                              archive_path,
-                                              "-t",
-                                              "1",};
+  const std::vector<std::string> compress_cmd{
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "--R2",
+      r2_fastq,
+      "--R3",
+      r3_fastq,
+      "--I1",
+      i1_fastq,
+      "--I2",
+      i2_fastq,
+      "-o",
+      archive_path,
+      "-t",
+      "1",
+  };
   const std::vector<std::string> decompress_cmd{
       spring_binary(), "-d",   "-i",   archive_path, "-o", out_r1,
-      out_r2,          out_r3, out_i1, out_i2,       "-t", "1",};
+      out_r2,          out_r3, out_i1, out_i2,       "-t", "1",
+  };
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
@@ -221,26 +240,29 @@ TEST_CASE("Grouped decompression derives unique default output names") {
   create_dummy_fastq(r3_fastq, kDefaultNameRecords);
   create_dummy_fastq(i1_fastq, kDefaultNameRecords);
 
-  const std::vector<std::string> compress_cmd{spring_binary(),
-                                              "-c",
-                                              "--R1",
-                                              r1_fastq,
-                                              "--R2",
-                                              r2_fastq,
-                                              "--R3",
-                                              r3_fastq,
-                                              "--I1",
-                                              i1_fastq,
-                                              "-o",
-                                              archive_path,
-                                              "-t",
-                                              "1",};
+  const std::vector<std::string> compress_cmd{
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "--R2",
+      r2_fastq,
+      "--R3",
+      r3_fastq,
+      "--I1",
+      i1_fastq,
+      "-o",
+      archive_path,
+      "-t",
+      "1",
+  };
   run_spring(compress_cmd);
 
   {
     const ScopedCurrentPath cwd_guard(test_dir);
-    const std::vector<std::string> decompress_cmd{spring_binary(), "-d", "-i",
-                                                  archive_path,    "-t", "1",};
+    const std::vector<std::string> decompress_cmd{
+        spring_binary(), "-d", "-i", archive_path, "-t", "1",
+    };
     run_spring(decompress_cmd);
   }
 
@@ -273,10 +295,12 @@ TEST_CASE("Grouped aliased R3 output honors requested target format") {
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c",     "--R1", r1_fastq,     "--R2", r2_fastq,
-      "--R3",          r1_fastq, "-o",   archive_path, "-t",   "1",};
+      "--R3",          r1_fastq, "-o",   archive_path, "-t",   "1",
+  };
   const std::vector<std::string> decompress_cmd{
       spring_binary(), "-d",   "-i",   archive_path, "-o",
-      out_r1,          out_r2, out_r3, "-t",         "1",};
+      out_r1,          out_r2, out_r3, "-t",         "1",
+  };
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
@@ -319,7 +343,8 @@ TEST_CASE("Grouped decompression rejects invalid read3 alias metadata") {
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c",     "--R1", r1_fastq,     "--R2", r2_fastq,
-      "--R3",          r1_fastq, "-o",   archive_path, "-t",   "1",};
+      "--R3",          r1_fastq, "-o",   archive_path, "-t",   "1",
+  };
   run_spring(compress_cmd);
 
   fs::create_directories(extract_dir);
@@ -335,16 +360,18 @@ TEST_CASE("Grouped decompression rejects invalid read3 alias metadata") {
           0);
   fs::rename(fs::path(extract_dir) / "_repack_tmp.tar", corrupted_archive);
 
-  const std::vector<std::string> decompress_cmd{spring_binary(),
-                                                "-d",
-                                                "-i",
-                                                corrupted_archive,
-                                                "-o",
-                                                test_dir + "/out_R1.fastq",
-                                                test_dir + "/out_R2.fastq",
-                                                test_dir + "/out_R3.fastq",
-                                                "-t",
-                                                "1",};
+  const std::vector<std::string> decompress_cmd{
+      spring_binary(),
+      "-d",
+      "-i",
+      corrupted_archive,
+      "-o",
+      test_dir + "/out_R1.fastq",
+      test_dir + "/out_R2.fastq",
+      test_dir + "/out_R3.fastq",
+      "-t",
+      "1",
+  };
   CHECK(system_status(decompress_cmd, corrupt_log) != 0);
 
   fs::remove_all(test_dir);
@@ -376,7 +403,8 @@ TEST_CASE("Grouped audit rejects flipped aliased R3 mate label") {
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c",     "--R1", r1_fastq,     "--R2", r2_fastq,
-      "--R3",          r1_fastq, "-o",   archive_path, "-t",   "1",};
+      "--R3",          r1_fastq, "-o",   archive_path, "-t",   "1",
+  };
   run_spring(compress_cmd);
 
   // Confirm a clean aliased archive audits successfully.
@@ -398,20 +426,23 @@ TEST_CASE("Grouped audit rejects flipped aliased R3 mate label") {
           0);
   fs::rename(fs::path(extract_dir) / "_repack_tmp.tar", flipped_archive);
 
-  const std::vector<std::string> audit_cmd{spring_binary(), "-p", "-a", "-i",
-                                           flipped_archive,};
+  const std::vector<std::string> audit_cmd{
+      spring_binary(), "-p", "-a", "-i", flipped_archive,
+  };
   CHECK(system_status(audit_cmd, audit_log) != 0);
 
-  const std::vector<std::string> decompress_cmd{spring_binary(),
-                                                "-d",
-                                                "-i",
-                                                flipped_archive,
-                                                "-o",
-                                                test_dir + "/out_R1.fastq",
-                                                test_dir + "/out_R2.fastq",
-                                                test_dir + "/out_R3.fastq",
-                                                "-t",
-                                                "1",};
+  const std::vector<std::string> decompress_cmd{
+      spring_binary(),
+      "-d",
+      "-i",
+      flipped_archive,
+      "-o",
+      test_dir + "/out_R1.fastq",
+      test_dir + "/out_R2.fastq",
+      test_dir + "/out_R3.fastq",
+      "-t",
+      "1",
+  };
   CHECK(system_status(decompress_cmd, decompress_log) != 0);
 
   {
@@ -446,7 +477,8 @@ TEST_CASE(
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c",     "--R1", r1_fastq,     "--R2", r2_fastq,
-      "--I1",          i1_fastq, "-o",   archive_path, "-t",   "1",};
+      "--I1",          i1_fastq, "-o",   archive_path, "-t",   "1",
+  };
   run_spring(compress_cmd);
 
   fs::create_directories(extract_dir);
@@ -467,8 +499,11 @@ TEST_CASE(
           0);
   fs::rename(fs::path(extract_dir) / "_repack_tmp.tar", corrupted_archive);
 
-  const std::vector<std::string> preview_cmd{spring_binary(), "-p",
-                                             corrupted_archive,};
+  const std::vector<std::string> preview_cmd{
+      spring_binary(),
+      "-p",
+      corrupted_archive,
+  };
   CHECK(system_status(preview_cmd, preview_log) != 0);
   CHECK_THROWS_AS((void)SpringReader(corrupted_archive, 1), std::runtime_error);
 

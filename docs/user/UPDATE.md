@@ -2,7 +2,7 @@
 
 Use `--update` to change an archive's note or compression settings. Add `--format` to convert a supported older SPRING2 or legacy SPRING archive using the current writer.
 
-**Note:** Upgrading is usually optional: current SPRING2 versions can read supported older archives directly. An upgrade can add integrity checks or save space in some cases; see [Special Cases](#special-cases).
+**Note:** Updating archive formats is usually not required: current SPRING2 versions can read supported older archives directly. A format update can add integrity checks or save space in some cases; see [Special Cases](#special-cases).
 
 ## Update an archive
 
@@ -29,8 +29,6 @@ Use `--accession-number` (or `-an`) to add SRR, ERR, or DRR accessions found in 
 Recompression compares recoverable records, including requested quality transformations, before publishing. Pass `--audit` for full source and output audits; unavailable checks are reported as skipped. Metadata-only updates also verify existing container integrity before changing a manifest. See [Archive Inspection](ARCHIVE_INSPECTION.md) for information about verification.
 
 Stripped identifiers, qualities, or original ordering cannot be recovered. Previously binned quality values are retained unless a different quality mode is requested; `--qmod lossless` cannot restore them. Available input names, notes, and gzip metadata are carried forward unless changed, but gzip bytes need not be identical when restored. Historical assay metadata is not copied during recompression.
-
-Without `--format`, `--note` updates metadata without recompression and preserves the archive format. Original SPRING archives have no note field and require `--format` to add one. Changed compression settings recompress current-version archives without changing their format; older archives require `--format` for recompression. An unchanged setting does not trigger recompression.
 
 For grouped archives, upgrade fails if lane alignment cannot be established or if the stored lane ordering cannot be represented by the current writer. It does not publish an output in these cases.
 

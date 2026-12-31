@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <fstream>
 #include <istream>
+#include <limits>
 #include <streambuf>
 #include <string>
 #include <string_view>
@@ -185,7 +186,9 @@ void generate_binary_binning_table(char *binary_binning_table, unsigned int thr,
 auto bsc_compress_bytes(const std::vector<char> &input_bytes)
     -> std::vector<char>;
 
-auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
+auto bsc_decompress_bytes(
+    const std::vector<char> &input_bytes,
+    std::size_t max_output_bytes = std::numeric_limits<std::size_t>::max())
     -> std::vector<char>;
 
 void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
@@ -193,6 +196,11 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
                                          std::string *string_array,
                                          uint32_t num_strings,
                                          uint32_t *string_lengths);
+
+auto bsc_str_array_decompress_flat_bytes(std::string_view input_bytes,
+                                         std::string_view input_label,
+                                         uint32_t max_output_bytes)
+    -> std::string;
 
 // Detailed Gzip probing.
 void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,

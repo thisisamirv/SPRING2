@@ -1094,7 +1094,7 @@ INLINE auto bsc_num_blocks_for_length(int length) -> int {
       make_entry(8),   make_entry(6),  make_entry(4),  make_entry(2),
   };
 
-  const decltype(break_points)::const_iterator point =
+  const auto point =
       std::ranges::find_if(break_points, [length](const Entry &entry) {
         return length >= entry.threshold;
       });

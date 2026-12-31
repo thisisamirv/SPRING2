@@ -54,8 +54,18 @@ TEST_CASE("Direct commands preserve arguments and capture paths") {
   const auto log = dir / "preview & output.txt";
   const std::string note = "literal $(not-a-command) & quoted value";
   create_dummy_fastq(input, 4);
-  run_spring({spring_binary(), "-c", "--R1", input, "-o", archive, "-n", note,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      input,
+      "-o",
+      archive,
+      "-n",
+      note,
+      "-t",
+      "1",
+  });
   REQUIRE(system_status({spring_binary(), "--preview", archive}, log, false) ==
           0);
   CHECK(read_file_binary(log.string()).find(note) != std::string::npos);
@@ -71,9 +81,13 @@ TEST_CASE(
   const ScopedDirectoryCleanup cleanup(dir);
   const auto stdout_log = dir / "stdout.txt";
   const auto combined_log = dir / "combined.txt";
-  const std::vector<std::string> command{spring_binary(), "--preview", "--json",
-                                         "-i",
-                                         (dir / "missing archive.sp").string(),};
+  const std::vector<std::string> command{
+      spring_binary(),
+      "--preview",
+      "--json",
+      "-i",
+      (dir / "missing archive.sp").string(),
+  };
 
   CHECK(system_status(command, stdout_log, false) != 0);
   CHECK(system_status(command, combined_log) != 0);
@@ -189,8 +203,18 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
     REQUIRE(file.good());
   }
   for (const std::string route : {"memory", "disk"}) {
-    run_spring({spring_binary(), "-c", "--R1", input, "-o", archive, "-t", "1",
-                "--compression-route", route,});
+    run_spring({
+        spring_binary(),
+        "-c",
+        "--R1",
+        input,
+        "-o",
+        archive,
+        "-t",
+        "1",
+        "--compression-route",
+        route,
+    });
     const auto members = spring::read_all_files_from_tar_memory(archive);
     spring::compression_params cp{};
     std::istringstream input_params(members.at("cp.bin"), std::ios::binary);
@@ -328,8 +352,22 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
   create_atac_like_fastq(read2, kLaneRecords);
   create_atac_like_fastq(read3, kLaneRecords);
   create_dummy_fastq(index, kLaneRecords);
-  run_spring({spring_binary(), "-c", "--R1", input, "--R2", read2, "--R3",
-              read3, "--I1", index, "-o", archive, "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      input,
+      "--R2",
+      read2,
+      "--R3",
+      read3,
+      "--I1",
+      index,
+      "-o",
+      archive,
+      "-t",
+      "1",
+  });
   const auto grouped = spring::inspect_archive_assay(archive, 1);
   CHECK(grouped.type == "sc-atac");
   CHECK_FALSE(grouped.recorded);

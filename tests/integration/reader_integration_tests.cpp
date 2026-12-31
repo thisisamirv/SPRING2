@@ -97,8 +97,16 @@ TEST_CASE("SpringReader Integration Test") {
   const int num_records = 100;
   create_dummy_fastq(input_fastq, num_records);
 
-  run_spring({spring_binary(), "-c", "--R1", input_fastq, "-o", archive_spring,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      input_fastq,
+      "-o",
+      archive_spring,
+      "-t",
+      "1",
+  });
 
   SUBCASE("Stream decompression (Single End)") {
     check_single_end_reader(archive_spring, num_records);
@@ -145,8 +153,22 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
   create_dummy_fastq(r3_fastq, kGroupedReaderRecords);
   create_dummy_fastq(i1_fastq, kGroupedReaderRecords);
 
-  run_spring({spring_binary(), "-c", "--R1", r1_fastq, "--R2", r2_fastq, "--R3",
-              r3_fastq, "--I1", i1_fastq, "-o", archive_path, "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "--R2",
+      r2_fastq,
+      "--R3",
+      r3_fastq,
+      "--I1",
+      i1_fastq,
+      "-o",
+      archive_path,
+      "-t",
+      "1",
+  });
 
   SpringReader reader(archive_path, 1);
   CHECK(reader.lane() == SpringReaderLane::Reads);
@@ -253,8 +275,20 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
   const std::string corrupt = (dir / "bad-alias.sp").string();
   create_dummy_fastq(r1, kRecordCount);
   create_dummy_fastq(r2, kRecordCount);
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--R3", r2, "-o",
-              archive, "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "--R3",
+      r2,
+      "-o",
+      archive,
+      "-t",
+      "1",
+  });
   auto members = spring::read_all_files_from_tar_memory(archive);
   auto manifest = spring::read_bundle_manifest_from_string(
       members.at(spring::kBundleManifestName));
@@ -336,8 +370,18 @@ TEST_CASE("SpringReader rejects missing grouped lanes") {
   create_dummy_fastq(r1_fastq, kRecordCount);
   create_dummy_fastq(r2_fastq, kRecordCount);
 
-  run_spring({spring_binary(), "-c", "--R1", r1_fastq, "--R2", r2_fastq, "-o",
-              archive_path, "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "--R2",
+      r2_fastq,
+      "-o",
+      archive_path,
+      "-t",
+      "1",
+  });
 
   // Non-grouped paired archive: Read3/Index are unavailable.
   CHECK_THROWS_AS(SpringReader(archive_path, SpringReaderLane::Read3, 1),
@@ -358,8 +402,16 @@ TEST_CASE("SpringReader leaves the global progress bar alone") {
   const std::string input_fastq = test_dir + "/input.fastq";
   const std::string archive_path = test_dir + "/progress.sp";
   create_dummy_fastq(input_fastq, kRecordCount);
-  run_spring({spring_binary(), "-c", "--R1", input_fastq, "-o", archive_path,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      input_fastq,
+      "-o",
+      archive_path,
+      "-t",
+      "1",
+  });
 
   spring::Logger::set_level(spring::log_level::quiet);
   const std::ostringstream rendered;

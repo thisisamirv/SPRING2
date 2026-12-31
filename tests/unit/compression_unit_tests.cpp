@@ -232,11 +232,12 @@ TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {
 
 TEST_CASE("zlib fast inflate handles zero and nonzero length extra bits") {
   // Fixed-Huffman matches include lengths 3 (zero extra bits) and 12 (one).
-  std::array<Bytef, 29> compressed{
+  constexpr std::array<Bytef, 29> kCompressed{
       0x73, 0x04, 0x02, 0x64, 0x30, 0x0a, 0x46, 0x81, 0xa3, 0xa3,
       0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3,
       0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0xa3, 0x23, 0x00,
   };
+  auto compressed = kCompressed;
   constexpr std::size_t kOutputSize = 552;
   std::vector<Bytef> output(kOutputSize + 1);
   z_stream stream{};
@@ -490,6 +491,24 @@ TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
   REQUIRE_FALSE(compressed.empty());
   const std::vector<char> restored = bsc_decompress_bytes(compressed);
   CHECK(restored == input);
+  CHECK_THROWS_AS(bsc_decompress_bytes(compressed, input.size() - 1),
+                  std::runtime_error);
+}
+
+TEST_CASE(
+    "flat BSC string-array decoding respects bounds and malformed input") {
+  std::array<std::string, 3> input{"AC", "", "GT"};
+  const std::array<uint32_t, 3> lengths{2, 0, 2};
+  const auto compressed =
+      bsc_str_array_compress_bytes(input.data(), 3, lengths.data());
+  const std::string_view bytes(compressed.data(), compressed.size());
+  CHECK(spring::bsc_str_array_decompress_flat_bytes(bytes, "test", 4) ==
+        "ACGT");
+  CHECK_THROWS_AS(spring::bsc_str_array_decompress_flat_bytes(bytes, "test", 3),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::bsc_str_array_decompress_flat_bytes(
+                      bytes.substr(0, bytes.size() - 1), "test", 4),
+                  std::runtime_error);
 }
 
 TEST_CASE("multi-block BSC compression round-trips in block order") {
@@ -1226,6 +1245,29 @@ TEST_CASE(
   // An empty header in the middle of the file is still read as a record.
   CHECK(read_all("@r1\nACGT\n+\nIIII\n\nAC\n+\nII\n") == 2);
   CHECK(ids.at(1).empty());
+}
+
+TEST_CASE("text format checksum can be removed after a quality change") {
+  spring::text_format_recorder recorder;
+  recorder.configure(false, false, true);
+  for (const char *line : {"@r", "AC", "+", "II"}) {
+    recorder.note_line(line, true);
+    if (*line == '+') {
+      recorder.note_plus_line(line, "@r");
+    }
+  }
+  const auto encoded = recorder.serialize(true);
+  const std::string original(encoded.begin(), encoded.end());
+  const auto adjusted = spring::text_format_without_checksum(original);
+  spring::text_format_restorer before(original, false, false);
+  spring::text_format_restorer after(adjusted, false, false);
+  const std::string changed = "@r\nAC\n+\n!!\n";
+  CHECK(before.restore(changed) == changed);
+  CHECK_FALSE(before.matches_original());
+  CHECK(after.restore(changed) == changed);
+  CHECK(after.matches_original());
+  CHECK_THROWS_AS(spring::text_format_without_checksum("broken"),
+                  std::runtime_error);
 }
 
 TEST_CASE("text_format_recorder drops free-form '+' text with stripped IDs") {

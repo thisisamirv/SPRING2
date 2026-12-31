@@ -66,6 +66,8 @@ public:
   void add_file_bytes(std::string_view archive_path, std::string_view contents);
   void add_file_path(std::string_view archive_path,
                      const std::string &disk_path);
+  void add_file_source(std::string_view archive_path, uint64_t size,
+                       const ByteSource &source);
   void finish();
 
 private:

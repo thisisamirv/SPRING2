@@ -51,10 +51,26 @@ TEST_CASE("Single-end sample matches for memory_path and disk_path") {
   REQUIRE(system_status({spring_binary(), "-c", "--R1", input_fastq, "-o",
                          disk_archive, "-t", "1", "-m", "1", "-r", "disk"},
                         disk_log) == 0);
-  run_spring({spring_binary(), "-d", "-i", memory_archive, "-o", memory_output,
-              "-t", "1",});
-  run_spring({spring_binary(), "-d", "-i", disk_archive, "-o", disk_output,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      memory_archive,
+      "-o",
+      memory_output,
+      "-t",
+      "1",
+  });
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      disk_archive,
+      "-o",
+      disk_output,
+      "-t",
+      "1",
+  });
 
   const std::string original_bytes = read_file_binary(input_fastq);
   check_bytes_equal(read_file_binary(memory_output), original_bytes,
@@ -212,10 +228,28 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
       system_status({spring_binary(), "-c", "--R1", input_r1, "--R2", input_r2,
                      "-o", disk_archive, "-t", "1", "-m", "1", "-r", "disk"},
                     disk_log) == 0);
-  run_spring({spring_binary(), "-d", "-i", memory_archive, "-o", memory_r1,
-              memory_r2, "-t", "1",});
-  run_spring({spring_binary(), "-d", "-i", disk_archive, "-o", disk_r1, disk_r2,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      memory_archive,
+      "-o",
+      memory_r1,
+      memory_r2,
+      "-t",
+      "1",
+  });
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      disk_archive,
+      "-o",
+      disk_r1,
+      disk_r2,
+      "-t",
+      "1",
+  });
 
   const std::string original_r1 = read_file_binary(input_r1);
   const std::string original_r2 = read_file_binary(input_r2);
@@ -274,10 +308,31 @@ TEST_CASE("Paired disk preprocessing batches mate N-read order writes") {
   r1.close();
   r2.close();
 
-  run_spring({spring_binary(), "-c", "--R1", input_r1, "--R2", input_r2, "-o",
-              archive, "-t", "1", "--compression-route", "disk",});
-  run_spring({spring_binary(), "-d", "-i", archive, "-o", output_r1, output_r2,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      input_r1,
+      "--R2",
+      input_r2,
+      "-o",
+      archive,
+      "-t",
+      "1",
+      "--compression-route",
+      "disk",
+  });
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      archive,
+      "-o",
+      output_r1,
+      output_r2,
+      "-t",
+      "1",
+  });
 
   check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),
                     "disk-backed paired N-read R1");
@@ -423,8 +478,9 @@ void run_disk_path_variant(const std::string &test_dir,
   const std::string output = test_dir + "/" + variant.name + ".fastq";
   const std::string log_file = test_dir + "/" + variant.name + ".log";
 
-  std::vector<std::string> compress_cmd{spring_binary(), "-c", "--R1",
-                                        input,           "-o", archive,};
+  std::vector<std::string> compress_cmd{
+      spring_binary(), "-c", "--R1", input, "-o", archive,
+  };
   compress_cmd.insert(compress_cmd.end(), variant.compress_extra_flags.begin(),
                       variant.compress_extra_flags.end());
   REQUIRE(system_status(compress_cmd, log_file) == 0);
@@ -439,8 +495,9 @@ void run_disk_path_variant(const std::string &test_dir,
     CHECK(found_expected_fragment);
   }
 
-  std::vector<std::string> decompress_cmd{spring_binary(), "-d", "-i",
-                                          archive,         "-o", output,};
+  std::vector<std::string> decompress_cmd{
+      spring_binary(), "-d", "-i", archive, "-o", output,
+  };
   decompress_cmd.insert(decompress_cmd.end(),
                         variant.decompress_extra_flags.begin(),
                         variant.decompress_extra_flags.end());
@@ -489,8 +546,17 @@ TEST_CASE(
       },
       {
           .name = "disk_path_thread_capped",
-          .compress_extra_flags = {"-r", "disk", "-m", "1", "-t", "4", "-v",
-                                   "debug",},
+          .compress_extra_flags =
+              {
+                  "-r",
+                  "disk",
+                  "-m",
+                  "1",
+                  "-t",
+                  "4",
+                  "-v",
+                  "debug",
+              },
           .decompress_extra_flags = {},
           .sorted = false,
           // On most machines the external-MPHF path fires instead of thread

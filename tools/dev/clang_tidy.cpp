@@ -872,8 +872,8 @@ auto main(int argc, char *argv[]) -> int {
     static_cast<void>(std::fputc('\n', stderr));
     return 1;
   } catch (...) {
-    static_cast<void>(std::fputs("Error: Unknown clang-tidy driver error\n",
-                                 stderr));
+    static_cast<void>(
+        std::fputs("Error: Unknown clang-tidy driver error\n", stderr));
     return 1;
   }
 }

@@ -132,10 +132,36 @@ TEST_CASE(
   create_gzip_copy(
       {.input_path = r2, .output_path = gz2, .level = kHighestGzipLevel});
 
-  run_spring({spring_binary(), "-c", "--R1", gz1, "--R2", gz2, "-o", archive,
-              "-t", "4", "-r", "memory", "-q", "lossless", "--audit",});
-  run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", out1, out2,
-              "-t", "4", "--audit",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      gz1,
+      "--R2",
+      gz2,
+      "-o",
+      archive,
+      "-t",
+      "4",
+      "-r",
+      "memory",
+      "-q",
+      "lossless",
+      "--audit",
+  });
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-uz",
+      "-i",
+      archive,
+      "-o",
+      out1,
+      out2,
+      "-t",
+      "4",
+      "--audit",
+  });
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "complex gzip R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -247,8 +273,24 @@ TEST_CASE("Disk preprocessing removes only redundant paired ID blocks") {
         }
       }
 
-      run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
-                  "-t", "1", "-m", "1", "-r", "disk", "-q", "lossless",});
+      run_spring({
+          spring_binary(),
+          "-c",
+          "--R1",
+          r1,
+          "--R2",
+          r2,
+          "-o",
+          archive,
+          "-t",
+          "1",
+          "-m",
+          "1",
+          "-r",
+          "disk",
+          "-q",
+          "lossless",
+      });
       const auto members = spring::read_all_files_from_tar_memory(archive);
       bool has_mate2_ids = false;
       for (const auto &[name, contents] : members) {
@@ -344,8 +386,16 @@ TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
   CHECK(read_file_binary(log).find(
             "Matching spilled singletons across reorder chunks") !=
         std::string::npos);
-  run_spring({spring_binary(), "-d", "-i", disk_archive, "-o", disk_restored,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      disk_archive,
+      "-o",
+      disk_restored,
+      "-t",
+      "1",
+  });
   check_bytes_equal(read_file_binary(disk_restored), read_file_binary(input),
                     "mixed-length disk chunk round-trip");
   fs::remove_all(test_dir);
@@ -410,18 +460,20 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     const test_support::ScopedEnvVar chunk_size(
         {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
 
-    std::vector<std::string> compress_cmd{spring_binary(),
-                                          "-c",
-                                          "--R1",
-                                          input_r1,
-                                          "--R2",
-                                          input_r2,
-                                          "-o",
-                                          archive,
-                                          "-t",
-                                          std::to_string(variant.threads),
-                                          "-m",
-                                          variant.memory,};
+    std::vector<std::string> compress_cmd{
+        spring_binary(),
+        "-c",
+        "--R1",
+        input_r1,
+        "--R2",
+        input_r2,
+        "-o",
+        archive,
+        "-t",
+        std::to_string(variant.threads),
+        "-m",
+        variant.memory,
+    };
     if (variant.expect_disk_path) {
       compress_cmd.insert(compress_cmd.end(), {"-r", "disk"});
     }
@@ -438,8 +490,18 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
         std::string::npos;
     CHECK(used_disk_path == variant.expect_disk_path);
 
-    run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", output_r1,
-                output_r2, "-t", std::to_string(variant.threads),});
+    run_spring({
+        spring_binary(),
+        "-d",
+        "-uz",
+        "-i",
+        archive,
+        "-o",
+        output_r1,
+        output_r2,
+        "-t",
+        std::to_string(variant.threads),
+    });
     check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),
                       "paired multi-chunk R1 round-trip");
     check_bytes_equal(read_file_binary(output_r2), read_file_binary(input_r2),
@@ -496,8 +558,19 @@ TEST_CASE("Disk similarity partitions preserve paired variable-length reads") {
   CHECK(read_file_binary(log).find(
             "Partitioning disk-backed reads by similarity") !=
         std::string::npos);
-  run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", out1, out2,
-              "-t", "1", "--audit",});
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-uz",
+      "-i",
+      archive,
+      "-o",
+      out1,
+      out2,
+      "-t",
+      "1",
+      "--audit",
+  });
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "partitioned paired R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -563,8 +636,19 @@ TEST_CASE("Disk reorder matches singleton reads across original chunks") {
   const auto pos = contents.find(marker);
   REQUIRE(pos != std::string::npos);
   CHECK(std::stoul(contents.substr(pos + marker.size())) > 0);
-  run_spring({spring_binary(), "-d", "-uz", "-i", archive, "-o", out1, out2,
-              "-t", "1", "--audit",});
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-uz",
+      "-i",
+      archive,
+      "-o",
+      out1,
+      out2,
+      "-t",
+      "1",
+      "--audit",
+  });
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "cross-chunk paired R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),

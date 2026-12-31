@@ -103,23 +103,22 @@ void verify(const fs::path &path, std::string_view expected) {
   }
 }
 
+auto open_new(const fs::path &path) -> std::FILE * {
+#ifdef _MSC_VER
+  std::FILE *output = nullptr;
+  // _wfopen_s sets output to null on failure.
+  static_cast<void>(_wfopen_s(&output, path.c_str(), L"wbx"));
+  return output;
+#elif defined(_WIN32)
+  return _wfopen(path.c_str(), L"wbx");
+#else
+  return std::fopen(path.c_str(), "wbx");
+#endif
+}
+
 void write_new(const fs::path &path, const std::string &contents) {
   using output_file = std::unique_ptr<std::FILE, int (*)(std::FILE *)>;
-#ifdef _MSC_VER
-  std::FILE *opened = nullptr;
-  const auto open_error = _wfopen_s(&opened, path.c_str(), L"wbx");
-  output_file output(opened, &std::fclose);
-  if (open_error != 0) {
-    if (output != nullptr && std::fclose(output.release()) != 0) {
-      throw std::runtime_error("Cannot close output: " + path.string());
-    }
-    throw std::runtime_error("Cannot create output: " + path.string());
-  }
-#elif defined(_WIN32)
-  output_file output(_wfopen(path.c_str(), L"wbx"), &std::fclose);
-#else
-  output_file output(std::fopen(path.c_str(), "wbx"), &std::fclose);
-#endif
+  output_file output(open_new(path), &std::fclose);
   if (output == nullptr) {
     throw std::runtime_error("Cannot create output: " + path.string());
   }

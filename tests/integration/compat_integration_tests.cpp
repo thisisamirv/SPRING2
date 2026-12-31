@@ -466,7 +466,8 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
       const auto archive = test_support::mint_asset_path(fixture.archive);
       const auto output = (work_root / (fixture.id + ".out")).string();
       const std::vector<std::string> command{
-          spring_binary(), "-d", "-i", archive, "-o", output, "-t", "1",};
+          spring_binary(), "-d", "-i", archive, "-o", output, "-t", "1",
+      };
       CHECK(system_status(command) != 0);
       CHECK(system_status({spring_binary(), "-p", "--audit", "-i", archive}) !=
             0);

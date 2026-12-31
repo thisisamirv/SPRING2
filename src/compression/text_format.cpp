@@ -86,6 +86,15 @@ auto plus_repeats_header(const std::string_view plus,
          plus.substr(1) == header.substr(1);
 }
 
+auto text_format_without_checksum(std::string bytes) -> std::string {
+  static_cast<void>(text_format_restorer(bytes, false, false));
+  bytes.at(1) = static_cast<char>(static_cast<uint8_t>(bytes.at(1)) &
+                                  static_cast<uint8_t>(~kFlagChecksum));
+  constexpr std::size_t kChecksumOffset = 3U + kLineCountWidth;
+  std::fill_n(bytes.begin() + kChecksumOffset, kChecksumWidth, '\0');
+  return bytes;
+}
+
 void text_format_recorder::configure(const bool default_crlf,
                                      const bool default_plus_repeats_id,
                                      const bool keep_plus_text) {

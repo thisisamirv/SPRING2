@@ -30,6 +30,10 @@ struct line_form_counts {
 auto plus_repeats_header(std::string_view plus, std::string_view header)
     -> bool;
 
+// Drop the original-text checksum when a retained field is deliberately
+// changed.
+auto text_format_without_checksum(std::string bytes) -> std::string;
+
 class text_format_recorder {
 public:
   // `keep_plus_text` must be false when IDs are stripped, so that free-form '+'

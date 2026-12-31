@@ -10,6 +10,7 @@
 #include "command_api.h"
 #include "command_internal.h"
 #include "common/sra_accessions.h"
+#include "compression/text_format.h"
 #include "compression/update/update_verification.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
@@ -32,9 +33,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+#include <memory>
 #include <optional>
 #include <random>
+#include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -47,6 +50,11 @@ namespace spring {
 namespace {
 
 namespace fs = std::filesystem;
+constexpr std::size_t kMaxSelectiveQualityBytes =
+    std::size_t{64} * 1024U * 1024U;
+constexpr std::uintmax_t kStreamingArchiveLimit =
+    std::uintmax_t{32} * 1024U * 1024U;
+constexpr std::size_t kRewriteBufferBytes = std::size_t{64} * 1024U;
 
 class UpgradeWorkspace {
 public:
@@ -161,15 +169,211 @@ auto metadata_from_params(const compression_params &cp)
   };
 }
 
-auto stage_tar_members(const std::string &archive, const fs::path &directory)
-    -> std::vector<tar_archive_source> {
-  fs::create_directories(directory);
-  tar::Reader reader{tar::FromFile{archive}};
-  tar::Entry entry;
-  std::vector<tar_archive_source> sources;
+struct ArchiveRewrite {
+  std::string input;
+  std::string output;
+  fs::path directory;
+};
+
+auto read_buffered_member(const tar::Entry &entry,
+                          const tar::ByteSource &read_chunk, bool metadata,
+                          bool quality) -> std::string {
+  constexpr std::uintmax_t kMaxMetadataBytes =
+      std::uintmax_t{16} * 1024U * 1024U;
+  if (metadata && entry.size > kMaxMetadataBytes) {
+    throw std::runtime_error("Archive metadata is too large: " + entry.path);
+  }
+  if (quality && entry.size > 2 * kMaxSelectiveQualityBytes) {
+    throw std::runtime_error("Compressed quality member is too large: " +
+                             entry.path);
+  }
+  if (entry.size > std::string{}.max_size()) {
+    throw std::runtime_error("Archive member is too large: " + entry.path);
+  }
+  std::string contents(static_cast<std::size_t>(entry.size), '\0');
+  std::size_t offset = 0;
+  while (offset < contents.size()) {
+    const auto remaining = std::span(contents).subspan(offset);
+    const auto count = read_chunk(remaining.data(), remaining.size());
+    if (count == 0) {
+      throw std::runtime_error("Truncated archive member: " + entry.path);
+    }
+    offset += count;
+  }
+  return contents;
+}
+
+auto requantize_member(const std::string &contents, const std::string &path,
+                       const compression_params::QualityConfig &quality,
+                       bool long_quality) -> std::string {
+  std::string values;
+  if (long_quality) {
+    const auto decoded = bsc_decompress_bytes(
+        std::vector<char>(contents.begin(), contents.end()),
+        kMaxSelectiveQualityBytes);
+    values.assign(decoded.begin(), decoded.end());
+  } else {
+    values = bsc_str_array_decompress_flat_bytes(
+        contents, path, static_cast<uint32_t>(kMaxSelectiveQualityBytes));
+  }
+  quality_byte_mapping mapping{};
+  if (quality.ill_bin_flag) {
+    generate_illumina_binning_table(mapping.data());
+  } else {
+    generate_binary_binning_table(mapping.data(), quality.bin_thr_thr,
+                                  quality.bin_thr_high, quality.bin_thr_low);
+  }
+  quantize_quality(&values, 1, mapping.data());
+  std::vector<char> compressed;
+  if (long_quality) {
+    compressed =
+        bsc_compress_bytes(std::vector<char>(values.begin(), values.end()));
+  } else {
+    const auto length = static_cast<uint32_t>(values.size());
+    compressed = bsc_str_array_compress_bytes(&values, 1, &length);
+  }
+  return {compressed.begin(), compressed.end()};
+}
+
+auto rewrite_member_metadata(std::string contents,
+                             const std::optional<std::string> &note,
+                             bool strip_ids, bool strip_quality,
+                             const compression_params::QualityConfig *quality)
+    -> std::string {
+  auto cp = params_from_bytes(contents);
+  if (note && cp.read_info.legacy_spring) {
+    throw std::runtime_error(
+        "Original SPRING archives require --format to store a note.");
+  }
+  if (strip_ids || strip_quality || quality != nullptr) {
+    cp.encoding.preserve_id &= !strip_ids;
+    cp.encoding.preserve_quality &= !strip_quality;
+    if (!cp.encoding.preserve_quality) {
+      cp.quality = {};
+    }
+    if (quality != nullptr) {
+      cp.quality = *quality;
+    }
+    cp.read_info.assay.clear();
+    cp.read_info.assay_confidence.clear();
+    std::ostringstream bytes(std::ios::binary);
+    write_compression_params(bytes, cp);
+    if (!bytes) {
+      throw std::runtime_error("Cannot write updated archive metadata.");
+    }
+    contents = bytes.str();
+  }
+  if (note) {
+    contents = replace_compression_params_note(contents, *note);
+  }
+  return contents;
+}
+
+auto write_replacement_member(tar::Writer &writer, const tar::Entry &entry,
+                              const std::string &replacement) -> sha256_digest {
+  std::ifstream input(replacement, std::ios::binary);
+  if (!input) {
+    throw std::runtime_error("Cannot read replacement member: " + entry.path);
+  }
+  Sha256 replacement_hash;
+  writer.add_file_source(
+      entry.path, fs::file_size(replacement),
+      [&](char *dst, std::size_t count) {
+        input.read(dst, static_cast<std::streamsize>(count));
+        const auto read = static_cast<std::size_t>(input.gcount());
+        if (input.bad()) {
+          throw std::runtime_error("Cannot read replacement member: " +
+                                   entry.path);
+        }
+        replacement_hash.update(dst, read);
+        return read;
+      });
+  return replacement_hash.final();
+}
+
+struct MemberActions {
+  bool is_manifest;
+  bool is_metadata;
+  bool is_accessions;
+  bool remove;
+  bool replace_metadata;
+  bool replace_accessions;
+  bool replace_format;
+  bool replace_quality;
+};
+
+auto member_actions(const std::string &path,
+                    const std::optional<std::string> &note,
+                    const sra_accession_set *accessions, bool strip_ids,
+                    bool strip_quality, bool adjust_text_format,
+                    const compression_params::QualityConfig *quality)
+    -> MemberActions {
+  const bool is_manifest = path == kIntegrityManifestName;
+  const bool is_metadata = path == "cp.bin";
+  const bool is_accessions = path == kSraAccessionsMember;
+  const bool quality_member =
+      path.starts_with("quality_1.") || path.starts_with("quality_2.");
+  return {
+      .is_manifest = is_manifest,
+      .is_metadata = is_metadata,
+      .is_accessions = is_accessions,
+      .remove = (strip_ids &&
+                 (path.starts_with("id_1.") || path.starts_with("id_2."))) ||
+                (strip_quality && quality_member),
+      .replace_metadata = is_metadata && (note || strip_ids || strip_quality ||
+                                          quality != nullptr),
+      .replace_accessions = is_accessions && accessions != nullptr,
+      .replace_format = adjust_text_format &&
+                        (path == "format_1.bsc" || path == "format_2.bsc"),
+      .replace_quality = quality != nullptr && quality_member,
+  };
+}
+
+auto find_replacement(
+    const std::unordered_map<std::string, std::string> *replacements,
+    const std::string &path) -> const std::string * {
+  if (replacements == nullptr) {
+    return nullptr;
+  }
+  const auto found = replacements->find(path);
+  return found == replacements->end() ? nullptr : &found->second;
+}
+
+void validate_replacements(
+    const std::unordered_map<std::string, std::string> *replacements,
+    const std::unordered_set<std::string> &names) {
+  if (replacements == nullptr) {
+    return;
+  }
+  for (const auto &[name, path] : *replacements) {
+    static_cast<void>(path);
+    if (!names.contains(name)) {
+      throw std::runtime_error("Archive is missing member: " + name);
+    }
+  }
+}
+
+void stream_rewrite_single(
+    const ArchiveRewrite &paths, const std::optional<std::string> &note,
+    const sra_accession_set *accessions, bool strip_ids, bool strip_quality,
+    bool adjust_text_format = false,
+    const compression_params::QualityConfig *quality = nullptr,
+    bool long_quality = false,
+    const std::unordered_map<std::string, std::string> *replacements = nullptr,
+    bool require_metadata = true) {
+  tar::Reader reader{tar::FromFile{paths.input}};
+  std::unique_ptr<tar::Writer> writer;
+  if (!paths.output.empty()) {
+    writer = std::make_unique<tar::Writer>(tar::FromFile{paths.output});
+  }
   std::unordered_set<std::string> names;
-  constexpr std::size_t kCopyBufferBytes = std::size_t{64} * 1024;
-  std::array<char, kCopyBufferBytes> buffer{};
+  std::unordered_map<std::string, sha256_digest> original_digests;
+  std::vector<archive_member_digest> updated_digests;
+  std::optional<std::string> manifest;
+  bool found_metadata = false;
+  bool found_accessions = false;
+  std::array<char, kRewriteBufferBytes> buffer{};
+  tar::Entry entry;
   while (reader.next(entry)) {
     throw_if_interrupted();
     if (entry.type == tar::EntryType::Directory) {
@@ -180,14 +384,147 @@ auto stage_tar_members(const std::string &archive, const fs::path &directory)
       throw std::runtime_error("Unsupported archive member type: " +
                                entry.path);
     }
-    static_cast<void>(resolve_archive_entry_disk_path(directory, entry.path));
+    static_cast<void>(
+        resolve_archive_entry_disk_path(paths.directory, entry.path));
     if (!names.insert(entry.path).second) {
       throw std::runtime_error("Duplicate archive member: " + entry.path);
     }
-    const fs::path path = directory / std::to_string(sources.size());
+    const auto [is_manifest, is_metadata, is_accessions, remove,
+                replace_metadata, replace_accessions, replace_format,
+                replace_quality] =
+        member_actions(entry.path, note, accessions, strip_ids, strip_quality,
+                       adjust_text_format, quality);
+    found_metadata |= is_metadata;
+    found_accessions |= is_accessions;
+    const std::string *replacement = find_replacement(replacements, entry.path);
+    Sha256 hash;
+    const auto read_chunk = [&](char *dst, std::size_t count) -> std::size_t {
+      throw_if_interrupted();
+      const auto read = reader.read_payload_chunk(dst, count);
+      hash.update(dst, read);
+      return read;
+    };
+    if (is_manifest || replace_metadata || replace_format || replace_quality) {
+      auto contents = read_buffered_member(
+          entry, read_chunk, is_manifest || replace_metadata, replace_quality);
+      if (is_manifest) {
+        manifest = std::move(contents);
+        continue;
+      }
+      if (replace_quality) {
+        contents =
+            requantize_member(contents, entry.path, *quality, long_quality);
+      } else if (replace_format) {
+        const auto decoded = bsc_decompress_bytes(
+            std::vector<char>(contents.begin(), contents.end()));
+        const auto adjusted = text_format_without_checksum(
+            std::string(decoded.begin(), decoded.end()));
+        const auto compressed = bsc_compress_bytes(
+            std::vector<char>(adjusted.begin(), adjusted.end()));
+        contents.assign(compressed.begin(), compressed.end());
+      } else {
+        contents = rewrite_member_metadata(std::move(contents), note, strip_ids,
+                                           strip_quality, quality);
+      }
+      if (writer) {
+        writer->add_file_bytes(entry.path, contents);
+        updated_digests.push_back(
+            {.path = entry.path, .digest = sha256_bytes(contents)});
+      }
+    } else if (writer && !remove && !replace_accessions &&
+               replacement == nullptr) {
+      writer->add_file_source(entry.path, entry.size, read_chunk);
+    } else {
+      while (read_chunk(buffer.data(), buffer.size()) != 0) {
+        throw_if_interrupted();
+      }
+      if (writer && replace_accessions) {
+        const auto contents = serialize_sra_accessions(*accessions);
+        writer->add_file_bytes(entry.path, contents);
+        updated_digests.push_back(
+            {.path = entry.path, .digest = sha256_bytes(contents)});
+      } else if (writer && replacement != nullptr) {
+        updated_digests.push_back({
+            .path = entry.path,
+            .digest = write_replacement_member(*writer, entry, *replacement),
+        });
+      }
+    }
+    const auto digest = hash.final();
+    original_digests.emplace(entry.path, digest);
+    if (writer && !remove && !replace_metadata && !replace_accessions &&
+        !replace_format && !replace_quality && replacement == nullptr) {
+      updated_digests.push_back({.path = entry.path, .digest = digest});
+    }
+  }
+  if (require_metadata && !found_metadata) {
+    throw std::runtime_error("Archive is missing member: cp.bin");
+  }
+  validate_replacements(replacements, names);
+  if (manifest) {
+    require_archive_integrity_digests(original_digests, &*manifest,
+                                      paths.input);
+  }
+  if (!writer) {
+    return;
+  }
+  if (accessions != nullptr && !found_accessions) {
+    const auto contents = serialize_sra_accessions(*accessions);
+    writer->add_file_bytes(kSraAccessionsMember, contents);
+    updated_digests.push_back({
+        .path = std::string(kSraAccessionsMember),
+        .digest = sha256_bytes(contents),
+    });
+  }
+  if (manifest) {
+    archive_integrity_manifest updated;
+    updated.members = std::move(updated_digests);
+    std::ranges::sort(updated.members, {}, &archive_member_digest::path);
+    updated.root = compute_integrity_root(updated.members);
+    writer->add_file_bytes(kIntegrityManifestName,
+                           serialize_integrity_manifest(updated));
+  }
+  writer->finish();
+}
+
+auto extract_grouped_members(const ArchiveRewrite &paths,
+                             const std::vector<std::string> &members)
+    -> std::unordered_map<std::string, std::string> {
+  fs::create_directories(paths.directory);
+  const std::unordered_set<std::string> wanted(members.begin(), members.end());
+  if (wanted.size() != members.size()) {
+    throw std::runtime_error("Grouped archive members must be distinct.");
+  }
+  std::unordered_set<std::string> seen;
+  std::unordered_map<std::string, std::string> extracted;
+  tar::Reader reader{tar::FromFile{paths.input}};
+  tar::Entry entry;
+  std::array<char, kRewriteBufferBytes> buffer{};
+  while (reader.next(entry)) {
+    throw_if_interrupted();
+    if (entry.type == tar::EntryType::Directory) {
+      reader.skip_payload();
+      continue;
+    }
+    if (entry.type != tar::EntryType::Regular) {
+      throw std::runtime_error("Unsupported archive member type: " +
+                               entry.path);
+    }
+    static_cast<void>(
+        resolve_archive_entry_disk_path(paths.directory, entry.path));
+    if (!seen.insert(entry.path).second) {
+      throw std::runtime_error("Duplicate archive member: " + entry.path);
+    }
+    if (!wanted.contains(entry.path)) {
+      reader.skip_payload();
+      continue;
+    }
+    const auto path =
+        (paths.directory / ("group-input-" + std::to_string(extracted.size())))
+            .string();
     std::ofstream output(path, std::ios::binary);
     if (!output) {
-      throw std::runtime_error("Cannot stage archive member: " + entry.path);
+      throw std::runtime_error("Cannot stage grouped member: " + entry.path);
     }
     for (;;) {
       const auto count =
@@ -197,174 +534,177 @@ auto stage_tar_members(const std::string &archive, const fs::path &directory)
       }
       output.write(buffer.data(), static_cast<std::streamsize>(count));
       if (!output) {
-        throw std::runtime_error("Cannot write archive member: " + entry.path);
+        throw std::runtime_error("Cannot write grouped member: " + entry.path);
       }
     }
     output.close();
     if (!output) {
-      throw std::runtime_error("Cannot close archive member: " + entry.path);
+      throw std::runtime_error("Cannot close grouped member: " + entry.path);
     }
-    sources.push_back({
-        .archive_path = entry.path,
-        .disk_path = path.string(),
-        .contents = {},
-        .from_memory = false,
-    });
+    extracted.emplace(entry.path, path);
   }
-  return sources;
+  if (extracted.size() != wanted.size()) {
+    throw std::runtime_error("Grouped archive is missing a required member.");
+  }
+  return extracted;
 }
 
-auto find_source(std::vector<tar_archive_source> &sources,
-                 const std::string &name) -> tar_archive_source & {
-  const auto source = std::ranges::find_if(
-      sources, [&](const auto &item) { return item.archive_path == name; });
-  if (source != sources.end()) {
-    return *source;
+template <typename Rewrite>
+void rewrite_grouped_members(const ArchiveRewrite &paths,
+                             const std::vector<std::string> &members,
+                             const Rewrite &rewrite) {
+  const auto extracted = extract_grouped_members(paths, members);
+  std::unordered_map<std::string, std::string> replacements;
+  for (std::size_t index = 0; index < members.size(); ++index) {
+    const auto &name = members.at(index);
+    const ArchiveRewrite nested{
+        .input = extracted.at(name),
+        .output = (paths.directory / ("group-output-" + std::to_string(index)))
+                      .string(),
+        .directory = paths.directory / ("nested-" + std::to_string(index)),
+    };
+    rewrite(name, nested);
+    replacements.emplace(name, nested.output);
   }
-  throw std::runtime_error("Archive is missing member: " + name);
-}
-
-auto read_staged_member(const tar_archive_source &source) -> std::string {
-  constexpr std::uintmax_t kMaxMetadataBytes =
-      std::uintmax_t{16} * 1024U * 1024U;
-  if (fs::file_size(source.disk_path) > kMaxMetadataBytes) {
-    throw std::runtime_error("Archive metadata is too large: " +
-                             source.archive_path);
-  }
-  std::ifstream input(source.disk_path, std::ios::binary);
-  if (!input) {
-    throw std::runtime_error("Cannot read staged member: " +
-                             source.archive_path);
-  }
-  std::string bytes{std::istreambuf_iterator<char>(input),
-                    std::istreambuf_iterator<char>()};
-  if (input.bad()) {
-    throw std::runtime_error("Cannot read staged member: " +
-                             source.archive_path);
-  }
-  return bytes;
-}
-
-auto verify_staged_manifest(std::vector<tar_archive_source> &sources) -> bool {
-  for (const auto &source : sources) {
-    if (source.archive_path != kIntegrityManifestName) {
-      continue;
-    }
-    const auto manifest = parse_integrity_manifest(read_staged_member(source));
-    if (manifest.members.size() + 1 != sources.size()) {
-      throw std::runtime_error("Archive integrity member count differs.");
-    }
-    for (const auto &member : manifest.members) {
-      const auto &staged = find_source(sources, member.path);
-      if (sha256_file(staged.disk_path) != member.digest) {
-        throw std::runtime_error("Archive integrity mismatch for " +
-                                 member.path);
-      }
-    }
-    return true;
-  }
-  return false;
-}
-
-struct ArchiveRewrite {
-  std::string input;
-  std::string output;
-  fs::path directory;
-};
-
-// Restages an archive, applies `edit` to its members and writes the result with
-// a refreshed integrity manifest.
-template <typename Edit>
-void rewrite_archive(const ArchiveRewrite &paths, const Edit &edit) {
-  auto sources = stage_tar_members(paths.input, paths.directory);
-  const bool has_integrity = verify_staged_manifest(sources);
-  edit(sources);
-  if (has_integrity) {
-    append_integrity_manifest_to_sources(sources);
-  }
-  create_tar_archive_from_sources(paths.output, sources);
-}
-
-void replace_member_note(std::vector<tar_archive_source> &sources,
-                         const std::string &note) {
-  auto &source = find_source(sources, "cp.bin");
-  const std::string bytes = read_staged_member(source);
-  if (params_from_bytes(bytes).read_info.legacy_spring) {
-    throw std::runtime_error(
-        "Original SPRING archives require --format to store a note.");
-  }
-  source.contents = replace_compression_params_note(bytes, note);
-  source.from_memory = true;
+  stream_rewrite_single(paths, std::nullopt, nullptr, false, false, false,
+                        nullptr, false, &replacements, false);
 }
 
 using AccessionChanges = std::unordered_map<std::string, sra_accession_set>;
 
-void apply_member_metadata(std::vector<tar_archive_source> &sources,
-                           const std::optional<std::string> &note,
-                           const sra_accession_set *accessions) {
-  if (note) {
-    replace_member_note(sources, *note);
+auto stored_group_members(const bundle_manifest &manifest)
+    -> std::vector<std::string> {
+  std::vector<std::string> members{manifest.read_archive_name};
+  if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
+    members.push_back(manifest.read3_archive_name);
   }
-  if (accessions == nullptr) {
-    return;
+  if (manifest.has_index) {
+    members.push_back(manifest.index_archive_name);
   }
-  const std::string name(kSraAccessionsMember);
-  const auto found =
-      std::ranges::find(sources, name, &tar_archive_source::archive_path);
-  if (found == sources.end()) {
-    sources.push_back({
-        .archive_path = name,
-        .disk_path = {},
-        .contents = serialize_sra_accessions(*accessions),
-        .from_memory = true,
-    });
-  } else {
-    found->contents = serialize_sra_accessions(*accessions);
-    found->from_memory = true;
-  }
+  return members;
 }
 
 void rewrite_metadata_archive(const ArchiveRewrite &paths,
                               const std::optional<std::string> &note,
-                              const AccessionChanges &accessions) {
-  rewrite_archive(paths, [&](std::vector<tar_archive_source> &sources) {
-    const bool grouped = std::ranges::any_of(sources, [](const auto &source) {
-      return source.archive_path == kBundleManifestName;
-    });
-    if (!grouped) {
-      const auto found = accessions.find("");
-      apply_member_metadata(
-          sources, note, found == accessions.end() ? nullptr : &found->second);
-      return;
-    }
-    const auto manifest = read_bundle_manifest_from_string(
-        read_staged_member(find_source(sources, kBundleManifestName)));
-    std::vector<std::string> members{manifest.read_archive_name};
-    if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
-      members.push_back(manifest.read3_archive_name);
-    }
-    if (manifest.has_index) {
-      members.push_back(manifest.index_archive_name);
-    }
-    for (std::size_t index = 0; index < members.size(); ++index) {
-      const auto found = accessions.find(members.at(index));
-      if (!note && found == accessions.end()) {
-        continue;
-      }
-      auto &source = find_source(sources, members.at(index));
-      const ArchiveRewrite member{
-          .input = source.disk_path,
-          .output =
-              (paths.directory / ("updated-" + std::to_string(index))).string(),
-          .directory = paths.directory / ("nested-" + std::to_string(index)),
-      };
-      rewrite_archive(member, [&](std::vector<tar_archive_source> &nested) {
-        apply_member_metadata(
-            nested, note, found == accessions.end() ? nullptr : &found->second);
+                              const AccessionChanges &accessions,
+                              const UpgradeLayout &source) {
+  if (!source.manifest) {
+    const auto found = accessions.find("");
+    stream_rewrite_single(paths, note,
+                          found == accessions.end() ? nullptr : &found->second,
+                          false, false);
+    return;
+  }
+  auto members = stored_group_members(*source.manifest);
+  if (!note) {
+    std::erase_if(members,
+                  [&](const auto &name) { return !accessions.contains(name); });
+  }
+  rewrite_grouped_members(
+      paths, members,
+      [&](const std::string &name, const ArchiveRewrite &nested) {
+        const auto found = accessions.find(name);
+        stream_rewrite_single(
+            nested, note, found == accessions.end() ? nullptr : &found->second,
+            false, false);
       });
-      source.disk_path = member.output;
-    }
-  });
+}
+
+void verify_unchanged_note_archive(const std::string &archive,
+                                   const fs::path &directory,
+                                   const UpgradeLayout &source) {
+  if (!source.manifest) {
+    stream_rewrite_single(
+        {.input = archive, .output = {}, .directory = directory}, std::nullopt,
+        nullptr, false, false);
+    return;
+  }
+  const ArchiveRewrite outer{
+      .input = archive,
+      .output = {},
+      .directory = directory,
+  };
+  const auto members = stored_group_members(*source.manifest);
+  const auto extracted = extract_grouped_members(outer, members);
+  stream_rewrite_single(outer, std::nullopt, nullptr, false, false, false,
+                        nullptr, false, nullptr, false);
+  for (std::size_t index = 0; index < members.size(); ++index) {
+    stream_rewrite_single(
+        {
+            .input = extracted.at(members.at(index)),
+            .output = {},
+            .directory = directory / ("nested-" + std::to_string(index)),
+        },
+        std::nullopt, nullptr, false, false);
+  }
+}
+
+void rewrite_stripped_archive(const ArchiveRewrite &paths,
+                              const UpdateOptions &options,
+                              const AccessionChanges &accessions,
+                              const UpgradeLayout &source) {
+  if (!source.manifest) {
+    const auto found = accessions.find("");
+    stream_rewrite_single(paths, options.note,
+                          found == accessions.end() ? nullptr : &found->second,
+                          options.strip_ids, options.strip_quality,
+                          options.strip_quality &&
+                              source.reads.read_info.archive_format_version ==
+                                  ARCHIVE_FORMAT_VERSION_V3);
+    return;
+  }
+  const auto &manifest = *source.manifest;
+  const auto members = stored_group_members(manifest);
+  rewrite_grouped_members(
+      paths, members,
+      [&](const std::string &name, const ArchiveRewrite &nested) {
+        const auto found = accessions.find(name);
+        const compression_params *cp = &source.reads;
+        if (source.read3 && name == manifest.read3_archive_name) {
+          cp = &*source.read3;
+        } else if (source.index && name == manifest.index_archive_name) {
+          cp = &*source.index;
+        }
+        stream_rewrite_single(
+            nested, options.note,
+            found == accessions.end() ? nullptr : &found->second,
+            options.strip_ids, options.strip_quality,
+            options.strip_quality && cp->read_info.archive_format_version ==
+                                         ARCHIVE_FORMAT_VERSION_V3);
+      });
+}
+
+void rewrite_quality_archive(const ArchiveRewrite &paths,
+                             const UpdateOptions &options,
+                             const AccessionChanges &accessions,
+                             const UpgradeLayout &source,
+                             const compression_params::QualityConfig &quality) {
+  const auto rewrite_member = [&](const std::string &name,
+                                  const ArchiveRewrite &nested,
+                                  const compression_params &cp) {
+    const auto found = accessions.find(name);
+    stream_rewrite_single(
+        nested, options.note,
+        found == accessions.end() ? nullptr : &found->second, false, false,
+        cp.read_info.archive_format_version == ARCHIVE_FORMAT_VERSION_V3,
+        &quality, cp.encoding.long_flag);
+  };
+  if (!source.manifest) {
+    rewrite_member("", paths, source.reads);
+    return;
+  }
+  const auto &manifest = *source.manifest;
+  rewrite_grouped_members(
+      paths, stored_group_members(manifest),
+      [&](const std::string &name, const ArchiveRewrite &nested) {
+        const compression_params *cp = &source.reads;
+        if (source.read3 && name == manifest.read3_archive_name) {
+          cp = &*source.read3;
+        } else if (source.index && name == manifest.index_archive_name) {
+          cp = &*source.index;
+        }
+        rewrite_member(name, nested, *cp);
+      });
 }
 
 void inspect_upgrade_layout(const std::string &path, UpgradeLayout &layout,
@@ -891,6 +1231,15 @@ auto has_compression_setting_request(const UpdateOptions &options) -> bool {
          options.strip_quality || !options.quality_options.empty();
 }
 
+auto note_needs_update(const UpdateOptions &options,
+                       const UpgradeLayout &source) -> bool {
+  return options.note &&
+         std::ranges::any_of(source.lanes, [&](const auto &lane) {
+           return lane.params.read_info.legacy_spring ||
+                  lane.params.read_info.note != *options.note;
+         });
+}
+
 auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
                  bool force_format, bool accessions_changed) -> UpdatePlan {
   UpdatePlan plan;
@@ -903,11 +1252,7 @@ auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
        options.compression_level != source.reads.encoding.compression_level) ||
       removes_stored_data(options, source);
   if (options.format && !plan.format_changed) {
-    const bool note_changed =
-        options.note &&
-        std::ranges::any_of(source.lanes, [&](const auto &lane) {
-          return lane.params.read_info.note != *options.note;
-        });
+    const bool note_changed = note_needs_update(options, source);
     if (!plan.recompress && !note_changed && !accessions_changed) {
       if (options.note || options.accession_number ||
           has_compression_setting_request(options)) {
@@ -933,12 +1278,90 @@ auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
   return plan;
 }
 
+auto can_strip_streams(const UpdateOptions &options,
+                       const UpgradeLayout &source, const UpdatePlan &plan,
+                       const UpdateStaging &staging) -> bool {
+  const bool supported =
+      std::ranges::all_of(source.lanes, [&](const auto &lane) {
+        const auto &cp = lane.params;
+        return (cp.read_info.archive_format_version ==
+                    ARCHIVE_FORMAT_VERSION_V2 ||
+                cp.read_info.archive_format_version ==
+                    ARCHIVE_FORMAT_VERSION_V3) &&
+               !cp.encoding.cb_prefix_stripped &&
+               !cp.encoding.poly_at_stripped &&
+               !cp.encoding.atac_adapter_stripped &&
+               !cp.encoding.bisulfite_ternary &&
+               !cp.encoding.index_id_suffix_reconstructed;
+      });
+  const bool otherwise_supported =
+      supported && !plan.format_changed && !plan.quality_changed &&
+      !(options.strip_order && source.reads.encoding.preserve_order) &&
+      (!options.level_explicit ||
+       options.compression_level == source.reads.encoding.compression_level) &&
+      removes_stored_data(options, source);
+  if (!otherwise_supported || !options.strip_ids ||
+      std::ranges::none_of(source.lanes, [](const auto &lane) {
+        return lane.params.read_info.archive_format_version ==
+               ARCHIVE_FORMAT_VERSION_V3;
+      })) {
+    return otherwise_supported;
+  }
+  const std::vector<std::string> formats{"format_1.bsc", "format_2.bsc"};
+  if (!source.manifest) {
+    return read_files_from_tar_memory(staging.snapshot, formats).empty();
+  }
+  const auto &manifest = *source.manifest;
+  std::unordered_map<std::string, std::vector<std::string>> targets;
+  targets.emplace(manifest.read_archive_name, formats);
+  if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
+    targets.emplace(manifest.read3_archive_name, formats);
+  }
+  if (manifest.has_index) {
+    targets.emplace(manifest.index_archive_name, formats);
+  }
+  return read_files_from_nested_tars(staging.snapshot, {}, targets).empty();
+}
+
+auto can_requantize_quality(const UpdateOptions &options,
+                            const UpgradeLayout &source, const UpdatePlan &plan)
+    -> bool {
+  const bool supported =
+      std::ranges::all_of(source.lanes, [&](const auto &lane) {
+        const auto &cp = lane.params;
+        const int block_size = cp.encoding.long_flag
+                                   ? cp.encoding.num_reads_per_block_long
+                                   : cp.encoding.num_reads_per_block;
+        return (cp.read_info.archive_format_version ==
+                    ARCHIVE_FORMAT_VERSION_V2 ||
+                cp.read_info.archive_format_version ==
+                    ARCHIVE_FORMAT_VERSION_V3) &&
+               cp.encoding.preserve_quality && cp.quality != plan.quality &&
+               cp.read_info.max_readlen > 0 && block_size > 0 &&
+               static_cast<std::uint64_t>(cp.read_info.max_readlen) *
+                       std::min(
+                           static_cast<std::uint64_t>(cp.read_info.num_reads),
+                           static_cast<std::uint64_t>(block_size)) <=
+                   kMaxSelectiveQualityBytes &&
+               !cp.encoding.cb_prefix_stripped &&
+               !cp.encoding.poly_at_stripped &&
+               !cp.encoding.atac_adapter_stripped &&
+               !cp.encoding.bisulfite_ternary &&
+               !cp.encoding.index_id_suffix_reconstructed;
+      });
+  return supported && !plan.format_changed && plan.quality_changed &&
+         (plan.quality.ill_bin_flag || plan.quality.bin_thr_flag) &&
+         !options.strip_ids && !options.strip_quality && !options.strip_order &&
+         (!options.level_explicit ||
+          options.compression_level == source.reads.encoding.compression_level);
+}
+
 // Handles requests that need neither recompression nor a note change.
 void finish_without_changes(const UpdateOptions &options,
                             const UpdateStaging &staging,
                             UpgradeWorkspace &output_workspace) {
-  const bool setting_requested =
-      options.accession_number || has_compression_setting_request(options);
+  const bool setting_requested = options.note || options.accession_number ||
+                                 has_compression_setting_request(options);
   if (!options.audit && !setting_requested) {
     throw std::runtime_error("No archive update was requested.");
   }
@@ -957,6 +1380,7 @@ void finish_without_changes(const UpdateOptions &options,
 
 void publish_metadata_update(const UpdateOptions &options,
                              const AccessionChanges &accessions,
+                             const UpgradeLayout &source,
                              const UpdateStaging &staging,
                              const fs::path &work_dir,
                              UpgradeWorkspace &output_workspace) {
@@ -969,7 +1393,7 @@ void publish_metadata_update(const UpdateOptions &options,
           .output = staging.candidate,
           .directory = work_dir / "metadata",
       },
-      options.note, accessions);
+      options.note, accessions, source);
   UpgradeLayout updated;
   inspect_upgrade_layout(staging.candidate, updated, false);
   if (options.note && std::ranges::any_of(updated.lanes, [&](const auto &lane) {
@@ -1124,12 +1548,79 @@ auto make_verification_lanes(const UpdateOptions &options,
   return lanes;
 }
 
-void verify_recompressed_archive(const UpdateOptions &options,
-                                 const UpgradeLayout &source,
-                                 const UpdatePlan &plan,
-                                 const string_list &staged,
-                                 const UpdateStaging &staging,
-                                 const fs::path &work_dir) {
+void verify_streamed_records(const UpdateOptions &options,
+                             const UpdateStaging &staging,
+                             const UpdatePlan &plan) {
+  SpringReader before(staging.snapshot, options.num_threads);
+  SpringReader after(staging.candidate, options.num_threads);
+  const auto &source_cp = before.params();
+  const auto &output_cp = after.params();
+  if (before.paired_end() != after.paired_end()) {
+    throw std::runtime_error("Updated archive pairing differs.");
+  }
+  const auto streams = before.paired_end() ? std::size_t{2} : std::size_t{1};
+  for (std::size_t stream = 0; stream < streams; ++stream) {
+    if (source_cp.encoding.use_crlf_by_stream.at(stream) !=
+            output_cp.encoding.use_crlf_by_stream.at(stream) ||
+        source_cp.read_info.quality_header_has_id_by_stream.at(stream) !=
+            output_cp.read_info.quality_header_has_id_by_stream.at(stream)) {
+      throw std::runtime_error("Updated archive text formatting differs.");
+    }
+  }
+  std::array<ReadRecord, 2> original;
+  std::array<ReadRecord, 2> updated;
+  quality_byte_mapping quality_mapping{};
+  if (plan.quality_changed) {
+    if (plan.quality.ill_bin_flag) {
+      generate_illumina_binning_table(quality_mapping.data());
+    } else {
+      generate_binary_binning_table(
+          quality_mapping.data(), plan.quality.bin_thr_thr,
+          plan.quality.bin_thr_high, plan.quality.bin_thr_low);
+    }
+  }
+  for (;;) {
+    throw_if_interrupted();
+    const bool has_original = before.paired_end()
+                                  ? before.next(original.at(0), original.at(1))
+                                  : before.next(original.at(0));
+    const bool has_updated = after.paired_end()
+                                 ? after.next(updated.at(0), updated.at(1))
+                                 : after.next(updated.at(0));
+    if (has_original != has_updated) {
+      throw std::runtime_error("Source and candidate record counts differ.");
+    }
+    if (!has_original) {
+      break;
+    }
+    for (std::size_t stream = 0; stream < streams; ++stream) {
+      auto &left = original.at(stream);
+      const auto &right = updated.at(stream);
+      if (plan.quality_changed) {
+        quantize_quality(&left.quality, 1, quality_mapping.data());
+      }
+      if (left.sequence != right.sequence ||
+          (source_cp.encoding.preserve_id && !options.strip_ids &&
+           left.id != right.id) ||
+          (source_cp.encoding.preserve_quality && !options.strip_quality &&
+           left.quality != right.quality) ||
+          left.id.empty() != right.id.empty() ||
+          (!left.id.empty() && left.id.front() != right.id.front())) {
+        throw std::runtime_error("Updated archive records differ.");
+      }
+    }
+  }
+  if (before.verify_digests().mismatch || after.verify_digests().mismatch) {
+    throw std::runtime_error(
+        "Updated archive record digest verification failed.");
+  }
+}
+
+void verify_updated_archive(const UpdateOptions &options,
+                            const UpgradeLayout &source, const UpdatePlan &plan,
+                            const string_list &staged,
+                            const UpdateStaging &staging,
+                            const fs::path &work_dir, bool stream_records) {
   UpgradeLayout upgraded;
   inspect_upgrade_layout(staging.candidate, upgraded);
   if (!plan.format_changed) {
@@ -1159,6 +1650,10 @@ void verify_recompressed_archive(const UpdateOptions &options,
   }
   if (options.audit) {
     audit_for_upgrade(staging.candidate, options.num_threads, "Output");
+  }
+  if (stream_records) {
+    verify_streamed_records(options, staging, plan);
+    return;
   }
   const DecodedRecords decoded{
       .source = staged,
@@ -1208,10 +1703,14 @@ void update_impl(const UpdateOptions &options, bool force_format) {
       plan_update(options, source, force_format, !accessions.empty());
   apply_accession_changes(source, accessions);
   if (!plan.recompress) {
-    if (options.note || !accessions.empty()) {
-      publish_metadata_update(options, accessions, staging, workspace.path(),
-                              output_workspace);
+    if (note_needs_update(options, source) || !accessions.empty()) {
+      publish_metadata_update(options, accessions, source, staging,
+                              workspace.path(), output_workspace);
     } else {
+      if (options.note) {
+        verify_unchanged_note_archive(
+            staging.snapshot, workspace.path() / "unchanged-note", source);
+      }
       finish_without_changes(options, staging, output_workspace);
     }
     return;
@@ -1224,13 +1723,41 @@ void update_impl(const UpdateOptions &options, bool force_format) {
     inspect_upgrade_layout(staging.snapshot, aligned_source, true);
   }
   const string_list staged = stage_paths(source, workspace.path(), "source-");
-  decompress({staging.snapshot}, staged, options.num_threads, options.verbosity,
-             true, true);
-  const CompressOptions compression = make_compress_options(
-      options, source, plan, staged, staging, workspace.path());
-  compress(compression);
-  verify_recompressed_archive(options, source, plan, staged, staging,
-                              workspace.path());
+  const bool strip_streams = can_strip_streams(options, source, plan, staging);
+  const bool requantize_quality = can_requantize_quality(options, source, plan);
+  const bool selective = strip_streams || requantize_quality;
+  const bool stream_records =
+      selective && !source.manifest && source.reads.encoding.preserve_order &&
+      !source.reads.encoding.fasta_mode &&
+      source.reads.read_info.archive_format_version ==
+          ARCHIVE_FORMAT_VERSION_V2 &&
+      fs::file_size(staging.snapshot) <= kStreamingArchiveLimit;
+  if (!stream_records) {
+    decompress({staging.snapshot}, staged, options.num_threads,
+               options.verbosity, true, true);
+  }
+  if (selective) {
+    if (options.route_explicit) {
+      std::cerr << "Warning: --compression-route has no effect on selective "
+                   "updates.\n";
+    }
+    const ArchiveRewrite paths{
+        .input = staging.snapshot,
+        .output = staging.candidate,
+        .directory = workspace.path() / "selective",
+    };
+    if (strip_streams) {
+      rewrite_stripped_archive(paths, options, accessions, source);
+    } else {
+      rewrite_quality_archive(paths, options, accessions, source, plan.quality);
+    }
+  } else {
+    const CompressOptions compression = make_compress_options(
+        options, source, plan, staged, staging, workspace.path());
+    compress(compression);
+  }
+  verify_updated_archive(options, source, plan, staged, staging,
+                         workspace.path(), stream_records);
   publish_if_source_unchanged(options, staging, output_workspace);
   std::cout << "Update verified and published: " << staging.target.path << '\n';
 }

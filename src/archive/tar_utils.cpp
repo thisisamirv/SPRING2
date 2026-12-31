@@ -426,6 +426,25 @@ void Writer::add_file_bytes(std::string_view archive_path,
                    [&] { write_raw(contents.data(), contents.size()); });
 }
 
+void Writer::add_file_source(std::string_view archive_path, uint64_t size,
+                             const ByteSource &source) {
+  write_file_entry(archive_path, size, [&] {
+    std::vector<char> buffer(kFileCopyBufferBytes);
+    uint64_t remaining = size;
+    while (remaining > 0) {
+      const auto requested = static_cast<std::size_t>(
+          std::min<uint64_t>(remaining, buffer.size()));
+      const auto count = source(buffer.data(), requested);
+      if (count == 0 || count > requested) {
+        throw std::runtime_error("Invalid or truncated tar input for '" +
+                                 std::string(archive_path) + "'.");
+      }
+      write_raw(buffer.data(), count);
+      remaining -= count;
+    }
+  });
+}
+
 void Writer::add_file_path(std::string_view archive_path,
                            const std::string &disk_path) {
   std::error_code ec;

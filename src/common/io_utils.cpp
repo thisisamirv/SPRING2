@@ -2063,8 +2063,8 @@ auto bsc_compress_bytes(const std::vector<char> &input_bytes)
   return output_bytes;
 }
 
-auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
-    -> std::vector<char> {
+auto bsc_decompress_bytes(const std::vector<char> &input_bytes,
+                          std::size_t max_output_bytes) -> std::vector<char> {
   if (input_bytes.empty()) {
     return {};
   }
@@ -2171,6 +2171,9 @@ auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
         "Corrupt BSC byte stream: block count does not match archive header.");
   }
 
+  if (logical_size > max_output_bytes) {
+    throw std::runtime_error("BSC decoded data exceeds the allowed size.");
+  }
   std::vector<char> output_bytes(logical_size);
   const auto decode_block = [&](const block_descriptor &block) {
     std::vector<unsigned char> block_bytes(
@@ -2383,6 +2386,60 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
             "done: input=" +
             std::string(input_label));
   });
+}
+
+auto bsc_str_array_decompress_flat_bytes(std::string_view input_bytes,
+                                         std::string_view input_label,
+                                         uint32_t max_output_bytes)
+    -> std::string {
+  ensure_libbsc_ready();
+  std::size_t cursor = 0;
+  const std::string label(input_label);
+  const int block_count =
+      read_binary_or_throw<int>(input_bytes, cursor, "block count", label);
+  if (block_count < 0) {
+    throw std::runtime_error("Invalid BSC string-array block count: " + label);
+  }
+  std::uint64_t total = 0;
+  std::size_t parsed = 0;
+  while (cursor < input_bytes.size()) {
+    const auto record_size = read_binary_or_throw<signed char>(
+        input_bytes, cursor, "record size", label);
+    const auto context = read_binary_or_throw<signed char>(
+        input_bytes, cursor, "sorting context", label);
+    if (record_size < 1 ||
+        (context != LIBBSC_CONTEXTS_FOLLOWING &&
+         context != LIBBSC_CONTEXTS_PRECEDING) ||
+        input_bytes.size() - cursor < LIBBSC_HEADER_SIZE) {
+      throw std::runtime_error("Invalid BSC string-array block header: " +
+                               label);
+    }
+    int block_size = 0;
+    int data_size = 0;
+    if (bsc_block_info(
+            unsigned_byte_ptr(std::span(input_bytes).subspan(cursor).data()),
+            LIBBSC_HEADER_SIZE, &block_size, &data_size) != LIBBSC_NO_ERROR ||
+        block_size < LIBBSC_HEADER_SIZE || data_size < 0 ||
+        static_cast<std::size_t>(block_size) > input_bytes.size() - cursor) {
+      throw std::runtime_error("Invalid BSC string-array block sizes: " +
+                               label);
+    }
+    total += static_cast<std::uint64_t>(data_size);
+    if (total > max_output_bytes) {
+      throw std::runtime_error(
+          "BSC string-array data exceeds the allowed size.");
+    }
+    cursor += static_cast<std::size_t>(block_size);
+    ++parsed;
+  }
+  if (std::cmp_not_equal(parsed, block_count)) {
+    throw std::runtime_error("BSC string-array block count differs: " + label);
+  }
+  auto length = static_cast<uint32_t>(total);
+  std::string decoded;
+  safe_bsc_str_array_decompress_bytes(input_bytes, input_label, &decoded, 1,
+                                      &length);
+  return decoded;
 }
 
 namespace {

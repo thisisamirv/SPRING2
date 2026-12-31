@@ -221,8 +221,18 @@ TEST_CASE("Invalid short-read control streams fail audit") {
       .r1_use_crlf = false,
       .r2_use_crlf = false,
   });
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "-o",
+      archive,
+      "-t",
+      "1",
+  });
   const auto original = spring::read_all_files_from_tar_memory(archive);
   for (const auto &[member, error] : std::array{
            std::pair{"read_flag.txt.0.bsc", "invalid read flag"},
@@ -292,11 +302,16 @@ TEST_CASE("Archive Integrity Verification Test") {
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c", "-a", "--R1", input_fastq, "-o",
-      archive_sp,      "-t", "1",};
+      archive_sp,      "-t", "1",
+  };
   run_spring(compress_cmd);
 
-  const std::vector<std::string> audit_cmd{spring_binary(), "-p", "-a",
-                                           archive_sp,};
+  const std::vector<std::string> audit_cmd{
+      spring_binary(),
+      "-p",
+      "-a",
+      archive_sp,
+  };
   run_spring(audit_cmd);
 
   const std::string corrupt_dir = test_dir + "/corrupt_work";
@@ -315,8 +330,12 @@ TEST_CASE("Archive Integrity Verification Test") {
           0);
 
   const std::string audit_log = test_dir + "/corrupt_audit.log";
-  const std::vector<std::string> audit_corrupt_cmd{spring_binary(), "-p", "-a",
-                                                   corrupted_sp,};
+  const std::vector<std::string> audit_corrupt_cmd{
+      spring_binary(),
+      "-p",
+      "-a",
+      corrupted_sp,
+  };
   const int ret = system_status(audit_corrupt_cmd, audit_log);
 
   bool audit_detected_corruption = (ret != 0);
@@ -353,8 +372,18 @@ TEST_CASE("Failed decompression preserves existing output files") {
       .r1_use_crlf = false,
       .r2_use_crlf = false,
   });
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "-o",
+      archive,
+      "-t",
+      "1",
+  });
 
   auto members = spring::read_all_files_from_tar_memory(archive);
   corrupt_sequence_digest(members);
@@ -433,8 +462,20 @@ TEST_CASE("Grouped decompression preserves all outputs on later failure") {
       .r2_use_crlf = false,
   });
   create_dummy_fastq(i1, kIntegrityRecords);
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "--I1", i1, "-o",
-              archive, "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "--I1",
+      i1,
+      "-o",
+      archive,
+      "-t",
+      "1",
+  });
   auto outer = spring::read_all_files_from_tar_memory(archive);
   REQUIRE(outer.contains("bundle.meta"));
   const auto manifest =
@@ -480,13 +521,33 @@ TEST_CASE(
   constexpr int kLayoutReadLength = 150;
   create_custom_fastq(input_fastq, kLayoutRecords, false, false,
                       kLayoutReadLength);
-  run_spring({spring_binary(), "-c", "--R1", input_fastq, "-o", archive_path,
-              "-t", "4", "-q", "lossless",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      input_fastq,
+      "-o",
+      archive_path,
+      "-t",
+      "4",
+      "-q",
+      "lossless",
+  });
   constexpr int kLongReadLength = 700;
   create_custom_fastq(long_input_fastq, kLongReadFixtureRecords, false, false,
                       kLongReadLength);
-  run_spring({spring_binary(), "-c", "--R1", long_input_fastq, "-o",
-              long_archive_path, "-t", "4", "-q", "lossless",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      long_input_fastq,
+      "-o",
+      long_archive_path,
+      "-t",
+      "4",
+      "-q",
+      "lossless",
+  });
 
   CHECK_NOTHROW(decompress({archive_path}, {output_one_thread}, 1));
   CHECK_NOTHROW(decompress({archive_path}, {output_two_threads}, 2));
@@ -544,8 +605,8 @@ TEST_CASE("Corrupt long-read archive reports a normal decompression error") {
                       kCorruptLongReadLength);
 
   const std::vector<std::string> compress_cmd{
-      spring_binary(), "-c", "--R1", input_fastq, "-o",
-      archive_path,    "-t", "1",};
+      spring_binary(), "-c", "--R1", input_fastq, "-o", archive_path, "-t", "1",
+  };
   run_spring(compress_cmd);
 
   fs::create_directories(corrupt_dir);
@@ -565,7 +626,8 @@ TEST_CASE("Corrupt long-read archive reports a normal decompression error") {
   fs::rename(fs::path(corrupt_dir) / "_repack_tmp.tar", corrupted_archive);
 
   const std::vector<std::string> decompress_cmd{
-      spring_binary(), "-d", "-i", corrupted_archive, "-o", output_fastq,};
+      spring_binary(), "-d", "-i", corrupted_archive, "-o", output_fastq,
+  };
   CHECK(system_status(decompress_cmd, decompress_log) != 0);
 
   const std::string output = read_file_binary(decompress_log);
@@ -588,8 +650,8 @@ TEST_CASE("Preview and SpringReader reject truncated metadata") {
   create_dummy_fastq(input_fastq, kTruncatedMetadataRecords);
 
   const std::vector<std::string> compress_cmd{
-      spring_binary(), "-c", "--R1", input_fastq, "-o",
-      archive_path,    "-t", "1",};
+      spring_binary(), "-c", "--R1", input_fastq, "-o", archive_path, "-t", "1",
+  };
   run_spring(compress_cmd);
 
   fs::create_directories(corrupt_dir);
@@ -607,8 +669,11 @@ TEST_CASE("Preview and SpringReader reject truncated metadata") {
           0);
   fs::rename(fs::path(corrupt_dir) / "_repack_tmp.tar", corrupted_archive);
 
-  const std::vector<std::string> preview_cmd{spring_binary(), "-p",
-                                             corrupted_archive,};
+  const std::vector<std::string> preview_cmd{
+      spring_binary(),
+      "-p",
+      corrupted_archive,
+  };
   CHECK(system_status(preview_cmd, preview_log) != 0);
   CHECK_THROWS_AS((void)SpringReader(corrupted_archive, 1), std::runtime_error);
 
@@ -631,17 +696,37 @@ TEST_CASE("Decompression rejects colliding output paths") {
   create_dummy_fastq(r1_fastq, kCollisionRecords);
   create_dummy_fastq(r2_fastq, kCollisionRecords);
 
-  run_spring({spring_binary(), "-c", "--R1", r1_fastq, "--R2", r2_fastq, "-o",
-              paired_archive, "-t", "1",});
-  run_spring({spring_binary(), "-c", "--R1", r1_fastq, "-o", single_archive,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "--R2",
+      r2_fastq,
+      "-o",
+      paired_archive,
+      "-t",
+      "1",
+  });
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1_fastq,
+      "-o",
+      single_archive,
+      "-t",
+      "1",
+  });
 
   const std::vector<std::string> duplicate_cmd{
       spring_binary(),  "-d", "-i", paired_archive, "-o", duplicate_output,
-      duplicate_output, "-t", "1",};
+      duplicate_output, "-t", "1",
+  };
   const std::vector<std::string> overwrite_cmd{
       spring_binary(), "-d", "-i", single_archive, "-o",
-      single_archive,  "-t", "1",};
+      single_archive,  "-t", "1",
+  };
 
   CHECK(system_status(duplicate_cmd, duplicate_log) != 0);
   CHECK(system_status(overwrite_cmd, overwrite_log) != 0);
@@ -660,7 +745,8 @@ TEST_CASE("Compression rejects archive paths that overwrite inputs") {
   create_dummy_fastq(input_fastq, kOverwriteRecords);
 
   const std::vector<std::string> compress_cmd{
-      spring_binary(), "-c", "--R1", input_fastq, "-o", input_fastq, "-t", "1",};
+      spring_binary(), "-c", "--R1", input_fastq, "-o", input_fastq, "-t", "1",
+  };
   CHECK(system_status(compress_cmd, collision_log) != 0);
 
   const std::string log_output = read_file_binary(collision_log);

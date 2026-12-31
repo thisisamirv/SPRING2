@@ -67,11 +67,13 @@ TEST_CASE("Multi-thread compression compatibility") {
         "-o",
         archive_sp,
         "-t",
-        std::to_string(compress_threads),};
+        std::to_string(compress_threads),
+    };
     run_spring(compress_cmd);
 
     const std::vector<std::string> decompress_cmd{
-        spring_binary(), "-d", "-i", archive_sp, "-o", output_fastq, "-t", "1",};
+        spring_binary(), "-d", "-i", archive_sp, "-o", output_fastq, "-t", "1",
+    };
     run_spring(decompress_cmd);
   }
 
@@ -101,10 +103,12 @@ TEST_CASE("Paired FASTQ preserves per-stream plus lines and line endings") {
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c", "--R1",       r1_fastq, "--R2",
-      r2_fastq,        "-o", archive_path, "-t",     "1",};
-  const std::vector<std::string> decompress_cmd{spring_binary(), "-d", "-i",
-                                                archive_path,    "-o", out_r1,
-                                                out_r2,          "-t", "1",};
+      r2_fastq,        "-o", archive_path, "-t",     "1",
+  };
+  const std::vector<std::string> decompress_cmd{
+      spring_binary(), "-d",   "-i", archive_path, "-o",
+      out_r1,          out_r2, "-t", "1",
+  };
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
@@ -138,10 +142,11 @@ TEST_CASE("Late overlength read escalates sampled short input into long mode") {
   });
 
   const std::vector<std::string> compress_cmd{
-      spring_binary(), "-c", "--R1", input_fastq, "-o",
-      archive_path,    "-t", "1",};
+      spring_binary(), "-c", "--R1", input_fastq, "-o", archive_path, "-t", "1",
+  };
   const std::vector<std::string> decompress_cmd{
-      spring_binary(), "-d", "-i", archive_path, "-o", output_fastq, "-t", "1",};
+      spring_binary(), "-d", "-i", archive_path, "-o", output_fastq, "-t", "1",
+  };
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
@@ -177,11 +182,19 @@ TEST_CASE("Late CRLF is restored without changing the sampled default") {
   });
 
   const std::vector<std::string> compress_cmd{
-      spring_binary(), "-c", "--R1", input_fastq, "-o",
-      archive_path,    "-t", "1",};
+      spring_binary(), "-c", "--R1", input_fastq, "-o", archive_path, "-t", "1",
+  };
   run_spring(compress_cmd);
-  run_spring({spring_binary(), "-d", "-i", archive_path, "-o", output_fastq,
-              "-t", "1",});
+  run_spring({
+      spring_binary(),
+      "-d",
+      "-i",
+      archive_path,
+      "-o",
+      output_fastq,
+      "-t",
+      "1",
+  });
 
   auto contents = read_files_from_tar_memory(archive_path, {"cp.bin"});
   REQUIRE(contents.contains("cp.bin"));
@@ -250,8 +263,19 @@ TEST_CASE("Irregular text formatting is restored byte for byte") {
   std::ofstream(r2, std::ios::binary) << r2_text;
 
   const std::string archive = test_dir + "/irregular.sp";
-  run_spring({spring_binary(), "-c", "--R1", r1, "--R2", r2, "-o", archive,
-              "-t", "2", "-a",});
+  run_spring({
+      spring_binary(),
+      "-c",
+      "--R1",
+      r1,
+      "--R2",
+      r2,
+      "-o",
+      archive,
+      "-t",
+      "2",
+      "-a",
+  });
   const auto members = spring::read_all_files_from_tar_memory(archive);
   spring::compression_params cp{};
   std::istringstream cp_input(members.at("cp.bin"), std::ios::binary);
@@ -369,10 +393,12 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
 
   const std::vector<std::string> compress_cmd{
       spring_binary(), "-c", "--R1",       r1_fastq, "--R2",
-      r2_fastq,        "-o", archive_path, "-t",     "1",};
-  const std::vector<std::string> decompress_cmd{spring_binary(), "-d", "-i",
-                                                archive_path,    "-o", out_r1,
-                                                out_r2,          "-t", "1",};
+      r2_fastq,        "-o", archive_path, "-t",     "1",
+  };
+  const std::vector<std::string> decompress_cmd{
+      spring_binary(), "-d",   "-i", archive_path, "-o",
+      out_r1,          out_r2, "-t", "1",
+  };
 
   run_spring(compress_cmd);
 
