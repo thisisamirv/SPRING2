@@ -10,8 +10,10 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -31,6 +33,10 @@ constexpr unsigned int kGzipBufferBytes = 1024U * 1024U;
 constexpr std::size_t kGzipReadBytes = 65536;
 constexpr std::size_t kKmerLength = 31;
 constexpr std::size_t kPrefixLength = 16;
+constexpr std::size_t kMinimumJunctionReadSupport = 3;
+constexpr std::size_t kMinimumJunctionStudies = 3;
+constexpr std::size_t kMaximumOwnerCount =
+    std::numeric_limits<std::uint64_t>::digits;
 
 struct Interval {
   std::string chrom;
@@ -38,6 +44,28 @@ struct Interval {
   std::size_t end = 0;
   bool reverse = false;
 };
+
+struct RecurrentJunction {
+  std::string id;
+  std::size_t owner = 0;
+  std::string first_exon;
+  std::string second_exon;
+};
+
+auto split_fields(std::string_view line, char separator)
+    -> std::vector<std::string_view> {
+  std::vector<std::string_view> fields;
+  std::size_t start = 0;
+  for (;;) {
+    const auto end = line.find(separator, start);
+    fields.push_back(
+        line.substr(start, end == std::string_view::npos ? end : end - start));
+    if (end == std::string_view::npos) {
+      return fields;
+    }
+    start = end + 1;
+  }
+}
 
 class GzipInput {
 public:
@@ -233,6 +261,211 @@ auto read_exons(const std::filesystem::path &path,
   return exons;
 }
 
+auto read_recount3_samples(const std::filesystem::path &path)
+    -> std::map<std::size_t, std::string> {
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("Cannot open recount3 sample cohort: " +
+                             path.string());
+  }
+  constexpr std::array<std::string_view, 4> kHeader{
+      "rail_id", "run_accession", "study_accession", "library_strategy"};
+  constexpr std::array<std::string_view, 9> kBenchmarkRuns{
+      "SRR554369",   "SRR16559779", "SRR2876096",  "ENCFF000MNC", "ENCFF312AWH",
+      "ENCFF672ONG", "ENCFF951LHO", "ENCFF774CPY", "ENCFF160WRX"};
+  constexpr std::array<std::string_view, 2> kBenchmarkStudies{"PRJNA774147",
+                                                              "PRJNA283282"};
+  std::map<std::size_t, std::string> studies_by_rail_id;
+  std::set<std::string> run_accessions;
+  std::string line;
+  bool header_seen = false;
+  while (std::getline(input, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.empty() || line.front() == '#') {
+      continue;
+    }
+    const auto fields = split_fields(line, '\t');
+    if (!header_seen) {
+      if (fields.size() != kHeader.size() ||
+          !std::ranges::equal(fields, kHeader)) {
+        throw std::runtime_error("Invalid recount3 sample cohort header");
+      }
+      header_seen = true;
+      continue;
+    }
+    if (fields.size() != kHeader.size() || fields.at(1).empty() ||
+        fields.at(2).empty() || fields.at(3) != "RNA-Seq") {
+      throw std::runtime_error("Invalid recount3 sample cohort row");
+    }
+    const auto run = fields.at(1);
+    const auto study = fields.at(2);
+    if (std::ranges::find(kBenchmarkRuns, run) != kBenchmarkRuns.end() ||
+        std::ranges::find(kBenchmarkStudies, study) !=
+            kBenchmarkStudies.end()) {
+      throw std::runtime_error(
+          "Benchmark study cannot contribute to the RNA junction panel");
+    }
+    const auto rail_id = number(fields.at(0));
+    if (!studies_by_rail_id.emplace(rail_id, std::string(study)).second ||
+        !run_accessions.emplace(run).second) {
+      throw std::runtime_error("Duplicate recount3 sample cohort entry");
+    }
+  }
+  if (!input.eof()) {
+    throw std::runtime_error("Cannot read recount3 sample cohort: " +
+                             path.string());
+  }
+  if (!header_seen || studies_by_rail_id.empty()) {
+    throw std::runtime_error("Recount3 sample cohort is empty");
+  }
+  return studies_by_rail_id;
+}
+
+auto read_recurrent_junctions(const std::filesystem::path &path,
+                              const Config &config,
+                              const std::map<std::size_t, std::string> &cohort,
+                              std::map<std::string, Interval> &intervals)
+    -> std::vector<RecurrentJunction> {
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("Cannot open recount3 junction snapshot: " +
+                             path.string());
+  }
+  constexpr std::array<std::string_view, 9> kHeader{
+      "DataSource:Type", "snaptron_id",   "chromosome",
+      "start",           "end",           "strand",
+      "samples",         "samples_count", "owner_transcript_id"};
+  std::map<std::string, std::size_t> owner_indices;
+  for (std::size_t index = 0; index < config.transcripts.size(); ++index) {
+    owner_indices.emplace(config.transcripts.at(index), index);
+  }
+
+  std::vector<RecurrentJunction> junctions;
+  std::set<std::string> snaptron_ids;
+  std::string line;
+  bool header_seen = false;
+  while (std::getline(input, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.empty() || line.front() == '#') {
+      continue;
+    }
+    const auto fields = split_fields(line, '\t');
+    if (!header_seen) {
+      if (fields.size() != kHeader.size() ||
+          !std::ranges::equal(fields, kHeader)) {
+        throw std::runtime_error("Invalid recount3 junction snapshot header");
+      }
+      header_seen = true;
+      continue;
+    }
+    if (fields.size() != kHeader.size() || fields.at(0) != "srav3h:I" ||
+        fields.at(2).empty() || (fields.at(5) != "+" && fields.at(5) != "-")) {
+      throw std::runtime_error("Invalid recount3 junction snapshot row");
+    }
+    const auto id = std::string(fields.at(1));
+    static_cast<void>(number(id));
+    if (!snaptron_ids.emplace(id).second) {
+      throw std::runtime_error("Duplicate Snaptron junction ID: " + id);
+    }
+    const auto owner = owner_indices.find(std::string(fields.at(8)));
+    if (owner == owner_indices.end()) {
+      throw std::runtime_error("Unknown transcript owner in junction " + id);
+    }
+    const auto start = number(fields.at(3));
+    const auto end = number(fields.at(4));
+    if (start == 0 || end < start) {
+      throw std::runtime_error("Invalid coordinates in Snaptron junction " +
+                               id);
+    }
+
+    std::set<std::size_t> sample_ids;
+    std::set<std::string> supporting_studies;
+    const auto sample_fields = split_fields(fields.at(6), ',');
+    for (const auto sample_field : sample_fields) {
+      if (sample_field.empty()) {
+        continue;
+      }
+      const auto colon = sample_field.find(':');
+      if (colon == std::string_view::npos || colon == 0 ||
+          colon + 1 == sample_field.size()) {
+        throw std::runtime_error(
+            "Invalid sample support for Snaptron junction " + id);
+      }
+      const auto rail_id = number(sample_field.substr(0, colon));
+      const auto coverage = number(sample_field.substr(colon + 1));
+      const auto sample = cohort.find(rail_id);
+      if (sample == cohort.end()) {
+        throw std::runtime_error(
+            "Snaptron junction references a sample outside the pinned cohort");
+      }
+      if (!sample_ids.emplace(rail_id).second) {
+        throw std::runtime_error(
+            "Duplicate sample support for Snaptron junction " + id);
+      }
+      if (coverage >= kMinimumJunctionReadSupport) {
+        supporting_studies.emplace(sample->second);
+      }
+    }
+    if (number(fields.at(7)) != sample_ids.size()) {
+      throw std::runtime_error("Snaptron sample count does not match its row");
+    }
+    if (supporting_studies.size() < kMinimumJunctionStudies) {
+      continue;
+    }
+
+    const auto owner_index = owner->second;
+    const bool reverse = fields.at(5) == "-";
+    // Snaptron start/end are 1-based inclusive intron coordinates.
+    std::string first_exon;
+    std::string second_exon;
+    if (!reverse) {
+      if (start < 16 || end > std::numeric_limits<std::size_t>::max() - 16) {
+        throw std::runtime_error("Out-of-range plus-strand junction " + id);
+      }
+      first_exon = "RECOUNT3_" + id + "_5P";
+      second_exon = "RECOUNT3_" + id + "_3P";
+      intervals.emplace(first_exon, Interval{.chrom = std::string(fields.at(2)),
+                                             .start = start - 16,
+                                             .end = start - 1});
+      intervals.emplace(second_exon,
+                        Interval{.chrom = std::string(fields.at(2)),
+                                 .start = end,
+                                 .end = end + 16});
+    } else {
+      if (start < 17 || end > std::numeric_limits<std::size_t>::max() - 15) {
+        throw std::runtime_error("Out-of-range minus-strand junction " + id);
+      }
+      first_exon = "RECOUNT3_" + id + "_5P";
+      second_exon = "RECOUNT3_" + id + "_3P";
+      intervals.emplace(first_exon, Interval{.chrom = std::string(fields.at(2)),
+                                             .start = end,
+                                             .end = end + 15,
+                                             .reverse = true});
+      intervals.emplace(second_exon,
+                        Interval{.chrom = std::string(fields.at(2)),
+                                 .start = start - 17,
+                                 .end = start - 1,
+                                 .reverse = true});
+    }
+    junctions.push_back({.id = id,
+                         .owner = owner_index,
+                         .first_exon = std::move(first_exon),
+                         .second_exon = std::move(second_exon)});
+  }
+  if (!input.eof()) {
+    throw std::runtime_error("Cannot read recount3 junction snapshot: " +
+                             path.string());
+  }
+  if (!header_seen) {
+    throw std::runtime_error("Recount3 junction snapshot is empty");
+  }
+  return junctions;
+}
+
 template <typename Callback>
 void genome_chunks(const std::filesystem::path &path, Callback callback) {
   GzipInput input(path);
@@ -311,7 +544,7 @@ auto uppercase(std::string sequence) -> std::string {
 auto candidates(const Config &config,
                 const std::map<std::string, std::vector<Interval>> &exons,
                 const std::map<std::string, std::string> &transcripts)
-    -> std::map<std::string, std::size_t> {
+    -> std::map<std::string, std::set<std::size_t>> {
   std::map<std::string, std::set<std::size_t>> owners;
   for (std::size_t index = 0; index < config.transcripts.size(); ++index) {
     const auto &name = config.transcripts.at(index);
@@ -334,13 +567,7 @@ auto candidates(const Config &config,
       }
     }
   }
-  std::map<std::string, std::size_t> result;
-  for (const auto &[kmer, indices] : owners) {
-    if (indices.size() == 1) {
-      result.emplace(kmer, *indices.begin());
-    }
-  }
-  return result;
+  return owners;
 }
 
 auto prefix(std::string_view sequence) -> std::uint32_t {
@@ -456,6 +683,15 @@ auto build(const Inputs &inputs, const Config &config, unsigned int threads)
   if (threads == 0) {
     throw std::runtime_error("--threads must be at least 1");
   }
+  if (config.transcripts.size() > kMaximumOwnerCount) {
+    throw std::runtime_error(
+        "RNA junction owners exceed the detector's 64-bit limit");
+  }
+  if (std::set<std::string>(config.transcripts.begin(),
+                            config.transcripts.end())
+          .size() != config.transcripts.size()) {
+    throw std::runtime_error("Duplicate RNA junction owner transcript");
+  }
   const auto exons = read_exons(inputs.annotation, config.transcripts);
   std::map<std::string, Interval> intervals;
   std::ranges::for_each(config.regions, [&](const auto &name) {
@@ -466,6 +702,9 @@ auto build(const Inputs &inputs, const Config &config, unsigned int threads)
       intervals.emplace(name + ":" + std::to_string(index), entries.at(index));
     }
   }
+  const auto cohort = read_recount3_samples(inputs.recurrent_samples);
+  const auto recurrent_junctions = read_recurrent_junctions(
+      inputs.recurrent_junctions, config, cohort, intervals);
   std::cerr << "Extracting reference regions from the genome...\n";
   const auto extracted = extract(inputs.genome, intervals);
   std::map<std::string, std::string> transcripts;
@@ -473,14 +712,30 @@ auto build(const Inputs &inputs, const Config &config, unsigned int threads)
     const auto &entries = exons.at(name);
     auto &sequence = transcripts[name];
     for (std::size_t index = 0; index < entries.size(); ++index) {
-      const auto exon =
-          entries.front().reverse ? entries.size() - 1 - index : index;
-      sequence += extracted.at(name + ":" + std::to_string(exon));
+      sequence += extracted.at(name + ":" + std::to_string(index));
     }
   }
-  const auto candidate_map = candidates(config, exons, transcripts);
+  auto candidate_owners = candidates(config, exons, transcripts);
+  for (const auto &junction : recurrent_junctions) {
+    auto sequence = uppercase(extracted.at(junction.first_exon) +
+                              extracted.at(junction.second_exon));
+    if (sequence.size() != kKmerLength ||
+        sequence.find_first_not_of("ACGT") != std::string::npos) {
+      continue;
+    }
+    sequence = std::min(sequence, reverse_complement(sequence));
+    candidate_owners[sequence].insert(junction.owner);
+  }
+  std::map<std::string, std::size_t> candidate_map;
+  for (const auto &[kmer, owners] : candidate_owners) {
+    if (owners.size() == 1) {
+      candidate_map.emplace(kmer, *owners.begin());
+    }
+  }
   std::cerr << "Screening " << candidate_map.size()
-            << " junction candidates against the genome...\n";
+            << " unique junction candidates against the genome ("
+            << recurrent_junctions.size()
+            << " recurrent Snaptron junctions passed study filtering)...\n";
   const auto genomic = screen(inputs.genome, candidate_map, threads);
   std::string output;
   const auto record = [&](const std::string &name,

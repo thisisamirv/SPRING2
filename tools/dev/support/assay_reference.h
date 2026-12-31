@@ -15,6 +15,8 @@ struct Config {
 struct Inputs {
   std::filesystem::path genome;
   std::filesystem::path annotation;
+  std::filesystem::path recurrent_junctions;
+  std::filesystem::path recurrent_samples;
 };
 
 auto build(const Inputs &inputs, const Config &config, unsigned int threads)

@@ -27,12 +27,18 @@ constexpr std::string_view kGenomeSha256 =
     "c1dd87068c254eb53d944f71e51d1311964fce8de24d6fc0effc9c61c01527d4";
 constexpr std::string_view kAnnotationSha256 =
     "d6e6fe0515c95b2a8cd36a853c1989cee9115c736c60237c56ae92b9daaaf7c4";
+constexpr std::string_view kRecurrentJunctionsSha256 =
+    "5c0d46d369f9aacc5ea4eb4225a595bad3bf1b4ffb1a346dfd71b7e82eebc4b8";
+constexpr std::string_view kRecurrentSamplesSha256 =
+    "2382b10460b858093eae55e119b8c7fdcc335ffdd1d4d5d53168bbc17af0003c";
 constexpr std::string_view kReferenceSha256 =
-    "ce308bc51384fe00b4ab2055e9a1a7a84cff6e087df2936765fbf8a7c1ba89da";
+    "870d35a5cff4796ae1c737504f797ad565e158fbf1eddf2d1ca7442678f547a9";
 
 struct Options {
   fs::path genome;
   fs::path annotation;
+  fs::path recurrent_junctions;
+  fs::path recurrent_samples;
   fs::path output;
   bool help = false;
   unsigned int threads =
@@ -52,6 +58,8 @@ auto parse_args(std::span<char *const> arguments) -> Options {
     if (arg == "--help" || arg == "-h") {
       std::cout << "Usage: spring-build-assay-reference --genome hg38.fa.gz "
                    "--annotation gencode.v49.annotation.gtf.gz --output PATH "
+                   "--recurrent-junctions recount3_srav3h_junctions.tsv "
+                   "--recurrent-samples recount3_srav3h_samples.tsv "
                    "[--threads N]\n";
       options.help = true;
       return options;
@@ -59,6 +67,7 @@ auto parse_args(std::span<char *const> arguments) -> Options {
     const auto equals = arg.find('=');
     const auto name = arg.substr(0, equals);
     if (name != "--genome" && name != "--annotation" && name != "--output" &&
+        name != "--recurrent-junctions" && name != "--recurrent-samples" &&
         name != "--threads") {
       throw std::runtime_error("Invalid argument: " + arg);
     }
@@ -74,6 +83,10 @@ auto parse_args(std::span<char *const> arguments) -> Options {
       options.genome = value;
     } else if (name == "--annotation") {
       options.annotation = value;
+    } else if (name == "--recurrent-junctions") {
+      options.recurrent_junctions = value;
+    } else if (name == "--recurrent-samples") {
+      options.recurrent_samples = value;
     } else if (name == "--output") {
       options.output = value;
     } else {
@@ -88,9 +101,10 @@ auto parse_args(std::span<char *const> arguments) -> Options {
     }
   }
   if (options.genome.empty() || options.annotation.empty() ||
-      options.output.empty()) {
-    throw std::runtime_error(
-        "--genome, --annotation, and --output are required");
+      options.recurrent_junctions.empty() ||
+      options.recurrent_samples.empty() || options.output.empty()) {
+    throw std::runtime_error("--genome, --annotation, --recurrent-junctions, "
+                             "--recurrent-samples, and --output are required");
   }
   return options;
 }
@@ -145,8 +159,13 @@ auto main(int argc, char **argv) -> int {
     std::cerr << "Verifying input checksums...\n";
     verify(options.genome, kGenomeSha256);
     verify(options.annotation, kAnnotationSha256);
+    verify(options.recurrent_junctions, kRecurrentJunctionsSha256);
+    verify(options.recurrent_samples, kRecurrentSamplesSha256);
     const auto result = assay_reference::build(
-        {.genome = options.genome, .annotation = options.annotation},
+        {.genome = options.genome,
+         .annotation = options.annotation,
+         .recurrent_junctions = options.recurrent_junctions,
+         .recurrent_samples = options.recurrent_samples},
         assay_reference::default_config(), options.threads);
     const auto digest = spring::sha256_to_hex(spring::sha256_bytes(result));
     if (digest != kReferenceSha256) {

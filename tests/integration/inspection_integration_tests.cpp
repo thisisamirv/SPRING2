@@ -1,6 +1,7 @@
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
+#include "archive/inspection/assay_detector.h"
 #include "archive/inspection/sra_metadata.h"
 #include "archive_fixtures.h"
 #include "command_line.h"
@@ -389,6 +390,57 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
     const std::string json = inspect({"--assay", "--json"}, historical);
     CHECK(json.find("\"type\": \"" + expected + "\"") != std::string::npos);
     CHECK(json.find("\"source\": \"recorded\"") != std::string::npos);
+  }
+}
+
+TEST_CASE("Benchmark assay detection fixtures") {
+  struct Fixture {
+    const char *name;
+    const char *expected_base_assay;
+    const char *r1;
+    const char *r2;
+    const char *r3;
+    const char *i1;
+    const char *i2;
+  };
+  constexpr std::array fixtures{
+      Fixture{"dna", "dna", "fixture_5.fastq.gz", "", "", "", ""},
+      Fixture{"bisulfite", "bisulfite", "fixture_10_R1.fastq.gz",
+              "fixture_10_R2.fastq.gz", "", "", ""},
+      Fixture{"sc-atac", "atac", "fixture_11_R1.fastq.gz",
+              "fixture_11_R2.fastq.gz", "fixture_11_R3.fastq.gz",
+              "fixture_11_I1.fastq.gz", ""},
+      Fixture{"sc-rna", "rna", "fixture_12_R1.fastq.gz",
+              "fixture_12_R2.fastq.gz", "", "fixture_12_I1.fastq.gz",
+              "fixture_12_I2.fastq.gz"},
+      Fixture{"sc-bisulfite", "bisulfite", "fixture_13_R1.fastq.gz",
+              "fixture_13_R2.fastq.gz", "", "", ""},
+      Fixture{"mixed-bisulfite", "bisulfite", "fixture_14_R1.fastq.gz",
+              "fixture_14_R2.fastq.gz", "", "", ""},
+      Fixture{"rrbs", "bisulfite", "fixture_15.fastq.gz", "", "", "", ""},
+      Fixture{"rna", "rna", "fixture_16.fastq.gz", "", "", "", ""},
+      Fixture{"sn-rna", "rna", "fixture_17_R1.fastq.gz",
+              "fixture_17_R2.fastq.gz", "", "", ""},
+      Fixture{"atac", "atac", "fixture_18_R1.fastq.gz",
+              "fixture_18_R2.fastq.gz", "", "", ""},
+  };
+
+  spring::AssayDetector detector;
+  for (const auto &fixture : fixtures) {
+    const auto result = detector.detect(
+        test_support::sample_asset_path(fixture.r1),
+        fixture.r2[0] == '\0' ? ""
+                              : test_support::sample_asset_path(fixture.r2),
+        fixture.r3[0] == '\0' ? ""
+                              : test_support::sample_asset_path(fixture.r3),
+        fixture.i1[0] == '\0' ? ""
+                              : test_support::sample_asset_path(fixture.i1),
+        fixture.i2[0] == '\0' ? ""
+                              : test_support::sample_asset_path(fixture.i2));
+    const auto base_assay =
+        result.assay.starts_with("sc-") ? result.assay.substr(3) : result.assay;
+    CHECK_MESSAGE(base_assay == fixture.expected_base_assay,
+                  fixture.name << " was classified as " << result.assay);
   }
 }
 
