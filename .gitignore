@@ -38,7 +38,6 @@ dist/
 site/
 CMakeUserPresets.json
 .clangd
-!deprecated/.clangd
 compile_commands.json
 .vscode/clangd_compat/
 

@@ -22,11 +22,11 @@ Clang-tidy does not cache files with multiple compile commands: its dependency f
 
 Where CI runs these analyzers, it uses the same paths and options as the Make targets, with each job's compiler and compilation database. CI pins Cppcheck 2.23.0 using checksum-verified releases. The Linux ARM64 Docker job runs cppcheck but not clang-tidy; Windows MSVC x64 skips clang-tidy, and MSVC ARM64 skips both analyzers. CI checks tracked C/C++ files under `src`, `tests`, and `vendor` with clang-format 23; that check does not cover `include` or `tools/dev`. Formatting and matrix CI jobs are skipped for scheduled runs.
 
-For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available. [deprecated/.clangd](../../deprecated/.clangd) suppresses clangd diagnostics for historical code under `deprecated/`; this does not change compiler or command-line lint diagnostics.
+For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available.
 
 ## Lint and diagnostic suppression inventory
 
-This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, `deprecated`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
+This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
 Counts are sites, not individual check names: 39 clang-tidy sites, 0 inline Cppcheck suppressions and 20 IWYU annotation sites. Each matching begin/end range counts as one site. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
 

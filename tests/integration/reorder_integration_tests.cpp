@@ -43,8 +43,12 @@ namespace {
 enum class ChunkOrderFixture : uint8_t { Random, Aligned, UnevenN };
 
 constexpr uint32_t kChunkOrderSeed = 9382U;
-constexpr uint32_t kAlignedTemplateSeed = 751U;
 constexpr int kChunkOrderReadLength = 150;
+constexpr std::string_view kAlignedTemplate =
+    "CAACTTAATGGGTGTGTCCCTTTGTGGTTATGCACACCGGCCTCTGATCT"
+    "GAAAAGAGGCGTTATAAAGCATACAGTAGTCTAGGTTAGGCCTGAAGTTT"
+    "TACGGATAAACCACAATTGTGTGCGTCTCTCGGCTTGCGATGGAGAAGGC";
+static_assert(kAlignedTemplate.size() == kChunkOrderReadLength);
 constexpr int kChunkOrderRecords = 200;
 constexpr std::size_t kAlignedTagBases = 8;
 constexpr std::size_t kUnevenNIndex = 37;
@@ -60,17 +64,10 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
                               const bool complex_ids = false) {
   static constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
   std::mt19937 rng(kChunkOrderSeed + static_cast<uint32_t>(mate));
-  // Both mates must share one deterministic aligned template.
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-  std::mt19937 template_rng(kAlignedTemplateSeed);
   std::uniform_int_distribution<int> base_distribution(0, 3);
   const auto random_base = [&](std::mt19937 &generator) -> char {
     return kBases.at(static_cast<std::size_t>(base_distribution(generator)));
   };
-
-  std::string aligned_template(kChunkOrderReadLength, 'A');
-  std::ranges::generate(aligned_template,
-                        [&] { return random_base(template_rng); });
 
   std::ofstream output(path, std::ios::binary);
   for (int record = 0; record < num_records; ++record) {
@@ -78,7 +75,7 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
     std::ranges::generate(sequence, [&] { return random_base(rng); });
 
     if (fixture == ChunkOrderFixture::Aligned) {
-      sequence = aligned_template;
+      sequence = kAlignedTemplate;
       const auto tag =
           static_cast<uint32_t>(record + ((mate - 1) * num_records));
       for (std::size_t base_index = 0; base_index < kAlignedTagBases;

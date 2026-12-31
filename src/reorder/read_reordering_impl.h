@@ -50,6 +50,12 @@
 #include <utility>
 #include <vector>
 
+namespace gsl {
+// The GSL owner annotation preserves the C pointer type while marking
+// ownership.
+template <typename T> using owner = T;
+} // namespace gsl
+
 namespace spring {
 
 inline constexpr size_t kDnaBitsPerBase = 2;
@@ -2191,9 +2197,8 @@ struct reorder_spill_files {
 };
 
 struct reorder_stream_closer {
-  void operator()(std::FILE *stream) const noexcept {
-    // unique_ptr owns the FILE and invokes this C-API deleter.
-    if (std::fclose(stream) != 0) { // NOLINT(cppcoreguidelines-owning-memory)
+  void operator()(gsl::owner<std::FILE *> stream) const noexcept {
+    if (std::fclose(stream) != 0) {
       std::perror("Failed to close spilled read stream");
     }
   }
