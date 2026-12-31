@@ -18,7 +18,7 @@ The current writer selects an archive format based on the data; an upgraded arch
 spring2 --preview --input new.sp
 ```
 
-See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for format and compatibility details.
+See the [Archive Format Specification](../dev/ARCHIVE_MAINTENANCE.md) for format and compatibility details.
 
 Settings that are already in effect do not count as changes and will not trigger an actual update.
 

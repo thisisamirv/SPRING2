@@ -221,7 +221,7 @@ add_test(
 )
 set_tests_properties(smoke_pipeline PROPERTIES TIMEOUT 360)
 
-# Independent reader for docs/spec/ARCHIVE_FORMAT.md: parses every
+# Independent reader for docs/dev/ARCHIVE_MAINTENANCE.md: parses every
 # frozen compat fixture and cross-checks cp.bin against `spring2 -p --json`.
 add_test(
 	NAME spec_reader

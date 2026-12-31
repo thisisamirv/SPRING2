@@ -48,7 +48,7 @@ Fields that ENA leaves blank are shown without a value. JSON output keeps ENA's 
 
 This requires a recorded accession and network access. The command fails if a lookup fails or ENA has no matching record. It does not modify the archive. Fetching is not available with `--audit`. Normal preview never contacts ENA. Windows uses WinHTTP and macOS uses NSURLSession. On Linux, SPRING2 loads libcurl at runtime when it supports HTTPS; otherwise it loads its installed OpenSSL metadata module, which requires OpenSSL 3 shared libraries. If neither backend is available, metadata fetching fails with an error.
 
-The archive format is shown as `legacy` for original SPRING archives, or as a number for SPRING2 archives. For grouped archives, the displayed format belongs to the primary read member; other members can use different formats. See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for details.
+The archive format is shown as `legacy` for original SPRING archives, or as a number for SPRING2 archives. For grouped archives, the displayed format belongs to the primary read member; other members can use different formats. See the [Archive Format Specification](../dev/ARCHIVE_MAINTENANCE.md) for details.
 
 ## Assay detection
 

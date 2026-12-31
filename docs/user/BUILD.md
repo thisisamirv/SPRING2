@@ -101,4 +101,4 @@ To optimize for the build machine instead, add `-Dspring_optimize_for_native=ON 
 
 ## Optional: C API library
 
-To build the shared library alongside the executable, add `-DSPRING_BUILD_LIBRARY=ON` to the configure command. See the [C API and Library Guide](C_API.md).
+To build the shared library alongside the executable, add `-DSPRING_BUILD_LIBRARY=ON` to the configure command. See the [C API and Library Guide](../dev/C_API.md).

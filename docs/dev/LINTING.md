@@ -1,4 +1,27 @@
-# Lint and diagnostic suppression inventory
+# Formatting and static analysis
+
+Format C++ with `clang-format`. GNU Make provides `make clang-tidy` and `make cppcheck`. Both lint targets cover `src`, `vendor`, `tests`, `tools/dev`, and `include`; clang-tidy checks headers under `include` explicitly, while other directories are scanned for source files. Install clang-tidy and cppcheck to run the corresponding targets.
+
+Alternatively, run analysis from the repository root:
+
+```bash
+cmake --build out/build --target spring-clang-tidy
+out/build/spring-clang-tidy
+cmake --build out/build --target spring-cppcheck
+out/build/spring-cppcheck
+```
+
+Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `spring-clang-tidy --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. Pass `--deep` to `spring-cppcheck` to run the extended checks on the selected paths.
+
+Clang-tidy does not cache files with multiple compile commands: its dependency file may cover only one configuration.
+
+`make cppcheck` enables style checks, up to 12 host preprocessor configurations per file, and a separate ARM64 configuration for the current host OS. It excludes `CMakeFiles` directories. The additional configurations can be slow and may produce false positives; ARM64 analysis is not a substitute for an ARM64 build. The analysis uses the project's default zlib window size (`MAX_WBITS=15`) and `ZLIB_CONST` setting, models the minimum supported OpenSSL version (3.0), and keeps doctest assertions and exception checks enabled.
+
+Where CI runs these analyzers, it uses the same paths and options as the Make targets, with each job's compiler and compilation database. CI pins Cppcheck 2.23.0 using checksum-verified releases. The Linux ARM64 Docker job runs cppcheck but not clang-tidy; Windows MSVC jobs retain their existing analyzer exclusions. CI checks formatting with native clang-format 23.
+
+For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available. Clangd diagnostics are suppressed for historical code under `deprecated/`; this does not change compiler or command-line lint diagnostics.
+
+## Lint and diagnostic suppression inventory
 
 This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, `deprecated`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
@@ -6,7 +29,7 @@ Counts are sites, not individual check names: 38 clang-tidy sites, 0 inline Cppc
 
 `NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions.
 
-## Clang-tidy
+### Clang-tidy
 
 - [src/app/main.cpp](../../src/app/main.cpp): 47 NEXTLINE `modernize-deprecated-headers`
 - [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` for POSIX `dlsym`; NEXTLINE `concurrency-mt-unsafe` for `dlerror`, which is thread-safe on glibc but not guaranteed so by POSIX.
@@ -26,11 +49,11 @@ Counts are sites, not individual check names: 38 clang-tidy sites, 0 inline Cppc
 - [vendor/libdeflate.c](../../vendor/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 656 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 4093–5237 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 5202–5215 RANGE `misc-redundant-expression`
 - [vendor/zlib.c](../../vendor/zlib.c): 868, 874 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2695, 2810, 2814 NEXTLINE `misc-include-cleaner`
 
-## Cppcheck
+### Cppcheck
 
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): file-specific `noExplicitConstructor` exclusion for doctest's conversion API.
 
-## IWYU include annotations
+### IWYU include annotations
 
 - [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): 72 KEEP `windows.h`
 - [src/common/platform.cpp](../../src/common/platform.cpp): 25 KEEP `windows.h`
@@ -47,7 +70,7 @@ Counts are sites, not individual check names: 38 clang-tidy sites, 0 inline Cppc
 - [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`
 - [vendor/libdeflate.c](../../vendor/libdeflate.c): 161 KEEP `TargetConditionals.h`; 164 KEEP `windows.h`
 
-## Compiler-warning directives
+### Compiler-warning directives
 
 These are compiler diagnostics, not the inline clang-tidy, Cppcheck, or IWYU sites counted above. In the lists below each entry is `line:warning`.
 
@@ -61,7 +84,7 @@ These are compiler diagnostics, not the inline clang-tidy, Cppcheck, or IWYU sit
 - [vendor/libdeflate.c](../../vendor/libdeflate.c): MSVC 173:`4146`, 174:`4018`, 175:`4244`, 176:`4267`, 177:`4310`.
 - [vendor/zlib.c](../../vendor/zlib.c): Borland 234:`8004`, 235:`8008`, 236:`8066`.
 
-## Driver and build configuration
+### Driver and build configuration
 
 - [tools/dev/clang_tidy.cpp](../../tools/dev/clang_tidy.cpp): globally excludes `fuchsia-*`, `zircon-*`, `llvmlibc-*`, `altera-*`, `abseil-*`, `llvm-prefer-static-over-anonymous-namespace`, `llvm-header-guard`, and `clang-analyzer-optin.core.EnumCastOutOfRange`.
 - [tools/dev/clang_tidy.cpp](../../tools/dev/clang_tidy.cpp): excludes `boost-use-ranges` and `llvm-use-ranges`; the project uses C++20 standard algorithms rather than Boost or LLVM range wrappers. `modernize-use-ranges` remains enabled.

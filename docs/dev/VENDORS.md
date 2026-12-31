@@ -12,7 +12,7 @@ The modified libraries' APIs intentionally differ from upstream and are not drop
 | [vendor/tables/](../../vendor/tables/) | Library-prefixed `.inc` tables and fixed data used by libbsc, libdeflate, and zlib. |
 | [cmake/Vendors.cmake](../../cmake/Vendors.cmake) | Library build targets and retained compiler/platform workarounds. |
 | [vendor/LICENSE](../../vendor/LICENSE) | Consolidated third-party license terms, grouped by library. |
-| [tests/bench/](../../tests/bench/) | Vendored-library benchmarks and recorded baseline results; see the [benchmark guide](VENDOR_BENCHMARKS.md). |
+| [tests/bench/](../../tests/bench/) | Vendored-library benchmarks and recorded baseline results; see the [benchmark guide](BENCHMARKS.md). |
 
 Most consolidated sources are continuous translation units rather than concatenations with embedded file boundaries. Includes and platform setup are grouped at the top, redundant private header guards are removed, and adjacent identical namespaces are combined. Tables are included at their definition sites, rather than being embedded in the implementation files.
 
@@ -97,6 +97,7 @@ Unused utility/configuration scaffolding, write-only inflate state, and unread p
 
 ## Maintenance and Licensing
 
+- Keep vendored licenses, versions, and the component list in `tools/dev/generate_sbom.cpp` in sync.
 - Treat these copies as SPRING2-specific implementations. Do not overwrite them with upstream releases without reviewing and reapplying the pruning, API changes, and platform workarounds.
 - Vendored libraries use CMake's standard optimization flags for the selected build type; do not force optimization levels per target.
 - Preserve required legacy decoding, compression levels, both pthash builders, portable hashing semantics, and supported scalar/SIMD paths when making further changes.
@@ -104,7 +105,7 @@ Unused utility/configuration scaffolding, write-only inflate state, and unread p
 - Keep large tables in [vendor/tables/](../../vendor/tables/) and build logic in [cmake/Vendors.cmake](../../cmake/Vendors.cmake).
 - Preserve source/table copyright and attribution notices. [LICENSE](../../vendor/LICENSE) contains every retained library's license terms; identical Apache 2.0 terms are shared by libbsc and libsais, with applicable LLVM exceptions for newer libsais backports. Source-file notices are consolidated at the top without dropping distinct attributions or license terms.
 
-See the [development guide](DEVELOPMENT.md) for general build and developer-tool workflows.
+See the [development guide](index.md) for general build and developer-tool workflows.
 
 [libbsc-upstream]: https://github.com/IlyaGrebnov/libbsc
 [libsais-upstream]: https://github.com/IlyaGrebnov/libsais

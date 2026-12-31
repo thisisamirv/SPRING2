@@ -75,8 +75,12 @@ nav:
       - Archive Inspection: user/ARCHIVE_INSPECTION.md
       - Quality Modes: user/QUALITY_MODES.md
       - CLI Reference: user/CLI_REFERENCE.md
-      - C API and Library: user/C_API.md
   - Developer Docs:
-      - Development Guide: dev/DEVELOPMENT.md
+      - dev/index.md
+      - Building and Testing: dev/TESTING.md
+      - Formatting and Static Analysis: dev/LINTING.md
+      - Benchmarks: dev/BENCHMARKS.md
       - Assay Reference: dev/ASSAY_REFERENCE.md
-      - Archive Format Specification: spec/ARCHIVE_FORMAT.md
+      - Archive Format and Maintenance: dev/ARCHIVE_MAINTENANCE.md
+      - C API and Library: dev/C_API.md
+      - Vendor Maintenance: dev/VENDORS.md

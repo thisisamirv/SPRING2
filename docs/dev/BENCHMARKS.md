@@ -1,28 +1,58 @@
-# Vendored-library benchmarks
+# Benchmarks
 
-Reusable vendored-library benchmark programs and their recorded performance baseline live alongside the application benchmarks.
+Benchmarks live in `tests/bench/`, are separate from tests, and use a Release build. The `make-dev` configuration includes benchmark targets in its compilation database for editor and lint support; `make dev` and `make test` do not build or run them.
 
-These are **standalone benchmarks of the current vendored implementations**. They do not run SPRING2, compare whole-application performance, or execute upstream library versions.
+## Build
 
-## Run
-
-Requirements: CMake 3.31+ and a supported C/C++20 compiler. Use a terminal configured for your compiler. Python and downloaded datasets are not required.
-
-From the repository root, configure the normal build, build the benchmark runner, and run all libraries sequentially:
+Requirements: CMake 3.31+ and a supported C/C++20 compiler. Use a terminal configured for your compiler. From the repository root:
 
 ```powershell
 cmake -S . -B out\build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPRING_BUILD_BENCHMARKS=ON
 cmake --build out\build --config Release --target spring-bench
-out\build\spring-bench.exe vendor
 ```
 
-On Unix, run `out/build/spring-bench vendor` instead. Select one or more libraries by name:
+On Unix, use `out/build` in these commands.
+
+The benchmark targets share the normal build tree and production vendor CMake settings and compiler/platform workarounds. Building `spring-bench` builds the vendor workload executable as a dependency; running it does not rebuild anything.
+
+## Application benchmarks
+
+For a quick performance and round-trip check, run `out/build/spring-bench quick`; run `spring-bench` without arguments to list the other benchmarks. On Windows, use `out\build\spring-bench.exe`. Set `SPRING_BIN` to use a different SPRING2 executable. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
+
+GNU Make provides these shortcuts:
+
+```bash
+make bench       # Quick, regression, and vendor benchmarks
+make bench-quick
+make bench-regression
+make bench-vendor
+make bench-vendor-xxhash  # Or libbsc, libsais, libdeflate, zlib, pthash, bits
+make bench-thread-crc
+make bench-memory
+make bench-disk
+make bench-legacy
+make bench-prepare-inputs
+make bench-report
+```
+
+These targets use `out/build/make-bench`. The default `make bench` runs quick, regression, and vendor benchmarks sequentially; large-data and legacy comparisons are opt-in. The memory and disk comparisons may download large datasets, thread/CRC requires those inputs, and legacy comparison also requires a legacy SPRING executable. Pass vendor options with `VENDOR_ARGS`, for example `make bench-vendor-xxhash VENDOR_ARGS="--seconds 0.1 --budget 60"`.
+
+The manually dispatched Benchmark workflow runs the application benchmarks and installs CMake 4.2.0 from checksum-verified native archives.
+
+The benchmark CLI is in `tests/bench/main.cpp`; `quick.cpp`, `regression.cpp`, `comparison.cpp`, and `thread_crc.cpp` implement its application commands. `vendor_comparison.cpp` orchestrates the separate `vendor-bench` executable implemented in `vendor_workloads.cpp`. Shared support in `tests/support/` is organized by domain, including JSON, measured processes, fixtures, filesystem helpers, and file assertions.
+
+## Vendored-library benchmarks
+
+These are **standalone benchmarks of the current vendored implementations**. They do not run SPRING2, compare whole-application performance, or execute upstream library versions. Python and downloaded datasets are not required. Each timed benchmark is serial.
+
+Run all libraries, or select one or more by name:
 
 ```powershell
+out\build\spring-bench.exe vendor
 out\build\spring-bench.exe vendor libbsc libsais
 ```
 
-The benchmark targets share the normal build tree and production vendor CMake settings and compiler/platform workarounds. Building `spring-bench` builds the vendor workload executable as a dependency; running it does not rebuild anything. Each timed benchmark is serial. A Release build is required.
+On Unix, use `out/build/spring-bench`.
 
 Useful options:
 
@@ -34,7 +64,7 @@ out\build\spring-bench.exe vendor --update-baseline
 
 `--seconds` is the minimum time **per sample per case**, not per library. `--budget` is a wall-clock deadline for the selected timed executables, excluding compilation. A slow operation can exceed a sample's minimum; the runner terminates the executable if the overall deadline expires and marks the result failed. Keep the machine otherwise idle when possible. This environment may be shared; the runner does not change affinity, priority, power settings, or other processes.
 
-## Workloads
+### Workloads
 
 The native [vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp) workload executable measures each library. [measurement.hpp](../../tests/support/measurement.hpp) provides its timing and input helpers. [vendor_comparison.cpp](../../tests/bench/vendor_comparison.cpp) runs and compares those workloads using the shared benchmark, process, and JSON utilities.
 
@@ -54,7 +84,7 @@ Compression/transform inputs are deterministic synthetic DNA (`ACGT`), quality-l
 
 Before timing, each native program checks relevant results, round trips, indices, or scalar references. One additional unmeasured warmup precedes every case. Compiler barriers and consumed checksums protect against eliminating or hoisting the measured work. Fast operations run in batches, not with one timer per key.
 
-### Interpretation limits
+#### Interpretation limits
 
 - Each result is a median of independent timed samples, with all sample durations, iterations and rates retained. Minimum/maximum rates show variation; they are not confidence intervals.
 - Compression throughput uses **uncompressed input MiB/s**, and inverse throughput uses restored input size. Key and bit benchmarks state their own units. Do not compare unlike units or treat them as application speedups.
@@ -64,7 +94,7 @@ Before timing, each native program checks relevant results, round trips, indices
 - Hardware dispatch and production compiler workarounds remain enabled. A Release configuration can intentionally disable optimization on a known-bad compiler/platform; inspect recorded commands rather than assuming `-O3`.
 - Peak RSS, energy, concurrent application scaling, unsupported compact widths, compression ratios, and upstream-versus-local performance are **not measured**.
 
-## Results and reproducibility
+### Results and reproducibility
 
 Normal runs compare each case's median throughput to [results/baseline.json](../../tests/bench/results/baseline.json), printing the baseline and percentage change. New cases or incompatible units are identified instead of being compared; a positive change means higher throughput. No result file is written by default; use `--output` to save a separate report.
 
@@ -74,7 +104,7 @@ JSON records the parameters, platform/CPU description, compiler identity/version
 
 Compare runs only with matching workload code, data sizes, settings, compiler flags and hardware. A differing input size emits a warning. Rebuild after source changes. Correctness preflights are not a substitute for the project's regression suites when implementing an upstream port.
 
-## Recorded baseline: 2026-12-17
+### Recorded baseline: 2026-12-17
 
 The retained [baseline JSON](../../tests/bench/results/baseline.json) contains **125 cases and 625 timed samples**, measured sequentially in **138.80 seconds**, excluding the build. Settings: 1 MiB inputs, five samples per case, and at least 0.2 seconds per sample. Environment: Windows 11 x64, GCC 14.3.0, Release, portable SSE4.2/POPCNT flags, and production vendor hardware dispatch/workarounds.
 

@@ -241,7 +241,7 @@ Rules of the road (the full contract is in the header):
 ## Versioning and compatibility
 
 - `SPRING2_API_VERSION_*` in the header is the API version. The shared library's `SONAME` is `libspring2.so.<API major>` and the CMake package is version-checked with *same minor version* while the major is 0.
-- Archive compatibility follows the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md): the library reads the same archives as the matching `spring2` release.
+- Archive compatibility follows the [Archive Format Specification](ARCHIVE_MAINTENANCE.md): the library reads the same archives as the matching `spring2` release.
 - Only the C API is installed. The C++ classes behind it (`SpringReader` and friends) are internal for now, so their layout can change freely.
 
 ## Current limits
@@ -249,3 +249,13 @@ Rules of the road (the full contract is in the header):
 - Read side only: no compression, no writing of archives.
 - Not yet covered by the API: selecting a record range, random access, and the raw `cp.bin` fields (use the JSON documents instead).
 - Platform status: the library is built and tested in CI on Linux and macOS (GCC/Clang) and Windows x64 with MinGW GCC, MSVC, and ClangCL.
+
+## Developing the C API
+
+The optional read-side API is declared in `include/spring2.h`. Export only `spring2_*` C functions and prevent exceptions from crossing the ABI. Update `SPRING2_API_VERSION_*` for API changes; while the major version is 0, ABI changes require a minor bump. Expose metadata through versioned preview/audit JSON rather than new ABI-dependent structs.
+
+Configure with both `SPRING_BUILD_LIBRARY=ON` and `SPRING_BUILD_TESTS=ON`, build the library and C API tests, then run:
+
+```bash
+ctest --test-dir <build-dir> --output-on-failure --tests-regex '^capi'
+```

@@ -17,12 +17,12 @@ SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-en
 - [Archive Inspection](user/ARCHIVE_INSPECTION.md): preview mode, archive auditing, notes, gzip metadata, and what preview output means.
 - [Quality Modes](user/QUALITY_MODES.md): lossless and lossy quality modes, `--strip`, and historical assay archive support.
 - [CLI Reference](user/CLI_REFERENCE.md): option-by-option command reference.
-- [C API and Library](user/C_API.md): build and use the archive-reading library from other programs.
+- [C API and Library](dev/C_API.md): build and use the archive-reading library from other programs.
 
 ## Developer and Format References
 
-- [Development Guide](dev/DEVELOPMENT.md): contributor and maintenance documentation.
-- [Archive Format Specification](spec/ARCHIVE_FORMAT.md): archive layouts, versions, and compatibility.
+- [Development Guide](dev/index.md): contributor and maintenance documentation.
+- [Archive Format Specification](dev/ARCHIVE_MAINTENANCE.md): archive layouts, versions, and compatibility.
 
 ## Older Archives
 

@@ -1,4 +1,4 @@
-# SPRING2 Archive Format Specification
+# SPRING2 archive format and maintenance
 
 **Status:** normative for the container, the side-car manifests, `cp.bin`, the digest scheme and the versioning rules. Informative for payload member internals (see [Payload members](#10-payload-members-informative)).
 
@@ -343,3 +343,18 @@ This section describes what the reference implementation does today. It aids ori
 - `format_<s>.bsc` (version 3) is one libbsc-compressed record: a version byte, flags, the final-terminator kind, the line count, a CRC-32 of the original uncompressed text (when every field is preserved), runs of lines whose LF or CRLF ending differs from `use_crlf_by_stream`, and the FASTQ `+` lines that differ from `quality_header_has_id_by_stream`. With identifiers stripped, free-form `+` text is not stored.
 
 These descriptions do not constitute a complete stream-level specification.
+
+## Archive format maintenance
+
+The specification above defines the compatibility contract. When changing archive members, `cp.bin`, manifests, digests, or version gating:
+
+1. Prefer additive changes and preserve reading of older archives. Do not reorder or retype existing metadata fields. Route decoding by creator version and reject unknown sidecar versions.
+2. Update the format version and writer selection as needed in `src/common/params.h` and `src/common/params.cpp`; update the creator-version gate in `src/decompression/workflow/archive_decompression_plan.cpp` when needed.
+3. Update the specification, `tools/dev/support/archive_spec.cpp`, and relevant unit, integration, and fuzz tests. The independent reader checks metadata against frozen fixtures and `spring2 --preview --json`. Build `spring-check-archive-spec`, then run `ctest --test-dir out/build --output-on-failure --tests-regex '^(spec_reader|integration_compat)$'`.
+4. For user-visible changes, update preview/audit output and the [inspection documentation](../user/ARCHIVE_INSPECTION.md). Record the format impact and older-reader compatibility in the changelog.
+
+### Historical fixtures
+
+Never overwrite historical archives in `data/mint/`. Before a release, add a new version's fixtures and update `manifest.tsv`. The existing `spring-mint-fixtures` tool targets the removed assay-specific compression flags and must be updated before it can mint SPRING2 2.0 fixtures.
+
+`make mint MINT_ARGS="--spring2 /path/to/spring2"` requires an explicitly supplied SPRING2 binary. It can overwrite files in the selected version directory and update the fixture manifest; never use it for historical versions. The mint tool still needs updating for current SPRING2 compression flags.
