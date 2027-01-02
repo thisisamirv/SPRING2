@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -89,7 +90,20 @@ auto try_reserve(const std::size_t bytes) noexcept -> bool {
 }
 
 // The aligned allocator relies on a manually managed in-band allocation header.
-// NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
+auto allocation_header_for(void *address) noexcept -> allocation_header * {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+  return static_cast<allocation_header *>(address) - 1;
+}
+
+void release_reserved_allocation(void *base,
+                                 const std::size_t allocation_bytes) noexcept {
+  // Global delete routes through this allocator, so release the C allocation.
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
+  std::free(base);
+  memory_budget_state_instance().used_bytes.fetch_sub(
+      static_cast<uint64_t>(allocation_bytes), std::memory_order_release);
+}
+
 auto try_allocate(const std::size_t requested_bytes,
                   const std::size_t requested_alignment) noexcept -> void * {
   const std::size_t payload_bytes = std::max<std::size_t>(requested_bytes, 1);
@@ -107,6 +121,7 @@ auto try_allocate(const std::size_t requested_bytes,
     return nullptr;
   }
 
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
   void *const base = std::malloc(allocation_bytes);
   if (base == nullptr) {
     memory_budget_state_instance().used_bytes.fetch_sub(
@@ -114,17 +129,16 @@ auto try_allocate(const std::size_t requested_bytes,
     return nullptr;
   }
 
-  void *aligned_payload =
-      static_cast<unsigned char *>(base) + sizeof(allocation_header);
-  std::size_t space = allocation_bytes - sizeof(allocation_header);
+  const std::span<unsigned char> allocation(static_cast<unsigned char *>(base),
+                                            allocation_bytes);
+  const auto payload_space = allocation.subspan(sizeof(allocation_header));
+  void *aligned_payload = payload_space.data();
+  std::size_t space = payload_space.size();
   if (std::align(alignment, payload_bytes, aligned_payload, space) == nullptr) {
-    std::free(base);
-    memory_budget_state_instance().used_bytes.fetch_sub(
-        static_cast<uint64_t>(allocation_bytes), std::memory_order_release);
+    release_reserved_allocation(base, allocation_bytes);
     return nullptr;
   }
-  auto *const header =
-      reinterpret_cast<allocation_header *>(aligned_payload) - 1;
+  auto *const header = allocation_header_for(aligned_payload);
   *header = {
       .base = base,
       .allocation_bytes = allocation_bytes,
@@ -133,23 +147,16 @@ auto try_allocate(const std::size_t requested_bytes,
   return aligned_payload;
 }
 
-auto allocation_header_for(void *address) noexcept -> allocation_header * {
-  return reinterpret_cast<allocation_header *>(address) - 1;
-}
-
 void release_allocation(void *address) noexcept {
   if (address == nullptr) {
     return;
   }
   allocation_header *const header = allocation_header_for(address);
   void *const base = header->base;
-  const auto allocation_bytes = static_cast<uint64_t>(header->allocation_bytes);
+  const std::size_t allocation_bytes = header->allocation_bytes;
   header->base = nullptr;
-  std::free(base);
-  memory_budget_state_instance().used_bytes.fetch_sub(
-      allocation_bytes, std::memory_order_release);
+  release_reserved_allocation(base, allocation_bytes);
 }
-// NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
 auto saturating_multiply(const uint64_t value,
                          const uint64_t multiplier) noexcept -> uint64_t {

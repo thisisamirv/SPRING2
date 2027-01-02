@@ -405,10 +405,10 @@ auto run_process_impl(const std::vector<std::string> &command_args,
   std::vector<std::string> arguments = command_args;
   std::vector<char *> argv;
   argv.reserve(command_args.size() + 1);
+  // POSIX argv requires mutable character pointers.
+  using mutable_data_fn = char *(std::string::*)() noexcept;
   std::ranges::transform(arguments, std::back_inserter(argv),
-                         // POSIX argv requires mutable character pointers.
-                         // cppcheck-suppress constParameterReference
-                         [](std::string &arg) { return arg.data(); });
+                         static_cast<mutable_data_fn>(&std::string::data));
   argv.push_back(nullptr);
 
   posix_spawn_file_actions_t file_actions{};

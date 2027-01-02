@@ -589,6 +589,7 @@ TEST_CASE("Disk reorder matches singleton reads across original chunks") {
   constexpr int kUniquePerMate = 64;
   constexpr int kLength = 150;
   constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
+  // The fixed seed keeps the cross-chunk regression reproducible.
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(kChunkOrderSeed);
   std::uniform_int_distribution<int> base(0, 3);

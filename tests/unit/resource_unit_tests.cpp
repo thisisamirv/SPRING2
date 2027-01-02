@@ -10,7 +10,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -19,7 +18,6 @@
 #include <limits>
 #include <memory>
 #include <new>
-#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -33,9 +31,9 @@
 #include "libbsc.h"
 
 #ifdef __linux__
-// POSIX environment functions are declared by this header.
-// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
-#include <stdlib.h> // IWYU pragma: keep
+#include "../support/test_environment.h"
+#include "environment.h"
+#include <deque>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -61,9 +59,9 @@
 
 namespace {
 auto is_aligned(void *block, std::size_t alignment) -> bool {
-  void *candidate = block;
+  const void *const original = block;
   std::size_t space = 1;
-  return std::align(alignment, 1, candidate, space) == block;
+  return std::align(alignment, 1, block, space) == original;
 }
 } // namespace
 
@@ -363,32 +361,14 @@ constexpr std::string_view kCgroupV1UnlimitedMemory = "4611686018427387904";
 
 #ifdef __linux__
 struct environment_override {
-  std::string name;
-  std::optional<std::string> previous_value;
+  const test_support::ScopedEnvVar guard;
 
   environment_override(const char *variable, const char *value)
-      : name(variable) {
-    if (const char *previous = std::getenv(variable)) {
-      previous_value = previous;
-    }
-    if (value == nullptr) {
-      unsetenv(variable); // NOLINT(misc-include-cleaner)
-    } else {
-      setenv(variable, value, 1); // NOLINT(misc-include-cleaner)
-    }
-  }
-
-  ~environment_override() {
-    if (previous_value) {
-      setenv(name.c_str(), previous_value->c_str(), 1);
-    } else {
-      unsetenv(name.c_str());
-    }
-  }
+      : guard({.name = variable, .value = value}) {}
 };
 
 struct scheduler_environment_clear {
-  std::vector<environment_override> overrides;
+  std::deque<environment_override> overrides;
 
   scheduler_environment_clear() {
     constexpr std::array scheduler_variables = {
@@ -420,21 +400,15 @@ struct scheduler_environment_clear {
         "_CONDOR_MACHINE_AD",
         "BATCH_SYSTEM",
     };
-    overrides.reserve(scheduler_variables.size());
-    for (const char *variable : scheduler_variables) {
-      // Avoid temporaries: their destructors restore the variable.
-      // cppcheck-suppress useStlAlgorithm
+    std::ranges::for_each(scheduler_variables, [this](const char *variable) {
       overrides.emplace_back(variable, nullptr);
-    }
+    });
   }
 };
 
-auto write_fake_scheduler_command(const std::filesystem::path &directory,
-                                  const std::string &name,
-                                  const std::string &script)
-    -> std::filesystem::path {
-  std::filesystem::create_directories(directory);
-  const auto command = directory / name;
+void write_fake_scheduler_command(const std::filesystem::path &command,
+                                  const std::string &script) {
+  std::filesystem::create_directories(command.parent_path());
   {
     std::ofstream output(command);
     output << script;
@@ -443,7 +417,6 @@ auto write_fake_scheduler_command(const std::filesystem::path &directory,
                                std::filesystem::perms::owner_read |
                                    std::filesystem::perms::owner_write |
                                    std::filesystem::perms::owner_exec);
-  return command;
 }
 #endif
 
@@ -551,6 +524,19 @@ TEST_CASE("cgroup v1 memory detection resolves mount roots and ignores "
 }
 
 #ifdef __linux__
+TEST_CASE("scheduler environment clearing restores present and absent values") {
+  const environment_override present("SLURM_JOBID", "test-job");
+  const environment_override absent("PBS_JOBID", nullptr);
+  {
+    const scheduler_environment_clear clear_scheduler_environment;
+    CHECK_FALSE(spring::read_environment_variable("SLURM_JOBID").has_value());
+    CHECK_FALSE(spring::read_environment_variable("PBS_JOBID").has_value());
+  }
+  CHECK(spring::read_environment_variable("SLURM_JOBID").value_or("") ==
+        "test-job");
+  CHECK_FALSE(spring::read_environment_variable("PBS_JOBID").has_value());
+}
+
 TEST_CASE("scheduler memory environment limits cap detected Linux memory") {
   const scheduler_environment_clear clear_scheduler_environment;
   {
@@ -613,7 +599,7 @@ TEST_CASE("LSF bjobs fallback reads the configured memory limit") {
                     ("spring2_fake_bjobs_" + std::to_string(tick));
   const scheduler_environment_clear clear_scheduler_environment;
   write_fake_scheduler_command(
-      root, "bjobs",
+      root / "bjobs",
       "#!/bin/sh\n"
       "if [ \"$1\" = \"-noheader\" ] && [ \"$2\" = \"-o\" ] && "
       "[ \"$3\" = \"memlimit:K\" ] && [ \"$4\" = \"123\" ]; then\n"
@@ -640,7 +626,7 @@ TEST_CASE("PBS single-node memory request caps detected memory") {
   const auto nodefile = root / "nodefile";
   const scheduler_environment_clear clear_scheduler_environment;
   write_fake_scheduler_command(
-      root, "qstat",
+      root / "qstat",
       "#!/bin/sh\n"
       "if [ \"$1\" = \"-f\" ] && [ \"$2\" = \"-w\" ] && "
       "[ \"$3\" = \"123.server\" ]; then\n"
@@ -709,9 +695,9 @@ TEST_CASE("PBS single-node memory request caps detected memory") {
   for (const char *output : {"nohost", "multihost"}) {
     const environment_override output_case("PBS_TEST_OUTPUT", output);
     const auto report = spring::detect_memory_report();
-    CHECK(std::none_of(
-        report.sources.begin(), report.sources.end(),
-        [](const auto &item) { return item.name == "scheduler allocation"; }));
+    CHECK(std::ranges::none_of(report.sources, [](const auto &item) {
+      return item.name == "scheduler allocation";
+    }));
     std::filesystem::remove(marker);
   }
   {
@@ -731,7 +717,7 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
                     ("spring2_fake_sge_" + std::to_string(tick));
   const scheduler_environment_clear clear_scheduler_environment;
   write_fake_scheduler_command(
-      root, "qstat",
+      root / "qstat",
       "#!/bin/sh\n"
       "if [ \"$1\" = \"-r\" ] && [ \"$2\" = \"-j\" ] && "
       "[ \"$3\" = \"456\" ]; then\n"
@@ -763,22 +749,25 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
     CHECK(source->limit_bytes == expected_limit);
     // Shared cgroup usage can exhaust the budget even for a large hard limit.
     CHECK(source->available_bytes <=
-          expected_limit - expected_limit / kSchedulerReserveDivisor);
+          expected_limit - (expected_limit / kSchedulerReserveDivisor));
     CHECK(report.available_bytes <= source->available_bytes);
     return source->available_bytes;
   };
   CHECK(check_scheduler_limit(1024) == 0);
   {
+    constexpr uint64_t kSoftLimitBytes = 2ULL << 30U;
     const environment_override output_case("SGE_TEST_OUTPUT", "soft");
-    check_scheduler_limit(2ULL << 30U);
+    check_scheduler_limit(kSoftLimitBytes);
   }
   {
+    constexpr uint64_t kRssLimitBytes = 64ULL << 20U;
     const environment_override output_case("SGE_TEST_OUTPUT", "rss");
     const environment_override more_slots("NSLOTS", "4");
-    check_scheduler_limit(64ULL << 20U);
+    check_scheduler_limit(kRssLimitBytes);
   }
   {
-    std::array<char, 256> hostname{};
+    constexpr std::size_t kHostnameCapacity = 256;
+    std::array<char, kHostnameCapacity> hostname{};
     REQUIRE(gethostname(hostname.data(), hostname.size()) == 0);
     const auto hostfile = root / "hostfile";
     {
@@ -808,7 +797,7 @@ TEST_CASE("Linux address space limits constrain detected memory") {
     std::ifstream statm("/proc/self/statm");
     REQUIRE(static_cast<bool>(statm >> virtual_pages));
   }
-  const long page_size = sysconf(_SC_PAGESIZE);
+  const auto page_size = sysconf(_SC_PAGESIZE);
   REQUIRE(page_size > 0);
   constexpr uint64_t headroom = 256ULL << 20U;
   const uint64_t virtual_bytes =

@@ -37,6 +37,7 @@
 #include <sysinfoapi.h>
 #include <winnt.h>
 #elif defined(__APPLE__)
+#include <cstring>
 #include <mach/mach.h> // IWYU pragma: keep
 #elif defined(__linux__)
 #include "environment.h"
@@ -1384,20 +1385,20 @@ auto detect_memory_report() -> memory_detection_report {
   if (host_page_size(host_port, &page_size) != KERN_SUCCESS) {
     available_memory_bytes = 0;
   } else {
-    vm_statistics64_data_t vm_stats{};
+    alignas(vm_statistics64_data_t) std::array<integer_t, HOST_VM_INFO64_COUNT>
+        host_info{};
+    static_assert(sizeof(host_info) == sizeof(vm_statistics64_data_t));
     mach_msg_type_number_t host_size = HOST_VM_INFO64_COUNT;
-    // The Mach API receives this structure through its integer-array ABI.
-    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
-    if (host_statistics64(host_port, HOST_VM_INFO64,
-                          reinterpret_cast<host_info64_t>(&vm_stats),
+    if (host_statistics64(host_port, HOST_VM_INFO64, host_info.data(),
                           &host_size) == KERN_SUCCESS) {
+      vm_statistics64_data_t vm_stats{};
+      std::memcpy(&vm_stats, host_info.data(), sizeof(vm_stats));
       const uint64_t available_pages =
           static_cast<uint64_t>(vm_stats.free_count) +
           static_cast<uint64_t>(vm_stats.inactive_count);
       available_memory_bytes =
           available_pages * static_cast<uint64_t>(page_size);
     }
-    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
   }
   // NOLINTEND(misc-include-cleaner)
 #else

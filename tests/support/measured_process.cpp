@@ -327,22 +327,34 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
 #ifdef __linux__
   if (pipe2(pipe_ends.data(), O_CLOEXEC) != 0) {
 #else
-  // The fallback is needed on platforms without pipe2, including macOS.
+  // The fallback cannot set close-on-exec atomically, unlike pipe2.
   // NOLINTNEXTLINE(android-cloexec-pipe)
   if (pipe(pipe_ends.data()) != 0) {
 #endif
     throw std::runtime_error("Cannot create an output pipe.");
   }
+#ifndef __linux__
+  for (const int descriptor : pipe_ends) {
+    // POSIX fcntl requires a variadic argument for F_SETFD.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+    if (fcntl(descriptor, F_SETFD, FD_CLOEXEC) == -1) {
+      const int error = errno;
+      close(pipe_ends.at(0));
+      close(pipe_ends.at(1));
+      throw std::system_error(error, std::generic_category(),
+                              "Cannot set close-on-exec on output pipe.");
+    }
+  }
+#endif
   int stderr_file = -1;
   if (!options.stderr_path.empty()) {
     constexpr mode_t kStderrFileMode = 0600; // NOLINT(misc-include-cleaner)
     // The creation mode is required with O_CREAT.
-    // NOLINTBEGIN(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     stderr_file =
-        open(options.stderr_path.c_str(), // NOLINT(misc-include-cleaner)
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner)
+        open(options.stderr_path.c_str(),
              // NOLINTNEXTLINE(misc-include-cleaner)
              O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, kStderrFileMode);
-    // NOLINTEND(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     if (stderr_file < 0) {
       close(pipe_ends.at(0));
       close(pipe_ends.at(1));

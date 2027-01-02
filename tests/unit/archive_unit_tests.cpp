@@ -24,6 +24,7 @@
 #include <minwindef.h>
 #include <ws2tcpip.h>
 #else
+#include <fcntl.h>
 #include <netdb.h>
 #include <pthread.h> // IWYU pragma: keep
 // POSIX signal types and functions are declared by this header.
@@ -57,7 +58,6 @@
 #ifdef __linux__
 #include "../../vendor/httplib.h"
 #include <arpa/inet.h>
-#include <fcntl.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <openssl/asn1.h>
@@ -566,6 +566,25 @@ TEST_CASE("Bisulfite pair detection ignores adapter read-through") {
 }
 
 #ifdef __linux__
+namespace {
+auto file_status_flags(int descriptor) -> int {
+  // F_GETFL takes no variadic argument.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+  return fcntl(descriptor, F_GETFL);
+}
+
+auto set_file_status_flags(int descriptor, int flags) -> int {
+  // F_SETFL requires an int variadic argument.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+  return fcntl(descriptor, F_SETFL, flags);
+}
+
+auto add_file_status_flag(int flags, int flag) -> int {
+  return static_cast<int>(static_cast<unsigned int>(flags) |
+                          static_cast<unsigned int>(flag));
+}
+} // namespace
+
 TEST_CASE("HTTP interface address contains only the formatted address") {
   ifaddrs *interfaces = nullptr;
   REQUIRE(getifaddrs(&interfaces) == 0);
@@ -660,10 +679,11 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   REQUIRE(X509_set_issuer_name(cert.get(), subject) == 1);
   REQUIRE(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0);
 
-  const std::unique_ptr<std::FILE, decltype(&std::fclose)> cert_file(
-      std::tmpfile(), &std::fclose);
-  const std::unique_ptr<std::FILE, decltype(&std::fclose)> key_file(
-      std::tmpfile(), &std::fclose);
+  using file_closer = int (*)(std::FILE *);
+  const std::unique_ptr<std::FILE, file_closer> cert_file(std::tmpfile(),
+                                                          &std::fclose);
+  const std::unique_ptr<std::FILE, file_closer> key_file(std::tmpfile(),
+                                                         &std::fclose);
   REQUIRE(cert_file);
   REQUIRE(key_file);
   std::string password = "test-password";
@@ -755,7 +775,7 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   REQUIRE(server);
   REQUIRE(client);
   REQUIRE(SSL_set_fd(server.get(), sockets[1]) == 1);
-  const int initial_flags = fcntl(sockets[0], F_GETFL);
+  const int initial_flags = file_status_flags(sockets[0]);
   REQUIRE(initial_flags >= 0);
   std::atomic<int> server_result{0};
   std::jthread server_thread([&] {
@@ -776,7 +796,7 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   server_thread.join();
   CHECK(connected);
   CHECK(server_result == 1);
-  CHECK(fcntl(sockets[0], F_GETFL) == initial_flags);
+  CHECK(file_status_flags(sockets[0]) == initial_flags);
 }
 
 TEST_CASE("HTTP TLS retains the SNI hostname") {
@@ -799,15 +819,17 @@ TEST_CASE("HTTP socket mode changes preserve flags and restore on TLS errors") {
     close(sockets[0]);
     close(sockets[1]);
   });
-  const auto original_flags = fcntl(sockets[0], F_GETFL);
+  const auto original_flags = file_status_flags(sockets[0]);
   REQUIRE(original_flags >= 0);
-  REQUIRE(fcntl(sockets[0], F_SETFL, original_flags | O_APPEND) == 0);
-  const auto base_flags = fcntl(sockets[0], F_GETFL);
+  REQUIRE(set_file_status_flags(
+              sockets[0], add_file_status_flag(original_flags, O_APPEND)) == 0);
+  const auto base_flags = file_status_flags(sockets[0]);
   REQUIRE(base_flags >= 0);
   REQUIRE(httplib::detail::set_nonblocking(sockets[0], true));
-  CHECK(fcntl(sockets[0], F_GETFL) == (base_flags | O_NONBLOCK));
+  CHECK(file_status_flags(sockets[0]) ==
+        add_file_status_flag(base_flags, O_NONBLOCK));
   REQUIRE(httplib::detail::set_nonblocking(sockets[0], false));
-  CHECK(fcntl(sockets[0], F_GETFL) == base_flags);
+  CHECK(file_status_flags(sockets[0]) == base_flags);
   CHECK_FALSE(httplib::detail::set_nonblocking(-1, true));
 
   const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(
@@ -824,8 +846,8 @@ TEST_CASE("HTTP socket mode changes preserve flags and restore on TLS errors") {
   CHECK(httplib::tls::is_peer_closed(session.get(), -1, error));
   CHECK(error.code == httplib::tls::ErrorCode::SyscallError);
   const httplib::detail::SocketTimeout timeout{.seconds = 1, .microseconds = 0};
-  httplib::detail::SSLSocketStream broken_stream(-1, session.get(), timeout,
-                                                 timeout);
+  const httplib::detail::SSLSocketStream broken_stream(-1, session.get(),
+                                                       timeout, timeout);
   CHECK_FALSE(broken_stream.is_peer_alive());
   CHECK(broken_stream.tls_error().code ==
         httplib::tls::ErrorCode::SyscallError);
@@ -836,7 +858,7 @@ TEST_CASE("HTTP socket mode changes preserve flags and restore on TLS errors") {
                       session.get(), sockets[0],
                       {.seconds = 1, .microseconds = 0}, &error, interrupt),
                   std::runtime_error);
-  CHECK(fcntl(sockets[0], F_GETFL) == base_flags);
+  CHECK(file_status_flags(sockets[0]) == base_flags);
 }
 #endif
 
@@ -1816,6 +1838,7 @@ constexpr int kHttpFound = 302;
 constexpr int kHttpNotFound = 404;
 #ifdef __linux__
 constexpr int kHttpExpectationFailed = 417;
+constexpr std::string_view kHttpTestPayload = "payload";
 #endif
 constexpr int kMetadataListenBacklog = 8;
 constexpr auto kMetadataSelectPollMicroseconds = 100000L;
@@ -1991,13 +2014,26 @@ private:
       if (ready == 0) {
         continue;
       }
+#ifdef __linux__
+      const socket_handle peer(
+          accept4(listener_.get(), nullptr, nullptr, SOCK_CLOEXEC));
+#else
       // macOS does not provide accept4.
       // NOLINTNEXTLINE(android-cloexec-accept)
       const socket_handle peer(accept(listener_.get(), nullptr, nullptr));
+#endif
       if (peer.get() == invalid_socket) {
         error_ = "Cannot accept metadata test connection";
         return;
       }
+#if !defined(_WIN32) && !defined(__linux__)
+      // POSIX fcntl requires a variadic argument for F_SETFD.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+      if (fcntl(peer.get(), F_SETFD, FD_CLOEXEC) == -1) {
+        error_ = "Cannot set close-on-exec on metadata test connection";
+        return;
+      }
+#endif
 #ifdef _WIN32
       constexpr std::uint32_t milliseconds = 5000;
       const auto *timeout_value = spring::byte_ptr(&milliseconds);
@@ -2059,7 +2095,7 @@ private:
         return;
       }
       const auto body_start = request.find("\r\n\r\n") + 4;
-      while (request.size() - body_start < 7) {
+      while (request.size() - body_start < kHttpTestPayload.size()) {
         const auto count =
             recv(peer, buffer.data(), static_cast<int>(buffer.size()), 0);
         if (count <= 0) {
@@ -2067,7 +2103,7 @@ private:
         }
         request.append(buffer.data(), static_cast<std::size_t>(count));
       }
-      if (request.substr(body_start) != "payload") {
+      if (request.substr(body_start) != kHttpTestPayload) {
         return;
       }
     } else if (request.starts_with("POST /reject ")) {
@@ -2217,7 +2253,7 @@ TEST_CASE("HTTP expect-continue handles acceptance and rejection") {
     httplib::Request request;
     request.method = "POST";
     request.path = path;
-    request.body = "payload";
+    request.body = kHttpTestPayload;
     request.set_header("Expect", "100-continue");
     std::size_t uploaded = 0;
     request.progress_handler = [&](const httplib::Progress &progress) {
@@ -2246,12 +2282,21 @@ TEST_CASE("HTTP content providers send fixed bodies") {
   request.method = "POST";
   request.path = "/continue";
   request.set_header("Expect", "100-continue");
-  request.content_length_ = 7;
+  request.content_length_ = kHttpTestPayload.size();
   request.content_provider_ = [](std::size_t offset, std::size_t length,
                                  const httplib::DataSink &sink) {
-    constexpr std::string_view body = "payload";
-    return sink.write(body.substr(offset).data(), length);
+    if (offset > kHttpTestPayload.size() ||
+        length > kHttpTestPayload.size() - offset) {
+      return false;
+    }
+    const std::string chunk(kHttpTestPayload.substr(offset, length));
+    return sink.write(chunk.data(), chunk.size());
   };
+  httplib::DataSink unused_sink;
+  CHECK_FALSE(
+      request.content_provider_(kHttpTestPayload.size() + 1, 0, unused_sink));
+  CHECK_FALSE(
+      request.content_provider_(0, kHttpTestPayload.size() + 1, unused_sink));
   const auto response = client.send(request);
   REQUIRE(response);
   CHECK(response->status == kHttpOk);

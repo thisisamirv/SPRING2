@@ -651,20 +651,15 @@ enum {
     (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
     (defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
 
-#define ARM_CPU_FEATURES_KNOWN (1U << 31U)
-// Accessed only through the atomic dispatch helpers.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static volatile u32 libdeflate_arm_cpu_features;
-
-static void libdeflate_init_arm_cpu_features(void);
+#define HAVE_ARM_CPU_FEATURE_DETECTION 1
+static u32 query_arm_cpu_features(void);
 
 static inline u32 get_arm_cpu_features(void) {
-  u32 features = LIBDEFLATE_ATOMIC_LOAD_U32(&libdeflate_arm_cpu_features);
+  u32 features = query_arm_cpu_features();
 
-  if (features == 0) {
-    libdeflate_init_arm_cpu_features();
-    features = LIBDEFLATE_ATOMIC_LOAD_U32(&libdeflate_arm_cpu_features);
-  }
+#if defined(__APPLE__) && TARGET_OS_OSX
+  features |= ARM_CPU_FEATURE_PREFER_PMULL;
+#endif
   return features;
 }
 #else
@@ -747,7 +742,7 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 
 #endif
 
-#ifdef ARM_CPU_FEATURES_KNOWN
+#ifdef HAVE_ARM_CPU_FEATURE_DETECTION
 
 #ifdef __linux__
 
@@ -855,17 +850,6 @@ static u32 query_arm_cpu_features(void) {
 #else
 #error "unhandled case"
 #endif
-
-static void libdeflate_init_arm_cpu_features(void) {
-  u32 features = query_arm_cpu_features();
-
-#if defined(__APPLE__) && TARGET_OS_OSX
-  features |= ARM_CPU_FEATURE_PREFER_PMULL;
-#endif
-
-  LIBDEFLATE_ATOMIC_STORE_U32(&libdeflate_arm_cpu_features,
-                              features | ARM_CPU_FEATURES_KNOWN);
-}
 
 #endif
 

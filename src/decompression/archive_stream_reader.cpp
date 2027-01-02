@@ -103,14 +103,14 @@ auto first_block_member_needed(std::string_view name) -> bool {
       name == "cb_prefix.dna.bsc" || name == "cb_prefix.qual.bsc") {
     return true;
   }
-  for (const std::string_view prefix : kBlockMemberPrefixes) {
-    // cppcheck-suppress useStlAlgorithm
-    if (name.starts_with(prefix)) {
-      const auto suffix = name.substr(prefix.size());
-      return suffix == "0" || suffix == "0.bsc";
-    }
+  const auto &prefix = std::ranges::find_if(
+      kBlockMemberPrefixes,
+      [name](std::string_view value) { return name.starts_with(value); });
+  if (prefix == kBlockMemberPrefixes.end()) {
+    return false;
   }
-  return false;
+  const auto suffix = name.substr(std::string_view(*prefix).size());
+  return suffix == "0" || suffix == "0.bsc";
 }
 
 auto load_first_block_members(tar::Reader &reader, const std::string &label)

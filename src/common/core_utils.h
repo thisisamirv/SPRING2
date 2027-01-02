@@ -14,7 +14,7 @@ template <typename Byte, typename T>
 inline auto representation_ptr(T *value)
     -> std::conditional_t<std::is_const_v<T>, const Byte, Byte> * {
   // C++ permits char and unsigned char access to object representations.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void)
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   return reinterpret_cast<
       std::conditional_t<std::is_const_v<T>, const Byte, Byte> *>(value);
 }
