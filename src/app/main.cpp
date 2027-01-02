@@ -232,6 +232,8 @@ auto spool_stdin(const std::filesystem::path &directory, bool detect_gzip)
 void write_stdout(const std::filesystem::path &path) {
   set_binary_stream(stdout);
 #ifndef _WIN32
+  // SIGPIPE is provided by the directly included POSIX signal header.
+  // NOLINTNEXTLINE(misc-include-cleaner)
   if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
     throw std::runtime_error("Cannot configure broken-pipe handling.");
   }

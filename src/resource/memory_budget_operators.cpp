@@ -8,6 +8,8 @@ namespace {
 auto allocate_or_throw(const std::size_t size, const std::size_t alignment)
     -> void * {
   for (;;) {
+    // The returned allocation must remain writable.
+    // NOLINTNEXTLINE(misc-const-correctness)
     if (void *const allocation =
             spring_memory_budget_aligned_malloc(size, alignment);
         allocation != nullptr) {

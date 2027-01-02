@@ -70,7 +70,7 @@
 // NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
 #include <stdlib.h>
 #include <sys/stat.h>
-#include <sys/types.h>
+#include <sys/types.h> // IWYU pragma: keep
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -394,7 +394,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
 #else
 constexpr int kPosixCommandCannotExecuteStatus = 126;
 constexpr int kPosixCommandNotFoundStatus = 127;
-constexpr mode_t kCapturedOutputFileMode = 0666;
+constexpr mode_t kCapturedOutputFileMode = 0666; // NOLINT(misc-include-cleaner)
 
 auto run_process_impl(const std::vector<std::string> &command_args,
                       const ProcessOptions &options) -> ProcessResult {
@@ -427,11 +427,13 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     if (options.stdout_path != nullptr) {
       action_error = posix_spawn_file_actions_addopen(
           &file_actions, STDOUT_FILENO, options.stdout_path->c_str(),
+          // NOLINTNEXTLINE(misc-include-cleaner)
           O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
     }
     if (action_error == 0 && options.stderr_path != nullptr) {
       action_error = posix_spawn_file_actions_addopen(
           &file_actions, STDERR_FILENO, options.stderr_path->c_str(),
+          // NOLINTNEXTLINE(misc-include-cleaner)
           O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
     } else if (action_error == 0 && options.stdout_path != nullptr &&
                !options.inherit_stderr) {
@@ -445,6 +447,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     }
     if (action_error == 0 && options.null_stdin) {
       action_error = posix_spawn_file_actions_addopen(
+          // NOLINTNEXTLINE(misc-include-cleaner)
           &file_actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     }
     if (action_error != 0) {
@@ -459,7 +462,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     file_actions_ptr = &file_actions;
   }
 
-  pid_t child = 0;
+  pid_t child = 0; // NOLINT(misc-include-cleaner)
 #ifdef __APPLE__
   char *const *environment = *_NSGetEnviron();
 #else
@@ -509,7 +512,7 @@ auto set_environment(const char *name, const char *value) -> bool {
   return value == nullptr && GetLastError() == ERROR_ENVVAR_NOT_FOUND;
 #else
   // POSIX callers synchronize environment access as documented in platform.h.
-  // NOLINTNEXTLINE(concurrency-mt-unsafe)
+  // NOLINTNEXTLINE(concurrency-mt-unsafe,misc-include-cleaner)
   return value == nullptr ? unsetenv(name) == 0 : setenv(name, value, 1) == 0;
 #endif
 }
@@ -550,11 +553,12 @@ auto open_binary_read(const char *path) -> std::FILE * {
   return _fsopen(path, "rbN", _SH_DENYNO);
 #else
   // No variadic mode argument is required without O_CREAT or O_TMPFILE.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner)
   const int descriptor = open(path, O_RDONLY | O_CLOEXEC);
   if (descriptor == -1) {
     return nullptr;
   }
+  // NOLINTNEXTLINE(misc-include-cleaner)
   if (auto *stream = fdopen(descriptor, "rb"); stream != nullptr) {
     return stream;
   }
@@ -574,7 +578,7 @@ auto is_terminal(std::FILE *stream) -> bool {
 #ifdef _WIN32
   return _isatty(_fileno(stream)) != 0;
 #else
-  return isatty(fileno(stream)) != 0;
+  return isatty(fileno(stream)) != 0; // NOLINT(misc-include-cleaner)
 #endif
 }
 
@@ -639,7 +643,8 @@ auto create_private_directory(const std::filesystem::path &path)
     }
   }
 #else
-  result.created = ::mkdir(path.c_str(), S_IRWXU) == 0;
+  result.created =
+      ::mkdir(path.c_str(), S_IRWXU) == 0; // NOLINT(misc-include-cleaner)
   if (!result.created) {
     result.error = std::error_code(errno, std::generic_category());
   }

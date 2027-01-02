@@ -147,8 +147,10 @@ auto open_binary_output_cloexec(const char *path) -> std::FILE * {
   return stream;
 #else
   // The creation mode is filtered by the process umask.
+  // NOLINTBEGIN(misc-include-cleaner)
   constexpr mode_t mode =
       S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+  // NOLINTEND(misc-include-cleaner)
   constexpr int flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
   int descriptor = -1;
   for (;;) {
@@ -246,6 +248,12 @@ inline auto make_uint16x4(std::uint16_t w0, std::uint16_t w1, std::uint16_t w2,
                      (static_cast<std::uint64_t>(w1) << 16U) |
                      (static_cast<std::uint64_t>(w2) << 32U) |
                      (static_cast<std::uint64_t>(w3) << 48U));
+}
+
+inline auto make_adler_weights(std::uint16_t first) -> uint16x4_t {
+  return make_uint16x4(first, static_cast<std::uint16_t>(first - 1),
+                       static_cast<std::uint16_t>(first - 2),
+                       static_cast<std::uint16_t>(first - 3));
 }
 #endif
 
@@ -395,21 +403,23 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     v_s2 = vshlq_n_u32(v_s2, kAdlerBatchShift);
 
     v_s2 = vmlal_u16(v_s2, vget_low_u16(v_column_sum_1),
-                     make_uint16x4(32, 31, 30, 29));
+                     make_adler_weights(kAdlerBatchBytes));
     v_s2 = vmlal_u16(v_s2, vget_high_u16(v_column_sum_1),
-                     make_uint16x4(28, 27, 26, 25));
+                     make_adler_weights(kAdlerBatchBytes - 4));
     v_s2 = vmlal_u16(v_s2, vget_low_u16(v_column_sum_2),
-                     make_uint16x4(24, 23, 22, 21));
+                     make_adler_weights(kAdlerBatchBytes - 2 * 4));
     v_s2 = vmlal_u16(v_s2, vget_high_u16(v_column_sum_2),
-                     make_uint16x4(20, 19, 18, 17));
+                     make_adler_weights(kAdlerBatchBytes - 3 * 4));
     v_s2 = vmlal_u16(v_s2, vget_low_u16(v_column_sum_3),
-                     make_uint16x4(16, 15, 14, 13));
+                     make_adler_weights(kAdlerBatchBytes - kVectorBytes));
     v_s2 = vmlal_u16(v_s2, vget_high_u16(v_column_sum_3),
-                     make_uint16x4(12, 11, 10, 9));
-    v_s2 = vmlal_u16(v_s2, vget_low_u16(v_column_sum_4),
-                     make_uint16x4(8, 7, 6, 5));
-    v_s2 = vmlal_u16(v_s2, vget_high_u16(v_column_sum_4),
-                     make_uint16x4(4, 3, 2, 1));
+                     make_adler_weights(kAdlerBatchBytes - kVectorBytes - 4));
+    v_s2 =
+        vmlal_u16(v_s2, vget_low_u16(v_column_sum_4),
+                  make_adler_weights(kAdlerBatchBytes - kVectorBytes - 2 * 4));
+    v_s2 =
+        vmlal_u16(v_s2, vget_high_u16(v_column_sum_4),
+                  make_adler_weights(kAdlerBatchBytes - kVectorBytes - 3 * 4));
 
     const uint32x2_t v_sum1 =
         vpadd_u32(vget_low_u32(v_s1), vget_high_u32(v_s1));
@@ -3680,128 +3690,19 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     const int8x16_t rank1_vector = vdupq_n_s8(rank1);
     const int8x16_t rank2_vector = vdupq_n_s8(rank2);
-    int8x16_t first_vector;
-    int8x16_t second_vector;
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 0>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 1>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 2>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 3>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 4>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 5>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 6>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 7>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 8>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 9>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 8>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 9>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 10>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 11>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 10>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 11>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 12>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 13>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 12>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 13>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 14>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 15>());
-    first_vector = vsubq_s8(
-        vsubq_s8(first_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
+    [&]<std::size_t... lane>(std::index_sequence<lane...>) {
+      (
+          [&] {
+            auto const segment = ranksSpan.subspan<lane * sizeof(int8x16_t)>();
+            auto const values = load_simd<int8x16_t>(segment);
+            const int8x16_t updated = vsubq_s8(
+                vsubq_s8(values,
+                         vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, values))),
+                vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, values)));
+            store_simd(segment, updated);
+          }(),
+          ...);
+    }(std::make_index_sequence<ALPHABET_SIZE / sizeof(int8x16_t)>{});
 #else
     for (int t = 0; t < ALPHABET_SIZE; ++t) {
       ranks.at(t) -= (rank1 > ranks.at(t) ? (signed char)-1 : (signed char)0) +
@@ -3919,104 +3820,17 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     }(std::make_index_sequence<ALPHABET_SIZE / sizeof(__m128i)>{});
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     const int8x16_t rank_vector = vdupq_n_s8(rank);
-    int8x16_t first_vector;
-    int8x16_t second_vector;
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 0>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 1>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 2>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 3>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 4>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 5>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 6>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 7>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 8>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 9>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 8>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 9>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 10>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 11>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 10>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 11>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 12>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 13>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 12>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 13>(), second_vector);
-
-    first_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 14>());
-    second_vector =
-        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 15>());
-    first_vector = vsubq_s8(
-        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector =
-        vsubq_s8(second_vector,
-                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
-    store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
+    [&]<std::size_t... lane>(std::index_sequence<lane...>) {
+      (
+          [&] {
+            auto const segment = ranksSpan.subspan<lane * sizeof(int8x16_t)>();
+            auto const values = load_simd<int8x16_t>(segment);
+            const int8x16_t updated = vsubq_s8(
+                values, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, values)));
+            store_simd(segment, updated);
+          }(),
+          ...);
+    }(std::make_index_sequence<ALPHABET_SIZE / sizeof(int8x16_t)>{});
 #else
     for (int t = 0; t < ALPHABET_SIZE; ++t) {
       ranks.at(t) -= (ranks.at(t) < rank ? -1 : 0);

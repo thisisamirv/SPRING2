@@ -75,10 +75,12 @@ TEST_CASE("Apple HTTP wrappers construct URLs and return responses") {
 TEST_CASE("Apple HTTP wrappers propagate errors in priority order") {
   auto &metadata_result = state().metadata_result;
   auto &recount_result = state().recount_result;
-  metadata_result = {.error = "transport error",
-                     .exception = std::make_exception_ptr(
-                         std::runtime_error("callback error")),
-                     .oversized = true};
+  metadata_result = {
+      .error = "transport error",
+      .exception =
+          std::make_exception_ptr(std::runtime_error("callback error")),
+      .oversized = true,
+  };
   CHECK_THROWS_WITH(spring::metadata_http_get("/"), "callback error");
   metadata_result = {.error = "transport error", .oversized = true};
   CHECK_THROWS_WITH(spring::metadata_http_get("/"),
@@ -86,10 +88,12 @@ TEST_CASE("Apple HTTP wrappers propagate errors in priority order") {
   metadata_result = {.error = "transport error"};
   CHECK_THROWS_WITH(spring::metadata_http_get("/"), "transport error");
 
-  recount_result = {.error = "transport error",
-                    .exception = std::make_exception_ptr(
-                        std::runtime_error("callback error")),
-                    .oversized = true};
+  recount_result = {
+      .error = "transport error",
+      .exception =
+          std::make_exception_ptr(std::runtime_error("callback error")),
+      .oversized = true,
+  };
   CHECK_THROWS_WITH(recount3_http::get("/"), "callback error");
   recount_result = {.error = "transport error", .oversized = true};
   CHECK_THROWS_WITH(recount3_http::get("/"), "Snaptron response exceeds 1 MiB");

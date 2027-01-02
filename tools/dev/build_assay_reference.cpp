@@ -151,23 +151,24 @@ void verify(const fs::path &path, std::string_view expected) {
   }
 }
 
-auto open_output(const fs::path &path, bool force) -> std::FILE * {
+using output_file = std::unique_ptr<std::FILE, int (*)(std::FILE *)>;
+
+auto open_output(const fs::path &path, bool force) -> output_file {
 #ifdef _MSC_VER
   std::FILE *output = nullptr;
   // _wfopen_s sets output to null on failure.
   static_cast<void>(_wfopen_s(&output, path.c_str(), force ? L"wb" : L"wbx"));
-  return output;
+  return {output, &std::fclose};
 #elif defined(_WIN32)
-  return _wfopen(path.c_str(), force ? L"wb" : L"wbx");
+  return {_wfopen(path.c_str(), force ? L"wb" : L"wbx"), &std::fclose};
 #else
-  return std::fopen(path.c_str(), force ? "wb" : "wbx");
+  return {std::fopen(path.c_str(), force ? "wb" : "wbx"), &std::fclose};
 #endif
 }
 
 void write_output(const fs::path &path, const std::string &contents,
                   bool force = false) {
-  using output_file = std::unique_ptr<std::FILE, int (*)(std::FILE *)>;
-  output_file output(open_output(path, force), &std::fclose);
+  auto output = open_output(path, force);
   if (output == nullptr) {
     throw std::runtime_error("Cannot create output: " + path.string());
   }

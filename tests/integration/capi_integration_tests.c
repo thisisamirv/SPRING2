@@ -114,14 +114,15 @@ static FILE *open_binary_input_cloexec(const char *path) {
 #else
   int descriptor = -1;
   do {
-    descriptor = open(path, O_RDONLY | O_CLOEXEC);
+    descriptor =
+        open(path, O_RDONLY | O_CLOEXEC); /* NOLINT(misc-include-cleaner) */
     /* POSIX provides EINTR through <errno.h>, not a Linux-internal header. */
     /* NOLINTNEXTLINE(misc-include-cleaner) */
   } while (descriptor == -1 && errno == EINTR);
   if (descriptor == -1) {
     return NULL;
   }
-  FILE *stream = fdopen(descriptor, "rb");
+  FILE *stream = fdopen(descriptor, "rb"); /* NOLINT(misc-include-cleaner) */
   if (stream == NULL) {
     close(descriptor);
   }
@@ -147,6 +148,7 @@ static FILE *open_binary_output_cloexec(const char *path) {
   do {
     const int permissions = 0666;
     descriptor =
+        /* NOLINTNEXTLINE(misc-include-cleaner) */
         open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, permissions);
   } while (descriptor == -1 && errno == EINTR);
   if (descriptor == -1) {

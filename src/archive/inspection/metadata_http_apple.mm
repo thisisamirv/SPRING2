@@ -96,9 +96,10 @@
   (void)session;
   (void)task;
   try {
-    if (taskError && result.error.empty()) {
+    if (taskError != nullptr && result.error.empty()) {
       const char *description = taskError.localizedDescription.UTF8String;
-      result.error = description ? description : "NSURLSession request failed.";
+      result.error =
+          description != nullptr ? description : "NSURLSession request failed.";
     }
   } catch (...) {
     result.exception = std::current_exception();

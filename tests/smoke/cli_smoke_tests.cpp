@@ -122,10 +122,11 @@ TEST_CASE("Platform process status normalization preserves failures") {
 #ifdef _WIN32
   CHECK(spring::platform::normalize_process_status(kExitCode) == kExitCode);
 #else
-  constexpr int kExitStatusShift = 8;
+  constexpr unsigned int kExitStatusShift = 8;
   constexpr int kSignalStatus = 9;
-  CHECK(spring::platform::normalize_process_status(
-            kExitCode << kExitStatusShift) == kExitCode);
+  CHECK(spring::platform::normalize_process_status(static_cast<int>(
+            static_cast<unsigned int>(kExitCode) << kExitStatusShift)) ==
+        kExitCode);
   CHECK(spring::platform::normalize_process_status(kSignalStatus) ==
         kSignalStatus);
 #endif

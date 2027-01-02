@@ -54,8 +54,12 @@ TEST_CASE(
       "project_header.h",
       "source.cpp",
   };
-  const std::vector<std::string> expected{"clang++", "-include",
-                                          "project_header.h", "source.cpp"};
+  const std::vector<std::string> expected{
+      "clang++",
+      "-include",
+      "project_header.h",
+      "source.cpp",
+  };
   CHECK(spring::dev::tidy::sanitize_arguments(arguments) == expected);
 }
 

@@ -186,8 +186,10 @@ auto perform(const std::string &path, const char *host, unsigned short port,
   const auto origin = std::string(secure ? "https://" : "http://") + host +
                       ":" + std::to_string(port);
   httplib::Client client(origin);
-  client.set_connection_timeout(10);
-  client.set_read_timeout(30);
+  constexpr auto kConnectionTimeoutSeconds = 10;
+  constexpr auto kReadTimeoutSeconds = 30;
+  client.set_connection_timeout(kConnectionTimeoutSeconds);
+  client.set_read_timeout(kReadTimeoutSeconds);
   client.set_follow_location(false);
   client.set_decompress(false);
   client.enable_server_certificate_verification(true);
@@ -224,11 +226,12 @@ auto perform(const std::string &path, const char *host, unsigned short port,
       throw std::runtime_error("Unsupported Snaptron Content-Encoding");
     }
   }
-  return {response->status, std::move(body)};
+  return {.status = response->status, .body = std::move(body)};
 }
 } // namespace
 auto get(const std::string &path) -> Response {
-  return perform(path, "snaptron.cs.jhu.edu", 443, true);
+  constexpr auto kHttpsPort = 443;
+  return perform(path, "snaptron.cs.jhu.edu", kHttpsPort, true);
 }
 #ifdef SPRING_RECOUNT3_HTTP_TESTING
 auto get_for_test(const std::string &path, unsigned short port, bool secure)

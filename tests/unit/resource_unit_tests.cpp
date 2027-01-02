@@ -33,7 +33,11 @@
 #include "libbsc.h"
 
 #ifdef __linux__
+// POSIX environment functions are declared by this header.
+// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
+#include <stdlib.h> // IWYU pragma: keep
 #include <sys/resource.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #elif defined(_WIN32)
@@ -368,9 +372,9 @@ struct environment_override {
       previous_value = previous;
     }
     if (value == nullptr) {
-      unsetenv(variable);
+      unsetenv(variable); // NOLINT(misc-include-cleaner)
     } else {
-      setenv(variable, value, 1);
+      setenv(variable, value, 1); // NOLINT(misc-include-cleaner)
     }
   }
 
@@ -816,7 +820,7 @@ TEST_CASE("Linux address space limits constrain detected memory") {
   REQUIRE(getrlimit(RLIMIT_AS, &limit) == 0);
   REQUIRE((limit.rlim_max == RLIM_INFINITY || limit.rlim_max >= target_limit));
 
-  const pid_t child = fork();
+  const pid_t child = fork(); // NOLINT(misc-include-cleaner)
   REQUIRE(child >= 0);
   if (child == 0) {
     limit.rlim_cur = target_limit;
@@ -838,8 +842,8 @@ TEST_CASE("Linux address space limits constrain detected memory") {
   }
   int status = 0;
   REQUIRE(waitpid(child, &status, 0) == child);
-  REQUIRE(WIFEXITED(status));
-  CHECK(WEXITSTATUS(status) == 0);
+  REQUIRE(WIFEXITED(status));      // NOLINT(misc-include-cleaner)
+  CHECK(WEXITSTATUS(status) == 0); // NOLINT(misc-include-cleaner)
 }
 
 TEST_CASE("HTCondor request and slot memory are read from ClassAds") {

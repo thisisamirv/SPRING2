@@ -30,27 +30,31 @@ For editor integration, use the compilation database in `out/build/compile_comma
 
 This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 39 clang-tidy sites, 7 inline Cppcheck suppressions and 20 IWYU annotation sites. Each matching begin/end range counts as one site. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
+Counts are sites, not individual check names: 96 clang-tidy sites, 7 inline Cppcheck suppressions and 28 IWYU annotation sites. Each matching begin/end range counts as one site. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
 
-`NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions.
+`NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions. The POSIX `misc-include-cleaner` sites below address incorrect system-header attribution despite direct public-header includes.
 
 ### Clang-tidy
 
-- [src/app/main.cpp](../../src/app/main.cpp): 48 NEXTLINE `modernize-deprecated-headers`
+- [src/app/main.cpp](../../src/app/main.cpp): NEXTLINE `modernize-deprecated-headers`; NEXTLINE `misc-include-cleaner` for POSIX `SIGPIPE` in `<signal.h>`.
 - [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast` for POSIX `dlsym`; NEXTLINE `concurrency-mt-unsafe` for `dlerror`, which is thread-safe on glibc but not guaranteed so by POSIX.
 - [src/archive/sha256.cpp](../../src/archive/sha256.cpp): 148–234 RANGE `portability-simd-intrinsics`
 - [src/common/bounded_access.h](../../src/common/bounded_access.h): 22 NEXTLINE `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`
 - [src/common/core_utils.h](../../src/common/core_utils.h): 17 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void`
-- [src/common/platform.cpp](../../src/common/platform.cpp): NEXTLINE `modernize-deprecated-headers`; NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg` (two-argument `open` needs no variadic mode); NEXTLINE `concurrency-mt-unsafe`
+- [src/common/platform.cpp](../../src/common/platform.cpp): two NEXTLINE sites for deprecated headers; NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg` (two-argument `open` needs no variadic mode); two NEXTLINE `concurrency-mt-unsafe`; ten INLINE or NEXTLINE `misc-include-cleaner` sites.
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 71 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr`
 - [src/resource/memory_budget.cpp](../../src/resource/memory_budget.cpp): 92–152 RANGE `cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic`; 169 NEXTLINE `misc-include-cleaner`
+- [src/resource/memory_budget_operators.cpp](../../src/resource/memory_budget_operators.cpp): NEXTLINE `misc-const-correctness` for writable allocated memory.
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; two NEXTLINE and one RANGE `misc-include-cleaner`; one RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
-- [tests/integration/capi_integration_tests.c](../../tests/integration/capi_integration_tests.c): NEXTLINE `misc-include-cleaner` for `EINTR`, which POSIX provides through `<errno.h>`.
+- [tests/integration/capi_integration_tests.c](../../tests/integration/capi_integration_tests.c): four INLINE or NEXTLINE `misc-include-cleaner` sites for POSIX file APIs and `EINTR`.
 - [tests/integration/reorder_integration_tests.cpp](../../tests/integration/reorder_integration_tests.cpp): NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
+- [tests/support/measured_process.cpp](../../tests/support/measured_process.cpp): NEXTLINE deprecated-header checks for POSIX signals; NEXTLINE `android-cloexec-pipe` for the non-Linux fallback; RANGE `cppcoreguidelines-pro-type-vararg,hicpp-vararg` for `open` with a creation mode; NEXTLINE `cppcoreguidelines-pro-type-union-access` for glibc's `ru_maxrss` layout; twelve INLINE, NEXTLINE, or RANGE `misc-include-cleaner` sites.
 - [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 16 NEXTLINE `modernize-deprecated-headers`
+- [tests/unit/archive_unit_tests.cpp](../../tests/unit/archive_unit_tests.cpp): two NEXTLINE sites for POSIX headers; NEXTLINE `android-cloexec-socket` for platforms without `SOCK_CLOEXEC`; NEXTLINE `android-cloexec-accept` because macOS lacks `accept4`; fifteen INLINE or NEXTLINE `misc-include-cleaner` sites.
+- [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): NEXTLINE deprecated-header checks for POSIX environment functions; five INLINE `misc-include-cleaner` sites for POSIX environment and process APIs.
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): 195 INLINE `misc-include-cleaner` for `GetConsoleCP` in `<wincon.h>`.
 - [tools/dev/support/system-stubs/TargetConditionals.h](../../tools/dev/support/system-stubs/TargetConditionals.h): 5–9 RANGE `cppcoreguidelines-macro-usage`
-- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 106, 125, 142, 165 NEXTLINE `misc-include-cleaner`; 116, 156 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 264–368, 3508–4046 RANGE `portability-simd-intrinsics`
+- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): four NEXTLINE and one RANGE `misc-include-cleaner`; two NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; two RANGE `portability-simd-intrinsics`
 - [vendor/libdeflate.c](../../vendor/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 656 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 4093–5237 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 5202–5215 RANGE `misc-redundant-expression`
 - [vendor/zlib.c](../../vendor/zlib.c): 863, 869 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2690, 2805, 2809 NEXTLINE `misc-include-cleaner`
 
@@ -67,13 +71,14 @@ Counts are sites, not individual check names: 39 clang-tidy sites, 7 inline Cppc
 ### IWYU include annotations
 
 - [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): 71 KEEP `windows.h`
-- [src/common/platform.cpp](../../src/common/platform.cpp): 27 KEEP `windows.h`
+- [src/common/platform.cpp](../../src/common/platform.cpp): KEEP `windows.h` and POSIX `sys/types.h`.
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 16 KEEP `windows.h`
 - [src/pch.h](../../src/pch.h): 9–42 EXPORT RANGE
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 29 KEEP `windows.h`; 40 KEEP `mach/mach.h`
-- [tests/support/measured_process.cpp](../../tests/support/measured_process.cpp): KEEP `windows.h` for dependent Win32 headers.
+- [tests/support/measured_process.cpp](../../tests/support/measured_process.cpp): KEEP `windows.h` for dependent Win32 headers and `sys/resource.h`, `sys/time.h`, and `sys/types.h` for POSIX types.
 - [tests/support/command_line.cpp](../../tests/support/command_line.cpp): KEEP `windows.h` for dependent Win32 headers.
-- [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): 43 KEEP `windows.h`
+- [tests/unit/archive_unit_tests.cpp](../../tests/unit/archive_unit_tests.cpp): KEEP `pthread.h`, `sys/select.h`, and `sys/time.h` for POSIX APIs used by the test server.
+- [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): KEEP `windows.h` and POSIX `stdlib.h`.
 - [tools/dev/generate_sbom.cpp](../../tools/dev/generate_sbom.cpp): KEEP `windows.h` for BCrypt declarations.
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp) and [tools/dev/support/compile_database.cpp](../../tools/dev/support/compile_database.cpp): KEEP `windows.h` for dependent Win32 headers.
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): 32 KEEP `wincon.h` for the Windows console API.

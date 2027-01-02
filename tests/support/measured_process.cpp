@@ -45,12 +45,15 @@
 #include <winnt.h>
 #else
 #include <cerrno>
-#include <csignal>
 #include <fcntl.h>
 #include <iterator>
 #include <poll.h>
-#include <sys/resource.h>
-#include <sys/types.h>
+// POSIX kill and signal constants are declared by this header.
+// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
+#include <signal.h>
+#include <sys/resource.h> // IWYU pragma: keep
+#include <sys/time.h>     // IWYU pragma: keep
+#include <sys/types.h>    // IWYU pragma: keep
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -300,6 +303,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
 
 #else
 
+// NOLINTNEXTLINE(misc-include-cleaner)
 auto timeval_seconds(const timeval &time) -> double {
   constexpr double kMicrosecondsPerSecond = 1e6;
   return static_cast<double>(time.tv_sec) +
@@ -323,21 +327,20 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
 #ifdef __linux__
   if (pipe2(pipe_ends.data(), O_CLOEXEC) != 0) {
 #else
-#ifdef __APPLE__
-  // macOS does not provide pipe2.
+  // The fallback is needed on platforms without pipe2, including macOS.
   // NOLINTNEXTLINE(android-cloexec-pipe)
-#endif
   if (pipe(pipe_ends.data()) != 0) {
 #endif
     throw std::runtime_error("Cannot create an output pipe.");
   }
   int stderr_file = -1;
   if (!options.stderr_path.empty()) {
-    constexpr mode_t kStderrFileMode = 0600;
+    constexpr mode_t kStderrFileMode = 0600; // NOLINT(misc-include-cleaner)
     // The creation mode is required with O_CREAT.
     // NOLINTBEGIN(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     stderr_file =
-        open(options.stderr_path.c_str(),
+        open(options.stderr_path.c_str(), // NOLINT(misc-include-cleaner)
+             // NOLINTNEXTLINE(misc-include-cleaner)
              O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, kStderrFileMode);
     // NOLINTEND(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     if (stderr_file < 0) {
@@ -349,7 +352,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   }
   std::cout << std::flush;
   const Clock::time_point start = Clock::now();
-  const pid_t child = fork();
+  const pid_t child = fork(); // NOLINT(misc-include-cleaner)
   if (child < 0) {
     close(pipe_ends.at(0));
     close(pipe_ends.at(1));
@@ -387,15 +390,20 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
     if (!timed_out && options.timeout_seconds > 0 &&
         seconds_since(start) >= options.timeout_seconds) {
       timed_out = true;
-      kill(child, SIGKILL);
+      kill(child, SIGKILL); // NOLINT(misc-include-cleaner)
     }
     if (options.on_tick) {
       options.on_tick();
     }
-    pollfd descriptor{.fd = output_open ? pipe_ends.at(0) : -1,
-                      .events = POLLIN,
-                      .revents = 0};
+    // NOLINTNEXTLINE(misc-include-cleaner)
+    pollfd descriptor{
+        .fd = output_open ? pipe_ends.at(0) : -1,
+        .events = POLLIN, // NOLINT(misc-include-cleaner)
+        .revents = 0,
+    };
+    // NOLINTNEXTLINE(misc-include-cleaner)
     if (poll(&descriptor, 1, kPollMilliseconds) > 0) {
+      // NOLINTNEXTLINE(misc-include-cleaner)
       const ssize_t count = read(pipe_ends.at(0), buffer.data(), buffer.size());
       if (count > 0) {
         sink.feed({buffer.data(), static_cast<std::size_t>(count)});
@@ -403,7 +411,8 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
       }
       output_open = count < 0 && errno == EINTR;
     }
-    const pid_t finished = wait4(child, &status, WNOHANG, &usage);
+    const pid_t finished =
+        wait4(child, &status, WNOHANG, &usage); // NOLINT(misc-include-cleaner)
     if (finished == child) {
       break;
     }
@@ -423,8 +432,10 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   }
   close(pipe_ends.at(0));
   metrics.elapsed_seconds = seconds_since(start);
+  // NOLINTBEGIN(misc-include-cleaner)
   metrics.return_code =
       WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+  // NOLINTEND(misc-include-cleaner)
   metrics.user_seconds = timeval_seconds(usage.ru_utime);
   metrics.system_seconds = timeval_seconds(usage.ru_stime);
 #ifdef __APPLE__
@@ -432,6 +443,8 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   metrics.max_rss_kb =
       static_cast<std::int64_t>(usage.ru_maxrss / kBytesPerKibibyte);
 #else
+  // glibc exposes ru_maxrss through an ABI padding union on some targets.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
   metrics.max_rss_kb = static_cast<std::int64_t>(usage.ru_maxrss);
 #endif
   return timed_out;

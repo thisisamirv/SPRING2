@@ -399,7 +399,9 @@ auto parse_memory_amount_bytes(const std::string_view text,
     return std::nullopt;
   }
 
-  std::string unit(std::string_view(value.c_str()).substr(suffix_offset));
+  // std::stold parses only up to the first embedded NUL.
+  const auto prefix = std::string_view(value).substr(0, value.find('\0'));
+  std::string unit(prefix.substr(suffix_offset));
   std::ranges::transform(unit, unit.begin(), [](const unsigned char character) {
     return static_cast<char>(std::toupper(character));
   });

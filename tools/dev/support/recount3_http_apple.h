@@ -6,7 +6,7 @@
 #include <string>
 
 namespace recount3_http {
-auto apple_request(const std::string &url) -> spring::apple_http_result;
+auto apple_request(const std::string &text) -> spring::apple_http_result;
 } // namespace recount3_http
 
 #endif

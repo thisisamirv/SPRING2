@@ -24,12 +24,14 @@
 #include <minwindef.h>
 #include <ws2tcpip.h>
 #else
-#include <arpa/inet.h>
 #include <netdb.h>
-#include <pthread.h>
+#include <pthread.h> // IWYU pragma: keep
+// POSIX signal types and functions are declared by this header.
+// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
 #include <signal.h>
-#include <sys/select.h>
+#include <sys/select.h> // IWYU pragma: keep
 #include <sys/socket.h>
+#include <sys/time.h> // IWYU pragma: keep
 #include <unistd.h>
 #endif
 
@@ -45,18 +47,31 @@
 #include "../../src/archive/sha256.h"
 #include "../../src/archive/tar_utils.h"
 #include "../../src/common/bounded_access.h"
+#ifdef _WIN32
 #include "../../src/common/core_utils.h"
+#endif
 #include "../../src/common/params.h"
 #include "../../src/decompression/archive_record_reconstruction.h"
 #include "../../src/decompression/workflow/archive_decompression_plan.h"
 #include "../../tools/dev/support/recount3_http.h"
 #ifdef __linux__
 #include "../../vendor/httplib.h"
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <openssl/asn1.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
+#include <openssl/ssl.h>
+#include <openssl/tls1.h>
+#include <openssl/types.h>
 #include <openssl/x509.h>
+// POSIX fileno is declared by this header.
+// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
+#include <stdio.h>
 #endif
 #include "../support/doctest/doctest.h"
 #include "io_utils.h"
@@ -562,10 +577,10 @@ TEST_CASE("HTTP interface address contains only the formatted address") {
         interface->ifa_addr->sa_family != AF_INET) {
       continue;
     }
-    const auto *address =
-        reinterpret_cast<const sockaddr_in *>(interface->ifa_addr);
+    sockaddr_in address{};
+    std::memcpy(&address, interface->ifa_addr, sizeof(address));
     std::array<char, INET_ADDRSTRLEN> formatted{};
-    REQUIRE(inet_ntop(AF_INET, &address->sin_addr, formatted.data(),
+    REQUIRE(inet_ntop(AF_INET, &address.sin_addr, formatted.data(),
                       formatted.size()) != nullptr);
     CHECK(httplib::detail::if2ip(AF_INET, interface->ifa_name) ==
           formatted.data());
@@ -645,11 +660,10 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   REQUIRE(X509_set_issuer_name(cert.get(), subject) == 1);
   REQUIRE(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0);
 
-  const auto close_file = [](std::FILE *file) { std::fclose(file); };
-  const std::unique_ptr<std::FILE, decltype(close_file)> cert_file(
-      std::tmpfile(), close_file);
-  const std::unique_ptr<std::FILE, decltype(close_file)> key_file(
-      std::tmpfile(), close_file);
+  const std::unique_ptr<std::FILE, decltype(&std::fclose)> cert_file(
+      std::tmpfile(), &std::fclose);
+  const std::unique_ptr<std::FILE, decltype(&std::fclose)> key_file(
+      std::tmpfile(), &std::fclose);
   REQUIRE(cert_file);
   REQUIRE(key_file);
   std::string password = "test-password";
@@ -661,33 +675,44 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   REQUIRE(std::fflush(key_file.get()) == 0);
 
   const auto cert_path =
-      "/proc/self/fd/" + std::to_string(fileno(cert_file.get()));
+      "/proc/self/fd/" +
+      std::to_string(fileno(cert_file.get())); // NOLINT(misc-include-cleaner)
   const auto key_path =
       "/proc/self/fd/" + std::to_string(fileno(key_file.get()));
   const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(
       SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
   REQUIRE(ctx);
-  char previous_userdata[] = "previous";
-  SSL_CTX_set_default_passwd_cb_userdata(ctx.get(), previous_userdata);
+  std::array previous_userdata{'p', 'r', 'e', 'v', 'i', 'o', 'u', 's', '\0'};
+  SSL_CTX_set_default_passwd_cb_userdata(ctx.get(), previous_userdata.data());
   CHECK(httplib::tls::set_client_cert_file(ctx.get(),
                                            {.cert = cert_path.c_str(),
                                             .key = key_path.c_str(),
                                             .password = password.c_str()}));
-  CHECK(SSL_CTX_get_default_passwd_cb_userdata(ctx.get()) == previous_userdata);
+  CHECK(SSL_CTX_get_default_passwd_cb_userdata(ctx.get()) ==
+        previous_userdata.data());
   CHECK_FALSE(
       httplib::tls::set_client_cert_file(ctx.get(), {.cert = cert_path.c_str(),
                                                      .key = key_path.c_str(),
                                                      .password = "incorrect"}));
-  CHECK(SSL_CTX_get_default_passwd_cb_userdata(ctx.get()) == previous_userdata);
+  CHECK(SSL_CTX_get_default_passwd_cb_userdata(ctx.get()) ==
+        previous_userdata.data());
 
   const auto read_file = [](std::FILE *file) {
-    std::rewind(file);
+    if (std::fseek(file, 0, SEEK_SET) != 0) {
+      throw std::runtime_error("Cannot seek temporary PEM file");
+    }
     std::string contents;
-    std::array<char, 4096> buffer{};
-    for (auto count = std::fread(buffer.data(), 1, buffer.size(), file);
-         count != 0;
-         count = std::fread(buffer.data(), 1, buffer.size(), file)) {
+    constexpr std::size_t kBufferBytes = 4096;
+    std::array<char, kBufferBytes> buffer{};
+    while (true) {
+      const auto count = std::fread(buffer.data(), 1, buffer.size(), file);
+      if (std::ferror(file) != 0) {
+        throw std::runtime_error("Cannot read temporary PEM file");
+      }
       contents.append(buffer.data(), count);
+      if (std::feof(file) != 0 || count < buffer.size()) {
+        break;
+      }
     }
     return contents;
   };
@@ -714,9 +739,12 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
     close(sockets[0]);
     close(sockets[1]);
   });
-  const timeval timeout{5, 0};
+  // NOLINTNEXTLINE(misc-include-cleaner)
+  const timeval timeout{.tv_sec = 5, .tv_usec = 0};
+  // NOLINTNEXTLINE(misc-include-cleaner)
   REQUIRE(setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout,
                      sizeof(timeout)) == 0);
+  // NOLINTNEXTLINE(misc-include-cleaner)
   REQUIRE(setsockopt(sockets[1], SOL_SOCKET, SO_SNDTIMEO, &timeout,
                      sizeof(timeout)) == 0);
   const std::unique_ptr<SSL, decltype(&SSL_free)> server(
@@ -731,7 +759,7 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   REQUIRE(initial_flags >= 0);
   std::atomic<int> server_result{0};
   std::jthread server_thread([&] {
-    sigset_t blocked{};
+    sigset_t blocked{}; // NOLINT(misc-include-cleaner)
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGPIPE);
     if (pthread_sigmask(SIG_BLOCK, &blocked, nullptr) == 0) {
@@ -1846,13 +1874,15 @@ public:
 #elif defined(SOCK_CLOEXEC)
       : listener_(socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
 #else
+      // SOCK_CLOEXEC is unavailable on macOS.
+      // NOLINTNEXTLINE(android-cloexec-socket)
       : listener_(socket(AF_INET, SOCK_STREAM, 0)) {
 #endif
     if (listener_.get() == invalid_socket) {
       throw std::runtime_error("Cannot create metadata test listener");
     }
 #ifndef _WIN32
-    if (listener_.get() >= FD_SETSIZE) {
+    if (listener_.get() >= FD_SETSIZE) { // NOLINT(misc-include-cleaner)
       throw std::runtime_error("Test listener exceeds select descriptor limit");
     }
 #endif
@@ -1876,7 +1906,7 @@ public:
     }
     int size = static_cast<int>(address->ai_addrlen);
 #else
-    socklen_t size = address->ai_addrlen;
+    socklen_t size = address->ai_addrlen; // NOLINT(misc-include-cleaner)
 #endif
     if (bind(listener_.get(), address->ai_addr, size) != 0 ||
         listen(listener_.get(), kMetadataListenBacklog) != 0) {
@@ -1925,18 +1955,19 @@ public:
 private:
   void serve() {
 #ifndef _WIN32
-    sigset_t blocked;
+    sigset_t blocked{}; // NOLINT(misc-include-cleaner)
     sigemptyset(&blocked);
-    sigaddset(&blocked, SIGPIPE);
+    sigaddset(&blocked, SIGPIPE); // NOLINT(misc-include-cleaner)
+    // NOLINTNEXTLINE(misc-include-cleaner)
     if (pthread_sigmask(SIG_BLOCK, &blocked, nullptr) != 0) {
       error_ = "Cannot block SIGPIPE";
       return;
     }
 #endif
     while (!stopping_) {
-      fd_set readable;
-      FD_ZERO(&readable);
-      FD_SET(listener_.get(), &readable);
+      fd_set readable;                    // NOLINT(misc-include-cleaner)
+      FD_ZERO(&readable);                 // NOLINT(misc-include-cleaner)
+      FD_SET(listener_.get(), &readable); // NOLINT(misc-include-cleaner)
 #ifdef _WIN32
       const timeval timeout{
           .tv_sec = 0,
@@ -1944,11 +1975,13 @@ private:
       };
       const auto ready = select(0, &readable, nullptr, nullptr, &timeout);
 #else
+      // NOLINTNEXTLINE(misc-include-cleaner)
       timeval timeout{
           .tv_sec = 0,
           .tv_usec = kMetadataSelectPollMicroseconds,
       };
       const auto ready =
+          // NOLINTNEXTLINE(misc-include-cleaner)
           select(listener_.get() + 1, &readable, nullptr, nullptr, &timeout);
 #endif
       if (ready < 0) {
@@ -1958,6 +1991,8 @@ private:
       if (ready == 0) {
         continue;
       }
+      // macOS does not provide accept4.
+      // NOLINTNEXTLINE(android-cloexec-accept)
       const socket_handle peer(accept(listener_.get(), nullptr, nullptr));
       if (peer.get() == invalid_socket) {
         error_ = "Cannot accept metadata test connection";
