@@ -208,191 +208,36 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 
 #elif defined(__APPLE__)
 
-#import <Foundation/Foundation.h>
+#include "metadata_http_apple.h"
 
-#include <cstddef>
 #include <exception>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
-@interface SpringMetadataDelegate : NSObject <NSURLSessionDataDelegate> {
-@public
-  std::string body;
-  std::string error;
-  std::exception_ptr exception;
-  NSInteger status;
-  BOOL oversized;
-  dispatch_semaphore_t done;
-}
-@end
-
-@implementation SpringMetadataDelegate
-- (void)URLSession:(NSURLSession *)session
-                          task:(NSURLSessionTask *)task
-    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
-                    newRequest:(NSURLRequest *)request
-             completionHandler:
-                 (void (^)(NSURLRequest *_Nullable))completionHandler {
-  (void)session;
-  (void)task;
-  (void)response;
-  (void)request;
-  completionHandler(nil);
-}
-
-- (void)URLSession:(NSURLSession *)session
-              dataTask:(NSURLSessionDataTask *)task
-    didReceiveResponse:(NSURLResponse *)response
-     completionHandler:
-         (void (^)(NSURLSessionResponseDisposition))completionHandler {
-  (void)session;
-  (void)task;
-  if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
-    NSHTTPURLResponse *http_response = (NSHTTPURLResponse *)response;
-    status = http_response.statusCode;
-    for (id key in http_response.allHeaderFields) {
-      if ([key isKindOfClass:[NSString class]] &&
-          [(NSString *)key caseInsensitiveCompare:@"Content-Encoding"] ==
-              NSOrderedSame) {
-        id value = http_response.allHeaderFields[key];
-        if ([value isKindOfClass:[NSString class]] &&
-            [(NSString *)value length] != 0 &&
-            [(NSString *)value caseInsensitiveCompare:@"identity"] !=
-                NSOrderedSame) {
-          try {
-            error = "Unsupported metadata Content-Encoding.";
-          } catch (...) {
-            exception = std::current_exception();
-          }
-          completionHandler(NSURLSessionResponseCancel);
-          return;
-        }
-      }
-    }
-    completionHandler(NSURLSessionResponseAllow);
-  } else {
-    try {
-      error = "NSURLSession returned a non-HTTP response.";
-    } catch (...) {
-      exception = std::current_exception();
-    }
-    completionHandler(NSURLSessionResponseCancel);
-  }
-}
-
-- (void)URLSession:(NSURLSession *)session
-          dataTask:(NSURLSessionDataTask *)task
-    didReceiveData:(NSData *)data {
-  (void)session;
-  constexpr std::size_t kMaxResponseBytes = std::size_t{1024} * 1024U;
-  if (data.length > kMaxResponseBytes - body.size()) {
-    oversized = YES;
-    [task cancel];
-    return;
-  }
-  try {
-    body.append(static_cast<const char *>(data.bytes), data.length);
-  } catch (...) {
-    exception = std::current_exception();
-    [task cancel];
-  }
-}
-
-- (void)URLSession:(NSURLSession *)session
-                    task:(NSURLSessionTask *)task
-    didCompleteWithError:(NSError *_Nullable)taskError {
-  (void)session;
-  (void)task;
-  try {
-    if (taskError && error.empty()) {
-      const char *description = taskError.localizedDescription.UTF8String;
-      error = description ? description : "NSURLSession request failed.";
-    }
-  } catch (...) {
-    exception = std::current_exception();
-  }
-  dispatch_semaphore_signal(done);
-}
-@end
-
 namespace spring {
 namespace {
-
 auto perform_request(const std::string &path, const char *host,
                      unsigned short port, bool secure)
     -> metadata_http_response {
-  @autoreleasepool {
-    const auto url_string = std::string(secure ? "https://" : "http://") +
-                            host + ":" + std::to_string(port) + path;
-    NSString *url_text = [NSString stringWithUTF8String:url_string.c_str()];
-    if (!url_text) {
-      throw std::runtime_error("Cannot encode metadata URL.");
-    }
-    NSURL *url = [NSURL URLWithString:url_text];
-    if (!url) {
-      throw std::runtime_error("Cannot construct metadata URL.");
-    }
-    SpringMetadataDelegate *delegate = [SpringMetadataDelegate new];
-    if (!delegate) {
-      throw std::runtime_error("Cannot create NSURLSession delegate.");
-    }
-    delegate->done = dispatch_semaphore_create(0);
-    if (!delegate->done) {
-      throw std::runtime_error("Cannot create metadata request semaphore.");
-    }
-    NSURLSessionConfiguration *configuration =
-        [NSURLSessionConfiguration ephemeralSessionConfiguration];
-    if (!configuration) {
-      throw std::runtime_error("Cannot create NSURLSession configuration.");
-    }
-    constexpr int kRequestTimeoutSeconds = 30;
-    configuration.timeoutIntervalForRequest = kRequestTimeoutSeconds;
-    configuration.connectionProxyDictionary =
-        @{@"HTTPEnable" : @0,
-          @"HTTPSEnable" : @0};
-    NSOperationQueue *queue = [NSOperationQueue new];
-    if (!queue) {
-      throw std::runtime_error("Cannot create NSURLSession delegate queue.");
-    }
-    queue.maxConcurrentOperationCount = 1;
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                          delegate:delegate
-                                                     delegateQueue:queue];
-    if (!session) {
-      throw std::runtime_error("Cannot create NSURLSession.");
-    }
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    if (!request) {
-      [session invalidateAndCancel];
-      throw std::runtime_error("Cannot create metadata request.");
-    }
-    [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
-    NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
-    if (!task) {
-      [session invalidateAndCancel];
-      throw std::runtime_error("Cannot create NSURLSession task.");
-    }
-    [task resume];
-    dispatch_semaphore_wait(delegate->done, DISPATCH_TIME_FOREVER);
-    [session finishTasksAndInvalidate];
-    if (delegate->exception) {
-      std::rethrow_exception(delegate->exception);
-    }
-    if (delegate->oversized) {
-      throw std::runtime_error("Metadata response exceeds 1 MiB.");
-    }
-    if (!delegate->error.empty()) {
-      throw std::runtime_error(delegate->error);
-    }
-    return {static_cast<int>(delegate->status), std::move(delegate->body)};
+  const auto url = std::string(secure ? "https://" : "http://") + host + ":" +
+                   std::to_string(port) + path;
+  auto result = metadata_http_apple_request(url);
+  if (result.exception) {
+    std::rethrow_exception(result.exception);
   }
+  if (result.oversized) {
+    throw std::runtime_error("Metadata response exceeds 1 MiB.");
+  }
+  if (!result.error.empty()) {
+    throw std::runtime_error(result.error);
+  }
+  return {.status = result.status, .body = std::move(result.body)};
 }
-
 } // namespace
 
 auto metadata_http_get(const std::string &path) -> metadata_http_response {
-  constexpr unsigned short kHttpsPort = 443;
+  constexpr auto kHttpsPort = 443;
   return perform_request(path, "www.ebi.ac.uk", kHttpsPort, true);
 }
 
@@ -404,7 +249,6 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
   return perform_request(path, "127.0.0.1", port, secure);
 }
 #endif
-
 } // namespace spring
 
 #elif defined(__linux__)
@@ -632,6 +476,8 @@ auto append_chunk(const char *data, std::size_t bytes, void *context) noexcept
   return true;
 }
 
+// libcurl's write callback requires a mutable pointer parameter.
+// cppcheck-suppress constParameterCallback
 auto append_response(char *data, std::size_t size, std::size_t count,
                      void *context) noexcept -> std::size_t {
   if (size != 0 && count > kMaxResponse / size) {

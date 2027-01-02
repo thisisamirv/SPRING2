@@ -297,6 +297,11 @@ auto jobs_count() -> unsigned int {
 
 auto is_cpp_source(const fs::path &path) -> bool {
   const auto extension = lower(path.extension().string());
+#ifdef __APPLE__
+  if (extension == ".mm") {
+    return true;
+  }
+#endif
   return extension == ".c" || extension == ".cc" || extension == ".cpp" ||
          extension == ".cxx" || extension == ".h" || extension == ".hh" ||
          extension == ".hpp" || extension == ".hxx";
@@ -317,9 +322,13 @@ auto collect_sources(const std::vector<fs::path> &targets, bool include_headers)
         const auto ext = lower(file.extension().string());
         const auto generated = std::ranges::any_of(
             file, [](const auto &part) { return part == "CMakeFiles"; });
-        if (is_cpp_source(file) && !generated &&
-            (include_headers || ext == ".c" || ext == ".cc" || ext == ".cpp" ||
-             ext == ".cxx")) {
+        const bool source = ext == ".c" || ext == ".cc" || ext == ".cpp" ||
+                            ext == ".cxx"
+#ifdef __APPLE__
+                            || ext == ".mm"
+#endif
+            ;
+        if (is_cpp_source(file) && !generated && (include_headers || source)) {
           cpp.insert(fs::weakly_canonical(it->path()));
         }
       }
@@ -389,6 +398,7 @@ auto discover_system_includes(const tidy::CommandRunner &runner)
 }
 #endif
 
+#ifndef __APPLE__
 auto host_arch() -> std::string_view {
   std::string arch;
   if (const auto value =
@@ -412,6 +422,7 @@ auto host_arch() -> std::string_view {
   }
   return "x86_64";
 }
+#endif
 
 auto common_args(const tidy::CommandRunner &runner, bool msvc_driver)
     -> std::vector<std::string> {
@@ -425,8 +436,8 @@ auto common_args(const tidy::CommandRunner &runner, bool msvc_driver)
   if (fs::is_regular_file(root() / ".clang-tidy")) {
     args.push_back("--config-file=" + (root() / ".clang-tidy").string());
   }
-  const std::string arch(host_arch());
 #ifdef _WIN32
+  const std::string arch(host_arch());
   const auto includes = discover_system_includes(runner);
   const bool msvc =
       msvc_driver || std::ranges::any_of(includes, [](const auto &directory) {
@@ -488,9 +499,11 @@ auto common_args(const tidy::CommandRunner &runner, bool msvc_driver)
   args.insert(args.end(),
               {"--extra-arg=-w", "--extra-arg=-fconstexpr-steps=4194304"});
   if (!sdk.empty()) {
-    args.insert(args.end(),
-                {"--extra-arg-before=-isysroot", "--extra-arg-before=" + sdk,
-                 "--extra-arg-before=-stdlib=libc++"});
+    args.insert(args.end(), {
+                                "--extra-arg-before=-isysroot",
+                                "--extra-arg-before=" + sdk,
+                                "--extra-arg-before=-stdlib=libc++",
+                            });
   }
   if (xcrun) {
     const auto compiler = trim(
@@ -499,12 +512,15 @@ auto common_args(const tidy::CommandRunner &runner, bool msvc_driver)
     const auto dir = fs::path(compiler).parent_path().parent_path() /
                      "include" / "c++" / "v1";
     if (!compiler.empty() && fs::is_directory(dir)) {
-      args.insert(args.end(), {"--extra-arg-before=-isystem",
-                               "--extra-arg-before=" + dir.string()});
+      args.insert(args.end(), {
+                                  "--extra-arg-before=-isystem",
+                                  "--extra-arg-before=" + dir.string(),
+                              });
     }
   }
 #else
   static_cast<void>(msvc_driver);
+  const std::string arch(host_arch());
   std::string gcc_toolchain;
   if (const auto gcc = spring::dev::find_executable("g++")) {
     const auto libgcc = trim(

@@ -42,9 +42,8 @@
 #include <system_error>
 #include <thread>
 #include <vector>
-#ifdef _WIN32
-// include-cleaner attributes SIGBREAK to <signal.h>; <csignal> works at runtime
-// but is not recognized as its provider.
+#if defined(_WIN32) || defined(__APPLE__)
+// include-cleaner attributes platform-specific signals to <signal.h>.
 // NOLINTNEXTLINE(modernize-deprecated-headers)
 #include <signal.h>
 #endif

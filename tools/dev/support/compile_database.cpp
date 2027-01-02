@@ -42,7 +42,7 @@ auto lowercase(std::string text) -> std::string {
 
 auto is_pch_path(const std::string &argument) -> bool {
   const auto lower = lowercase(argument);
-  return lower.find("cmake_pch.h") != std::string::npos;
+  return lower.find("cmake_pch.") != std::string::npos;
 }
 
 auto argument_array(const std::vector<std::string> &arguments) -> Json {

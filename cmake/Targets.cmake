@@ -53,10 +53,9 @@ function(spring_enable_sra_metadata target_name)
 		target_link_libraries(${target_name} PRIVATE winhttp)
 	elseif(APPLE)
 		target_sources(${target_name}
-			PRIVATE "${source_dir}/archive/inspection/metadata_http.cpp"
-		)
-		set_source_files_properties("${source_dir}/archive/inspection/metadata_http.cpp"
-			PROPERTIES LANGUAGE OBJCXX
+			PRIVATE
+				"${source_dir}/archive/inspection/metadata_http.cpp"
+				"${source_dir}/archive/inspection/metadata_http_apple.mm"
 		)
 		target_compile_options(${target_name}
 			PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"

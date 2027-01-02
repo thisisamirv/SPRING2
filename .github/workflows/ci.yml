@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           git ls-files -z -- src tests vendor |
-            grep -zE '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$' |
+            grep -zE '\.(c|cc|cpp|cxx|mm|h|hh|hpp|hxx)$' |
             xargs -0 -r "$CLANG_FORMAT" --dry-run --Werror
 
       - name: Check CMake formatting

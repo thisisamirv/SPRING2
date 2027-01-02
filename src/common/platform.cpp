@@ -60,17 +60,20 @@
 #else
 #include <cerrno>
 #include <cstdlib>
-#include <cstring>
+#include <iterator>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#endif
 #include <fcntl.h>
 #include <spawn.h>
+// POSIX environment functions are declared by <stdlib.h>.
+// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern "C" {
-extern char **environ;
-}
 #endif
 
 namespace spring::platform {
@@ -399,15 +402,17 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     return {.status = -1, .launch_error = "Cannot launch an empty command."};
   }
 
+  std::vector<std::string> arguments = command_args;
   std::vector<char *> argv;
   argv.reserve(command_args.size() + 1);
-  for (const std::string &arg : command_args) {
-    argv.push_back(const_cast<char *>(arg.c_str()));
-  }
+  std::ranges::transform(arguments, std::back_inserter(argv),
+                         // POSIX argv requires mutable character pointers.
+                         // cppcheck-suppress constParameterReference
+                         [](std::string &arg) { return arg.data(); });
   argv.push_back(nullptr);
 
   posix_spawn_file_actions_t file_actions{};
-  posix_spawn_file_actions_t *file_actions_ptr = nullptr;
+  const posix_spawn_file_actions_t *file_actions_ptr = nullptr;
   if (options.stdout_path != nullptr || options.stderr_path != nullptr ||
       options.null_stdin) {
     int action_error = posix_spawn_file_actions_init(&file_actions);
@@ -416,7 +421,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
           .status = kPosixCommandCannotExecuteStatus,
           .launch_error =
               std::string("Unable to initialize process file actions: ") +
-              std::strerror(action_error),
+              std::error_code(action_error, std::generic_category()).message(),
       };
     }
     if (options.stdout_path != nullptr) {
@@ -446,16 +451,22 @@ auto run_process_impl(const std::vector<std::string> &command_args,
       posix_spawn_file_actions_destroy(&file_actions);
       return {
           .status = kPosixCommandCannotExecuteStatus,
-          .launch_error = std::string("Unable to configure process output: ") +
-                          std::strerror(action_error),
+          .launch_error =
+              std::string("Unable to configure process output: ") +
+              std::error_code(action_error, std::generic_category()).message(),
       };
     }
     file_actions_ptr = &file_actions;
   }
 
   pid_t child = 0;
+#ifdef __APPLE__
+  char *const *environment = *_NSGetEnviron();
+#else
+  char *const *environment = environ;
+#endif
   const int spawn_error = posix_spawnp(&child, argv.front(), file_actions_ptr,
-                                       nullptr, argv.data(), environ);
+                                       nullptr, argv.data(), environment);
   if (file_actions_ptr != nullptr) {
     posix_spawn_file_actions_destroy(&file_actions);
   }
@@ -463,8 +474,9 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     return {
         .status = spawn_error == ENOENT ? kPosixCommandNotFoundStatus
                                         : kPosixCommandCannotExecuteStatus,
-        .launch_error = std::string("Unable to start process: ") +
-                        std::strerror(spawn_error),
+        .launch_error =
+            std::string("Unable to start process: ") +
+            std::error_code(spawn_error, std::generic_category()).message(),
     };
   }
 
@@ -476,7 +488,8 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     return {
         .status = -1,
         .launch_error =
-            std::string("Unable to wait for process: ") + std::strerror(errno),
+            std::string("Unable to wait for process: ") +
+            std::error_code(errno, std::generic_category()).message(),
     };
   }
   return {.status = normalize_process_status(status), .launch_error = {}};
@@ -495,6 +508,8 @@ auto set_environment(const char *name, const char *value) -> bool {
   }
   return value == nullptr && GetLastError() == ERROR_ENVVAR_NOT_FOUND;
 #else
+  // POSIX callers synchronize environment access as documented in platform.h.
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   return value == nullptr ? unsetenv(name) == 0 : setenv(name, value, 1) == 0;
 #endif
 }
@@ -520,14 +535,13 @@ auto configure_utf8_console() -> bool {
 #endif
 }
 
+// The Windows CRT requires a mutable FILE pointer.
+// cppcheck-suppress constParameterPointer
 auto set_binary_stream(std::FILE *stream) -> bool {
-  if (stream == nullptr) {
-    return false;
-  }
 #ifdef _WIN32
-  return _setmode(_fileno(stream), _O_BINARY) != -1;
+  return stream != nullptr && _setmode(_fileno(stream), _O_BINARY) != -1;
 #else
-  return true;
+  return stream != nullptr;
 #endif
 }
 

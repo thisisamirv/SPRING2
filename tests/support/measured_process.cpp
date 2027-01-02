@@ -47,6 +47,7 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
+#include <iterator>
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/types.h>
@@ -302,7 +303,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
 auto timeval_seconds(const timeval &time) -> double {
   constexpr double kMicrosecondsPerSecond = 1e6;
   return static_cast<double>(time.tv_sec) +
-         static_cast<double>(time.tv_usec) / kMicrosecondsPerSecond;
+         (static_cast<double>(time.tv_usec) / kMicrosecondsPerSecond);
 }
 
 // Returns true when the timeout expired.
@@ -311,23 +312,37 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   std::vector<std::string> storage = command;
   std::vector<char *> argv;
   argv.reserve(storage.size() + 1);
-  for (std::string &argument : storage) {
-    argv.push_back(argument.data());
-  }
+  std::ranges::transform(storage, std::back_inserter(argv),
+                         // execvp requires mutable character pointers.
+                         // cppcheck-suppress constParameterReference
+                         [](std::string &argument) { return argument.data(); });
   argv.push_back(nullptr);
   const std::string directory = options.working_directory.string();
 
   std::array<int, 2> pipe_ends{};
+#ifdef __linux__
+  if (pipe2(pipe_ends.data(), O_CLOEXEC) != 0) {
+#else
+#ifdef __APPLE__
+  // macOS does not provide pipe2.
+  // NOLINTNEXTLINE(android-cloexec-pipe)
+#endif
   if (pipe(pipe_ends.data()) != 0) {
+#endif
     throw std::runtime_error("Cannot create an output pipe.");
   }
   int stderr_file = -1;
   if (!options.stderr_path.empty()) {
+    constexpr mode_t kStderrFileMode = 0600;
+    // The creation mode is required with O_CREAT.
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     stderr_file =
-        open(options.stderr_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        open(options.stderr_path.c_str(),
+             O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, kStderrFileMode);
+    // NOLINTEND(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     if (stderr_file < 0) {
-      close(pipe_ends[0]);
-      close(pipe_ends[1]);
+      close(pipe_ends.at(0));
+      close(pipe_ends.at(1));
       throw std::runtime_error("Cannot open stderr file " +
                                options.stderr_path.string() + ".");
     }
@@ -336,31 +351,32 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   const Clock::time_point start = Clock::now();
   const pid_t child = fork();
   if (child < 0) {
-    close(pipe_ends[0]);
-    close(pipe_ends[1]);
+    close(pipe_ends.at(0));
+    close(pipe_ends.at(1));
     if (stderr_file >= 0) {
       close(stderr_file);
     }
     throw std::runtime_error("Cannot fork " + command.front() + ".");
   }
   if (child == 0) {
-    dup2(pipe_ends[1], STDOUT_FILENO);
-    dup2(stderr_file >= 0 ? stderr_file : pipe_ends[1], STDERR_FILENO);
+    dup2(pipe_ends.at(1), STDOUT_FILENO);
+    dup2(stderr_file >= 0 ? stderr_file : pipe_ends.at(1), STDERR_FILENO);
     if (stderr_file >= 0) {
       close(stderr_file);
     }
-    close(pipe_ends[0]);
-    close(pipe_ends[1]);
-    if (stderr_file >= 0) {
-      close(stderr_file);
-    }
+    close(pipe_ends.at(0));
+    close(pipe_ends.at(1));
     if (directory.empty() || chdir(directory.c_str()) == 0) {
       execvp(argv.front(), argv.data());
     }
     std::perror(argv.front());
-    _exit(127);
+    constexpr int kCommandNotFoundStatus = 127;
+    _exit(kCommandNotFoundStatus);
   }
-  close(pipe_ends[1]);
+  close(pipe_ends.at(1));
+  if (stderr_file >= 0) {
+    close(stderr_file);
+  }
 
   std::array<char, kReadChunk> buffer{};
   bool timed_out = false;
@@ -376,9 +392,11 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
     if (options.on_tick) {
       options.on_tick();
     }
-    pollfd descriptor{output_open ? pipe_ends[0] : -1, POLLIN, 0};
+    pollfd descriptor{.fd = output_open ? pipe_ends.at(0) : -1,
+                      .events = POLLIN,
+                      .revents = 0};
     if (poll(&descriptor, 1, kPollMilliseconds) > 0) {
-      const ssize_t count = read(pipe_ends[0], buffer.data(), buffer.size());
+      const ssize_t count = read(pipe_ends.at(0), buffer.data(), buffer.size());
       if (count > 0) {
         sink.feed({buffer.data(), static_cast<std::size_t>(count)});
         continue;
@@ -390,27 +408,29 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
       break;
     }
     if (finished < 0 && errno != EINTR) {
-      close(pipe_ends[0]);
+      close(pipe_ends.at(0));
       throw std::runtime_error("Cannot wait for " + command.front() + ".");
     }
   }
   // Drain what the child wrote before exiting, without waiting on descendants.
-  pollfd descriptor{pipe_ends[0], POLLIN, 0};
+  pollfd descriptor{.fd = pipe_ends.at(0), .events = POLLIN, .revents = 0};
   while (output_open && poll(&descriptor, 1, 0) > 0) {
-    const ssize_t count = read(pipe_ends[0], buffer.data(), buffer.size());
+    const ssize_t count = read(pipe_ends.at(0), buffer.data(), buffer.size());
     if (count <= 0) {
       break;
     }
     sink.feed({buffer.data(), static_cast<std::size_t>(count)});
   }
-  close(pipe_ends[0]);
+  close(pipe_ends.at(0));
   metrics.elapsed_seconds = seconds_since(start);
   metrics.return_code =
       WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
   metrics.user_seconds = timeval_seconds(usage.ru_utime);
   metrics.system_seconds = timeval_seconds(usage.ru_stime);
 #ifdef __APPLE__
-  metrics.max_rss_kb = static_cast<std::int64_t>(usage.ru_maxrss / 1024);
+  constexpr std::int64_t kBytesPerKibibyte = 1024;
+  metrics.max_rss_kb =
+      static_cast<std::int64_t>(usage.ru_maxrss / kBytesPerKibibyte);
 #else
   metrics.max_rss_kb = static_cast<std::int64_t>(usage.ru_maxrss);
 #endif

@@ -6,6 +6,21 @@
 #endif
 #include <winsock2.h>
 
+#ifdef __MINGW32__
+// MinGW splits these Winsock declarations into separate headers.
+#if __has_include(<_timeval.h>)
+#include <_timeval.h>
+#endif
+#if __has_include(<psdk_inc/_fd_types.h>)
+#include <psdk_inc/_fd_types.h>
+#endif
+#if __has_include(<psdk_inc/_socket_types.h>)
+#include <psdk_inc/_socket_types.h>
+#endif
+#if __has_include(<psdk_inc/_wsadata.h>)
+#include <psdk_inc/_wsadata.h>
+#endif
+#endif
 #include <minwindef.h>
 #include <ws2tcpip.h>
 #else
@@ -716,7 +731,7 @@ TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
   REQUIRE(initial_flags >= 0);
   std::atomic<int> server_result{0};
   std::jthread server_thread([&] {
-    sigset_t blocked;
+    sigset_t blocked{};
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGPIPE);
     if (pthread_sigmask(SIG_BLOCK, &blocked, nullptr) == 0) {
@@ -1953,7 +1968,7 @@ private:
       const auto *timeout_value = spring::byte_ptr(&milliseconds);
       const auto timeout_size = sizeof(milliseconds);
 #else
-      const timeval io_timeout{5, 0};
+      const timeval io_timeout{.tv_sec = 5, .tv_usec = 0};
       const auto *timeout_value = &io_timeout;
       const auto timeout_size = sizeof(io_timeout);
 #endif

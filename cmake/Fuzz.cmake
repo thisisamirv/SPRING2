@@ -50,6 +50,7 @@ target_link_libraries(fuzz-tar PRIVATE spring_platform)
 # Keep the decompression path instrumented without recompiling the compression
 # pipeline for each fuzzer.
 add_library(spring_fuzz_decode STATIC
+	${source_dir}/archive/archive_index.cpp
 	${source_dir}/archive/archive_integrity.cpp
 	${source_dir}/archive/fs_utils.cpp
 	${source_dir}/archive/sha256.cpp

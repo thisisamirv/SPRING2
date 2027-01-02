@@ -1,6 +1,6 @@
 # Formatting and static analysis
 
-Run `make fmt` to format tracked C and C++ source and header files and untracked files that are not Git-ignored throughout the repository with `clang-format`. Git and clang-format must be on `PATH`; set `CLANG_FORMAT` to select a different executable. Untracked ignored files, including build outputs, are excluded. Filenames containing semicolons or requiring Git quoting are not supported.
+Run `make fmt` to format tracked C, C++, and Objective-C++ source and header files and untracked files that are not Git-ignored throughout the repository with `clang-format`. Git and clang-format must be on `PATH`; set `CLANG_FORMAT` to select a different executable. Untracked ignored files, including build outputs, are excluded. Filenames containing semicolons or requiring Git quoting are not supported.
 
 GNU Make also provides `make clang-tidy` and `make cppcheck`. Both lint targets cover `src`, `vendor`, `tests`, `tools/dev`, and `include`; clang-tidy checks headers under `include` explicitly, while other directories are scanned for source files. Install clang-tidy and cppcheck to run the corresponding targets.
 
@@ -20,6 +20,8 @@ Clang-tidy does not cache files with multiple compile commands: its dependency f
 
 `make cppcheck` enables style checks, up to 12 host preprocessor configurations per file, and a separate ARM64 configuration for the current host OS. It excludes `CMakeFiles` directories. The additional configurations can be slow and may produce false positives; ARM64 analysis is not a substitute for an ARM64 build. The analysis uses the project's default zlib window size (`MAX_WBITS=15`) and `ZLIB_CONST` setting, models the minimum supported OpenSSL version (3.0), and keeps doctest assertions and exception checks enabled.
 
+Cppcheck analyzes the portable C++ HTTP wrappers, but not the Objective-C++ transports in `.mm` files. The macOS compiler and clang-tidy analyze those transports.
+
 Where CI runs these analyzers, it uses the same paths and options as the Make targets, with each job's compiler and compilation database. CI pins Cppcheck 2.23.0 using checksum-verified releases. The Linux ARM64 Docker job runs cppcheck but not clang-tidy; Windows MSVC x64 skips clang-tidy, and MSVC ARM64 skips both analyzers. CI checks tracked C/C++ files under `src`, `tests`, and `vendor` with clang-format 23; that check does not cover `include` or `tools/dev`. Formatting and matrix CI jobs are skipped for scheduled runs.
 
 For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available.
@@ -28,7 +30,7 @@ For editor integration, use the compilation database in `out/build/compile_comma
 
 This inventory covers tracked source files throughout the repository, including `src`, `tests`, `vendor`, and developer tooling. Locations refer to annotation lines; a range lists both endpoints. Platform-conditional entries are included even when inactive on the current host. Build outputs, ignored files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 39 clang-tidy sites, 0 inline Cppcheck suppressions and 20 IWYU annotation sites. Each matching begin/end range counts as one site. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
+Counts are sites, not individual check names: 39 clang-tidy sites, 7 inline Cppcheck suppressions and 20 IWYU annotation sites. Each matching begin/end range counts as one site. The compiler-warning and configuration sections are listed separately. An entry here does not imply that it is necessary or active in every configuration.
 
 `NEXTLINE` affects the next line, `INLINE` affects the annotation's own line, and `RANGE` identifies a matching `BEGIN`/`END` pair. An unqualified `NOLINT` suppresses all clang-tidy checks. IWYU `keep` and `export` annotations manage includes; they are not clang-tidy or Cppcheck suppressions.
 
@@ -54,7 +56,13 @@ Counts are sites, not individual check names: 39 clang-tidy sites, 0 inline Cppc
 
 ### Cppcheck
 
+- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): NEXTLINE `constParameterCallback` for libcurl's callback signature.
+- [src/common/platform.cpp](../../src/common/platform.cpp): NEXTLINE `constParameterReference` for mutable POSIX argv storage; NEXTLINE `constParameterPointer` for the Windows CRT.
+- [src/decompression/archive_stream_reader.cpp](../../src/decompression/archive_stream_reader.cpp): NEXTLINE `useStlAlgorithm` for a portable first-match loop.
+- [tests/support/measured_process.cpp](../../tests/support/measured_process.cpp): NEXTLINE `constParameterReference` for mutable POSIX argv storage.
+- [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): NEXTLINE `useStlAlgorithm` to preserve in-place RAII construction.
 - [tools/dev/cppcheck.cpp](../../tools/dev/cppcheck.cpp): file-specific `noExplicitConstructor` exclusion for doctest's conversion API.
+- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): NEXTLINE `useStlAlgorithm` for a portable first-match loop.
 
 ### IWYU include annotations
 

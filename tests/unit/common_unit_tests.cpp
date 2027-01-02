@@ -1,5 +1,6 @@
 // Parsing and diagnostics unit tests.
 #include "../../src/common/json_writer.h"
+#include "../../tools/dev/support/compile_database.h"
 #include "../support/doctest/doctest.h"
 #include "../support/json.h"
 #include "core_utils.h"
@@ -29,6 +30,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using spring::format_uint_with_commas;
 using spring::has_suffix;
@@ -37,6 +39,25 @@ using spring::parse_double_or_throw;
 using spring::parse_int_or_throw;
 
 namespace {
+
+TEST_CASE(
+    "Clang-tidy removes CMake C++ and Objective-C++ precompiled headers") {
+  const std::vector<std::string> arguments{
+      "clang++",
+      "-Xclang",
+      "-include-pch",
+      "-Xclang",
+      "cmake_pch.objcxx.hxx.pch",
+      "-include",
+      "cmake_pch.hxx",
+      "-include",
+      "project_header.h",
+      "source.cpp",
+  };
+  const std::vector<std::string> expected{"clang++", "-include",
+                                          "project_header.h", "source.cpp"};
+  CHECK(spring::dev::tidy::sanitize_arguments(arguments) == expected);
+}
 
 class ScopedLogCapture {
 public:

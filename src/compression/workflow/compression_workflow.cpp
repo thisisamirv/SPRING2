@@ -871,9 +871,7 @@ struct short_read_encode_state {
         progress(progress_ref), storage_plan(storage_plan_ref),
         stage_archive_members(stage_members),
         stage_archive_members_from_dir(stage_from_dir),
-        ensure_disk_workspace(ensure_workspace), check_disk_space(disk_check),
-        reorder_artifact{}, post_encode_side_streams{},
-        reordered_streams_artifact{} {}
+        ensure_disk_workspace(ensure_workspace), check_disk_space(disk_check) {}
 
   std::reference_wrapper<compression_params> cp;
   std::reference_wrapper<preprocess_artifact> preprocess_output;
@@ -896,9 +894,9 @@ struct short_read_encode_state {
   EnsureWorkspace ensure_disk_workspace;
   DiskCheck check_disk_space;
 
-  reorder_encoder_artifact reorder_artifact;
-  post_encode_side_stream_artifact post_encode_side_streams;
-  reordered_stream_artifact reordered_streams_artifact;
+  reorder_encoder_artifact reorder_artifact{};
+  post_encode_side_stream_artifact post_encode_side_streams{};
+  reordered_stream_artifact reordered_streams_artifact{};
   std::filesystem::path quality_id_artifact_root;
   bool reordered_streams_loaded = false;
   bool reordered_streams_on_disk = false;

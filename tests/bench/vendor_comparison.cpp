@@ -219,8 +219,11 @@ auto host_info() -> std::array<std::string, 3> {
     throw std::runtime_error("Cannot read operating system information.");
   }
   const std::string machine(std::data(info.machine));
-  return {std::string(std::data(info.sysname)) + " " + std::data(info.release),
-          machine, machine};
+  return {
+      std::string(std::data(info.sysname)) + " " + std::data(info.release),
+      machine,
+      machine,
+  };
 #endif
 }
 

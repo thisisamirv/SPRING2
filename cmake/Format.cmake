@@ -7,7 +7,7 @@ find_program(_clang_format NAMES "${CLANG_FORMAT}" REQUIRED)
 
 execute_process(
 	COMMAND "${_git}" -c core.quotepath=false ls-files --cached --others
-		--exclude-standard -- "*.c" "*.cc" "*.cpp" "*.cxx" "*.h" "*.hh" "*.hpp"
+		--exclude-standard -- "*.c" "*.cc" "*.cpp" "*.cxx" "*.mm" "*.h" "*.hh" "*.hpp"
 		"*.hxx"
 	WORKING_DIRECTORY "${_root}"
 	OUTPUT_VARIABLE _files

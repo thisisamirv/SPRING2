@@ -74,6 +74,7 @@ target_sources(unit-tests
 		tests/support/test_main.cpp
 		tests/support/test_environment.cpp
 		tests/support/json.cpp
+		tools/dev/support/compile_database.cpp
 		tools/dev/support/recount3_http.cpp
 		tools/dev/support/recount3_snapshot.cpp
 )
@@ -88,6 +89,27 @@ target_link_libraries(unit-tests
 spring_link_project_libraries(unit-tests PRIVATE)
 spring_link_windows_system_libraries(unit-tests)
 spring_enable_sra_metadata(unit-tests)
+if(APPLE)
+	target_sources(unit-tests PRIVATE tools/dev/support/recount3_http_apple.mm)
+
+	add_executable(apple-http-wrapper-tests
+		tests/unit/apple_http_wrapper_tests.cpp
+		${source_dir}/archive/inspection/metadata_http.cpp
+		tools/dev/support/recount3_http.cpp
+	)
+	target_include_directories(apple-http-wrapper-tests
+		PRIVATE
+			${spring_test_include_dirs}
+			"${CMAKE_SOURCE_DIR}/tools/dev/support"
+	)
+	target_compile_definitions(apple-http-wrapper-tests
+		PRIVATE
+			SPRING_METADATA_TESTING
+			SPRING_RECOUNT3_HTTP_TESTING
+	)
+	spring_apply_common_target_settings(apple-http-wrapper-tests)
+	add_test(NAME unit_apple_http_wrappers COMMAND apple-http-wrapper-tests)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# Archive tests directly exercise the vendored OpenSSL HTTP client.
 	target_include_directories(unit-tests SYSTEM

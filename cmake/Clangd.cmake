@@ -16,7 +16,7 @@ set(SPRING_CLANGD_FLAGS
 )
 
 set(CLANGD_CONTENT
-	"CompileFlags:\n  Add: [${SPRING_CLANGD_FLAGS}, \"-Wno-empty-translation-unit\"]\n  Remove: [\"-Winvalid-pch\", \"-include\", \"-include-pch\"]\n---\nIf:\n  PathMatch: ['.*\\.(hpp|cpp|cc|cxx)$', 'src/.*\\.h$']\nCompileFlags:\n  Add: [\"-std=c++20\"]\n---\nIf:\n  PathMatch: .*\\.in$\nDiagnostics:\n  Suppress: '*'\n---\nIf:\n  PathMatch: vendor/.*\nDiagnostics:\n  UnusedIncludes: None\n  MissingIncludes: None\n"
+	"CompileFlags:\n  Add: [${SPRING_CLANGD_FLAGS}, \"-Wno-empty-translation-unit\"]\n  Remove: [\"-Winvalid-pch\", \"-include\", \"-include-pch\"]\n---\nIf:\n  PathMatch: ['.*\\.(hpp|cpp|cc|cxx|mm)$', 'src/.*\\.h$']\nCompileFlags:\n  Add: [\"-std=c++20\"]\n---\nIf:\n  PathMatch: .*\\.in$\nDiagnostics:\n  Suppress: '*'\n---\nIf:\n  PathMatch: vendor/.*\nDiagnostics:\n  UnusedIncludes: None\n  MissingIncludes: None\n"
 )
 
 # Always keep a build-tree copy (works on read-only source checkouts).

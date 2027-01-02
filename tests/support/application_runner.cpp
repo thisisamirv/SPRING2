@@ -56,9 +56,9 @@ struct BinaryLookup {
 };
 
 auto resolve_binary_path(BinaryLookup lookup) -> fs::path {
-  const std::string env_value = get_env(lookup.env_name);
+  std::string env_value = get_env(lookup.env_name);
   if (!env_value.empty()) {
-    return {env_value};
+    return {std::move(env_value)};
   }
 
   if (lookup.compiled_path != nullptr &&

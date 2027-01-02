@@ -82,21 +82,39 @@ target_link_libraries(spring-build-assay-reference
 )
 spring_apply_common_target_settings(spring-build-assay-reference)
 if(WIN32)
-	target_compile_definitions(spring-build-assay-reference PRIVATE _WIN32_WINNT=0x0A00)
+	target_compile_definitions(spring-build-assay-reference
+		PRIVATE _WIN32_WINNT=0x0A00
+	)
 	target_link_libraries(spring-build-assay-reference PRIVATE winhttp)
 elseif(APPLE)
-	set_source_files_properties(tools/dev/support/recount3_http.cpp PROPERTIES LANGUAGE OBJCXX)
+	target_sources(spring-build-assay-reference
+		PRIVATE tools/dev/support/recount3_http_apple.mm
+	)
 	target_compile_options(spring-build-assay-reference
 		PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
 	)
 	set_target_properties(spring-build-assay-reference
-		PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES
+		PROPERTIES
+			OBJCXX_STANDARD 20
+			OBJCXX_STANDARD_REQUIRED YES
 	)
-	target_link_libraries(spring-build-assay-reference PRIVATE "-framework Foundation" objc)
+	target_link_libraries(spring-build-assay-reference
+		PRIVATE
+			"-framework Foundation"
+			objc
+	)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-	target_include_directories(spring-build-assay-reference SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/vendor")
-	target_compile_definitions(spring-build-assay-reference PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-	target_link_libraries(spring-build-assay-reference PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+	target_include_directories(spring-build-assay-reference SYSTEM
+		PRIVATE "${CMAKE_SOURCE_DIR}/vendor"
+	)
+	target_compile_definitions(spring-build-assay-reference
+		PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT
+	)
+	target_link_libraries(spring-build-assay-reference
+		PRIVATE
+			OpenSSL::SSL
+			OpenSSL::Crypto
+	)
 else()
 	message(FATAL_ERROR "No Snaptron HTTP backend for this platform")
 endif()

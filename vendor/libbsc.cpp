@@ -1094,11 +1094,13 @@ INLINE auto bsc_num_blocks_for_length(int length) -> int {
       make_entry(8),   make_entry(6),  make_entry(4),  make_entry(2),
   };
 
-  const auto point =
-      std::ranges::find_if(break_points, [length](const Entry &entry) {
-        return length >= entry.threshold;
-      });
-  return point == break_points.end() ? 1 : point->blocks;
+  for (const auto &point : break_points) {
+    // cppcheck-suppress useStlAlgorithm
+    if (length >= point.threshold) {
+      return point.blocks;
+    }
+  }
+  return 1;
 }
 
 void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,

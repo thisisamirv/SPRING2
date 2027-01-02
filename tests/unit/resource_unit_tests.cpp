@@ -418,6 +418,8 @@ struct scheduler_environment_clear {
     };
     overrides.reserve(scheduler_variables.size());
     for (const char *variable : scheduler_variables) {
+      // Avoid temporaries: their destructors restore the variable.
+      // cppcheck-suppress useStlAlgorithm
       overrides.emplace_back(variable, nullptr);
     }
   }

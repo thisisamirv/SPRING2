@@ -52,8 +52,8 @@ auto spring_binary() -> std::string { return kSpringExecutable; }
 
 auto system_status(const std::vector<std::string> &args,
                    const fs::path &capture, bool capture_stderr) -> int {
-  auto command = args;
 #ifdef _WIN32
+  auto command = args;
   if (!command.empty() && command.front() == "tar") {
     const DWORD required =
         SearchPathW(nullptr, L"tar", L".exe", 0, nullptr, nullptr);
@@ -71,6 +71,8 @@ auto system_status(const std::vector<std::string> &args,
     const auto utf8 = fs::path(path).u8string();
     command.front() = std::string(utf8.begin(), utf8.end());
   }
+#else
+  const auto &command = args;
 #endif
   const auto result = spring::platform::run_process(
       command, {
