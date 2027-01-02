@@ -24,11 +24,11 @@ jobs:
           - os: ubuntu-latest
             name: linux
             arch: x86_64
-            artifact_name: spring2-linux-x86_64.AppImage
+            artifact_name: spring2-x86_64.AppImage
           - os: ubuntu-26.04-arm
             name: linux
             arch: arm64
-            artifact_name: spring2-linux-arm64.AppImage
+            artifact_name: spring2-arm64.AppImage
           - os: macos-latest
             name: macos
             arch: arm64
@@ -73,11 +73,19 @@ jobs:
 
       - name: Build Linux (Docker)
         if: matrix.name == 'linux'
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           DOCKER_IMAGE="almalinux:8"
           DOCKER_PLATFORM="linux/amd64"
           ARCH_SUFFIX="x86_64"
           CMAKE_EXTRA_FLAGS="-DSPRING_STATIC_RUNTIMES=ON"
+          APPIMAGE_NAME="${{ matrix.artifact_name }}"
+          UPDATE_CHANNEL="latest"
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            UPDATE_CHANNEL="latest-all"
+          fi
+          UPDATE_INFO="gh-releases-zsync|${GITHUB_REPOSITORY%/*}|${GITHUB_REPOSITORY#*/}|${UPDATE_CHANNEL}|${APPIMAGE_NAME}.zsync"
 
           if [ "${{ matrix.arch }}" == "arm64" ]; then
             DOCKER_IMAGE="arm64v8/almalinux:8"
@@ -92,6 +100,8 @@ jobs:
             -e container=docker \
             -e ARCH_SUFFIX="$ARCH_SUFFIX" \
             -e CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS" \
+            -e LDAI_OUTPUT="$APPIMAGE_NAME" \
+            -e LDAI_UPDATE_INFORMATION="$UPDATE_INFO" \
             -v "$PWD":/work -w /work "$DOCKER_IMAGE" /bin/bash -c "
             dnf install -y --setopt=install_weak_deps=False epel-release dnf-plugins-core && \
             (dnf config-manager --set-enabled powertools || \
@@ -170,7 +180,9 @@ jobs:
                 AppDir/usr/share/icons/hicolor/512x512/apps/spring2.png \
               --output appimage \
               --verbosity=2 && \
-            mv SPRING2-*.AppImage spring2-linux-${{ matrix.arch }}.AppImage
+            test -s \"\$LDAI_OUTPUT.zsync\" && \
+            readelf -p .upd_info \"\$LDAI_OUTPUT\" | grep -F \"\$LDAI_UPDATE_INFORMATION\" && \
+            grep -aFx \"URL: \$LDAI_OUTPUT\" \"\$LDAI_OUTPUT.zsync\"
           "
 
       - name: Install native MinGW-w64 toolchain (winlibs) and tools
@@ -360,7 +372,7 @@ jobs:
         run: |
           mkdir -p release
           if [ "${{ matrix.name }}" = "linux" ]; then
-            cp "spring2-linux-${{ matrix.arch }}.AppImage" "release/${{ matrix.artifact_name }}"
+            cp "${{ matrix.artifact_name }}" "${{ matrix.artifact_name }}.zsync" release/
           else
             ditto -c -k --sequesterRsrc --keepParent out/app/SPRING2.app "release/${{ matrix.artifact_name }}"
           fi
@@ -445,7 +457,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.artifact_name }}
-          path: release/${{ matrix.artifact_name }}
+          path: release/
           if-no-files-found: error
 
   publish:

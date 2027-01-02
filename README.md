@@ -74,7 +74,7 @@ The easiest way to use SPRING2 is to download pre-built artifacts from the **[Re
 
 Current release artifacts include:
 
-- Linux AppImages (`spring2-linux-*.AppImage`)
+- Linux AppImages (`spring2-*.AppImage`)
 - macOS `.app` bundles packaged as zip archives (`spring2-macos-*.app.zip`)
 - Windows standalone executables (`spring2-windows-*.exe`)
 
